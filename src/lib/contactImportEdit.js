@@ -168,6 +168,15 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
   const isMainName = (w) => nameKey(canonWing(w)) === nameKey(mainWingName);
   // Each designation's master Wing(s) (a designation of no Wing = Main).
   const desigWings = await wingsMapFor(desigRows);
+  // The Wing to use for a designation given WITHOUT a Wing: its only master Wing; or, for a post shared by several Wings that
+  // include Main (e.g. "District President", mapped to every Wing), the Main Wing — the Other Wings have their own
+  // "…, <Wing> Wing" posts. Anything else stays blank and is reported ("Choose the Wing …").
+  const defaultWingFor = (id) => {
+    const dw = (desigWings.get(id) || []).filter(Boolean);
+    if (dw.length === 1) return dw[0];
+    if (dw.some((w) => isMainName(w))) return mainWingName;
+    return "";
+  };
   const desigKnown = new Set(desigByName.keys());
   const desigNameById = new Map(desigRows.map((r) => [r.id, r.name]));
 
@@ -438,12 +447,14 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
               rec.errors.push("Give one Wing per designation, in the same order (a designation here belongs to several Wings)"); continue;
             }
           }
-          const rowsT = idsNew.map((id, i) => ({ designation_id: id, wing: perDes[i] && !isMainName(perDes[i]) ? perDes[i] : "" }));
+          // Main is passed as the Main Wing's own name (a blank would be "Wing not set" for a post shared by several Wings, so a
+          // row corrected to "Main" could never pass); a designation left without a Wing takes its default Wing.
+          const rowsT = idsNew.map((id, i) => ({ designation_id: id, wing: perDes[i] ? (isMainName(perDes[i]) ? mainWingName : perDes[i]) : defaultWingFor(id) }));
           const extras = wl.slice(names.length).filter(Boolean).filter((w) => !isMainName(w)).map((w) => ({ designation_id: null, wing: w }));
           target = [...rowsT, ...(extras.length ? extras : curRows.filter((r) => !r.designation_id))];
         } else {
           // keep each retained designation's current Wing; keep standalone Wing tags
-          target = [...idsNew.map((id) => ({ designation_id: id, wing: curRows.find((r) => r.designation_id === id)?.wing || "" })), ...curRows.filter((r) => !r.designation_id)];
+          target = [...idsNew.map((id) => ({ designation_id: id, wing: curRows.find((r) => r.designation_id === id)?.wing || defaultWingFor(id) })), ...curRows.filter((r) => !r.designation_id)];
         }
         // Same set + Wings (Main written as its name or left blank is the same Main).
         const mainBlank = (rows) => rows.map((r) => ({ ...r, wing: r.wing && isMainName(r.wing) ? "" : r.wing }));
@@ -584,7 +595,10 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
       if (lid && String(lid) === String(effLsCur0)) lid = null;
       if (!rec.errors.length) {
         const zoneEff = zid || (rec.update.zone_id ?? cur.zone_id) || (cur.lok_sabha_id ? lsZone.get(cur.lok_sabha_id) : null) || null;
-        if (lid && zoneEff && String(lsZone.get(lid) ?? "") !== String(zoneEff)) rec.errors.push(`Lok Sabha "${lsName.get(lid)}" is not in Zone "${zoneName.get(zoneEff) || zoneEff}"`);
+        // Validate the pair the contact will END UP with: the new Zone against the new Lok Sabha — or against the Lok Sabha it keeps
+        // (a cell repeating the current Lok Sabha is "no change", but it must still belong to a Zone changed in the same row).
+        const lsFinal = lid || (zid ? (rec.update.lok_sabha_id ?? effLsCur0) : null);
+        if (lsFinal && zoneEff && (lid || zid) && String(lsZone.get(lsFinal) ?? "") !== String(zoneEff)) rec.errors.push(`Lok Sabha "${lsName.get(lsFinal)}" is not in Zone "${zoneName.get(zoneEff) || zoneEff}"`);
         else if (lid && hadDistrict) {
           const dEff = rec.update.district_id ?? cur.district_id;
           if (dEff && String(districtLs.get(dEff) ?? "") !== String(lid)) rec.errors.push(`District "${districtName.get(dEff)}" is not in Lok Sabha "${lsName.get(lid)}"`);

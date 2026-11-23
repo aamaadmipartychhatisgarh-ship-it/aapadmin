@@ -36,26 +36,60 @@ export default function ImportEditModal({ onClose, onApplied }) {
   const [show, setShow] = useState("all");
   const [confirmClear, setConfirmClear] = useState(false); // "[clear]" operations must be confirmed
   const inputRef = useRef(null);
+  // Every upload is a NEW attempt: a newer attempt aborts the older request, and an older response that still arrives is
+  // dropped — it can never replace the latest file's results.
+  const attemptRef = useRef(0);
+  const controllerRef = useRef(null);
+
+  // The chosen file is read into memory AT ONCE (a snapshot of exactly what was picked), so Preview and Apply always send the
+  // same bytes, and a file corrected on disk afterwards is only used once it is chosen again. The input is reset after each
+  // pick, so choosing the same (corrected) file name again always registers as a new file.
+  async function pickFile(e) {
+    const f = e.target.files?.[0] || null;
+    e.target.value = "";
+    attemptRef.current += 1; controllerRef.current?.abort();
+    setError(""); setData(null); setShow("all"); setConfirmClear(false); setBusy(false);
+    if (!f) { setFile(null); return; }
+    try {
+      const bytes = await f.arrayBuffer();
+      setFile({ name: f.name, size: f.size, lastModified: f.lastModified, pickedAt: Date.now(), blob: new Blob([bytes], { type: f.type || "application/octet-stream" }) });
+    } catch {
+      setFile(null);
+      setError("Could not read this file. If it is open in Excel, save and close it, then choose it again.");
+    }
+  }
 
   async function send(dry) {
     if (!file || busy) return;
-    setBusy(true); setError("");
+    const attempt = ++attemptRef.current;
+    controllerRef.current?.abort();
     const controller = new AbortController();
+    controllerRef.current = controller;
+    setBusy(true); setError("");
+    if (dry) setData(null);                     // the previous preview's errors are never shown for a new attempt
     const timeoutId = setTimeout(() => controller.abort(), 180000);
     try {
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", file.blob, file.name);
       if (!dry && confirmClear) fd.append("confirm_clear", "1");
       const r = await fetch(`/api/contacts/import-edit${dry ? "?dry_run=1" : ""}`, { method: "POST", body: fd, signal: controller.signal });
       const d = await r.json().catch(() => ({}));
+      if (attempt !== attemptRef.current) return;   // an older attempt — a newer upload owns the screen now
       if (!r.ok) { setError(d.message || "Import Edit failed. Check the file and try again."); if (dry) setData(null); return; }
-      setData(d); setShow("all"); if (dry) setConfirmClear(false);
+      setData({ ...d, _attempt: attempt, _file: { name: file.name, lastModified: file.lastModified, pickedAt: file.pickedAt } }); setShow("all"); if (dry) setConfirmClear(false);
       if (!dry) onApplied?.();
     } catch (e) {
+      if (attempt !== attemptRef.current) return;
       setError(e?.name === "AbortError" ? "The request timed out. Try a smaller file." : "Network error — please try again.");
     } finally {
-      clearTimeout(timeoutId); setBusy(false);
+      clearTimeout(timeoutId);
+      if (attempt === attemptRef.current) setBusy(false);
     }
+  }
+  // Back: the file is released too, so a corrected file must be chosen again (never the old copy re-validated).
+  function back() {
+    attemptRef.current += 1; controllerRef.current?.abort();
+    setData(null); setError(""); setFile(null); setConfirmClear(false); setBusy(false);
   }
 
   const s = data?.summary;
@@ -82,11 +116,14 @@ export default function ImportEditModal({ onClose, onApplied }) {
               </p>
               <button type="button" onClick={() => { window.location.href = "/api/contacts/import-edit/template"; }} className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#164FA3] hover:underline"><Download size={13} /> Download the template</button>
               <input ref={inputRef} type="file" accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden"
-                onChange={(e) => { setError(""); setFile(e.target.files?.[0] || null); }} />
+                onChange={pickFile} />
               {file ? (
                 <div className="flex items-center gap-3 border border-gray-200 rounded-xl p-3">
                   <FileSpreadsheet size={22} className="text-emerald-600 shrink-0" />
-                  <div className="min-w-0 flex-1 text-sm font-semibold text-gray-800 truncate">{file.name}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-gray-800 truncate" data-testid="ie-file">{file.name}</div>
+                    <div className="text-[11px] text-gray-400">Saved {new Date(file.lastModified).toLocaleString("en-IN")} · read just now — this exact version is validated</div>
+                  </div>
                   <button onClick={() => inputRef.current?.click()} disabled={busy} className="text-xs font-semibold text-[#164FA3] hover:underline disabled:opacity-40">Change</button>
                 </div>
               ) : (
@@ -106,6 +143,7 @@ export default function ImportEditModal({ onClose, onApplied }) {
               <div className={`${isResult ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-blue-50 border-blue-100 text-[#164FA3]"} border rounded-xl px-4 py-3 text-sm font-semibold flex items-center gap-2`}>
                 {isResult ? <CheckCircle2 size={16} /> : <FileSpreadsheet size={16} />}
                 {isResult ? `Done — ${s.updated} contact${s.updated === 1 ? "" : "s"} updated${s.failed ? `, ${s.failed} failed` : ""}.` : `Preview — nothing has been changed yet. Identifier column: ${data.identifier}.`}
+                {data._file && <span className="ml-auto text-[11px] font-normal opacity-80" data-testid="ie-validated-file">{data._file.name} · saved {new Date(data._file.lastModified).toLocaleTimeString("en-IN")} · check #{data._attempt}</span>}
               </div>
               {!isResult && s.fields_cleared > 0 && (
                 <label className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-800 rounded-lg px-3 py-2 text-xs cursor-pointer" data-testid="ie-clear-confirm">
@@ -172,7 +210,7 @@ export default function ImportEditModal({ onClose, onApplied }) {
             <button onClick={onClose} className="px-5 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 text-white rounded-lg font-semibold">Done</button>
           ) : data ? (
             <>
-              <button onClick={() => { setData(null); setError(""); }} disabled={busy} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50">Back</button>
+              <button onClick={back} disabled={busy} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50">Back</button>
               <button onClick={() => send(false)} disabled={busy || !s?.to_update || (s?.fields_cleared > 0 && !confirmClear)} className="px-5 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold inline-flex items-center gap-2">
                 {busy && <Loader2 size={15} className="animate-spin" />}{busy ? "Applying…" : `Apply ${s?.to_update || 0} update${s?.to_update === 1 ? "" : "s"}`}
               </button>

@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -36,8 +37,10 @@ export async function POST(req) {
     }
 
     let rows;
+    let fileSha1 = null;   // fingerprint of exactly the bytes validated in THIS request (nothing is stored between requests)
     try {
       const buf = Buffer.from(await file.arrayBuffer());
+      fileSha1 = createHash("sha1").update(buf).digest("hex").slice(0, 12);
       // CSV is read as UTF-8 text: handed to SheetJS as a raw buffer it is decoded as a legacy
       // single-byte codepage, which garbles Hindi / accented values (and a BOM breaks the
       // first heading). Excel files are read as binary as before.
@@ -84,6 +87,8 @@ export async function POST(req) {
     }));
     return NextResponse.json({
       dry_run: dryRun,
+      file_sha1: fileSha1,
+      validated_at: new Date().toISOString(),
       summary: parsed.summary,
       identifier: parsed.identifier,
       columns: parsed.columns,
