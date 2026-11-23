@@ -35,8 +35,22 @@ function useChunkErrorRecovery() {
   }, []);
 }
 
+// The service worker (public/sw.js) is what turns the web server's own "403 Forbidden" / gateway error pages into a self-healing
+// "Reconnecting…" screen. It is registered on EVERY page of the app (not only on the login / dashboard screens), so an installed
+// app window is protected whichever page it opens on, and a copy that lost its worker gets it back on the next visit. The worker
+// script itself is never served from the HTTP cache (updateViaCache: "none"), so a fix to it reaches every installed copy.
+function useServiceWorker() {
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .then((reg) => reg.update?.().catch(() => {}))
+      .catch(() => {});
+  }, []);
+}
+
 export default function Providers({ children }) {
   useChunkErrorRecovery();
+  useServiceWorker();
   return (
     <SessionProvider>
       {children}

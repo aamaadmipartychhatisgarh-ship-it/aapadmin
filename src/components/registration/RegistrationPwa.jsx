@@ -6,7 +6,7 @@ import { useEffect } from "react";
 // /r/<token> - the install prompt then uses the registration manifest ("AAP"). Same /sw.js as the rest of the site; it never caches pages.
 export default function RegistrationPwa() {
   useEffect(() => {
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").then((reg) => reg.update?.().catch(() => {})).catch(() => {});
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).then((reg) => reg.update?.().catch(() => {})).catch(() => {});
   }, []);
   return null;
 }

@@ -9,7 +9,10 @@
 // v8: the web server's own 403 that PERSISTS (LiteSpeed answers 403 for every path while the Node app is down - e.g. for the
 //     minutes of a redeploy) no longer ends on a dead "The server is busy" card: it gets the same self-healing page, which checks
 //     the app's /api/health every few seconds and reopens the requested page by itself as soon as the app answers.
-const CACHE = "aap-v8";
+// v9: the "Reconnecting…" page backs off (4 s → 8 s → … → 30 s between checks, full reload at most every 60 s) instead of
+//     checking every 4 s forever — when the host's firewall has refused an IP for too many requests, constant retries from every
+//     open window only prolonged the block. Also recognises the LiteSpeed 403 page by its title, not only its sentence.
+const CACHE = "aap-v9";
 
 self.addEventListener("install", () => {
   // Activate immediately on first install / update.
@@ -32,11 +35,11 @@ self.addEventListener("activate", (event) => {
 // text. For page loads ONLY, when exactly that server page comes back, try again (twice, short pause); if it persists, show a clear
 // page with a Retry button instead of a dead-end error. Every other response (including the app's own 403s, redirects and errors) is
 // passed through untouched, and nothing is cached.
-const SERVER_403_MARK = "Access to this resource on the server is denied";
+const SERVER_403_MARK = /Access to this resource on the server is denied|<title>\s*403 Forbidden\s*<\/title>/i;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function isServer403(res) {
   if (!res || res.status !== 403 || res.type === "opaque" || res.type === "opaqueredirect") return false;
-  try { return (await res.clone().text()).includes(SERVER_403_MARK); } catch (e) { return false; }
+  try { return SERVER_403_MARK.test(await res.clone().text()); } catch (e) { return false; }
 }
 
 // The proxy in front of the app (nginx / LiteSpeed) answers with ITS OWN 502 / 503 / 504 page while the app is restarting (e.g.
@@ -59,9 +62,10 @@ button{display:inline-block;background:#164FA3;color:#fff;border:0;border-radius
 .d{display:inline-block;width:8px;height:8px;border-radius:50%;background:#164FA3;margin-right:6px;animation:b 1s infinite alternate}@keyframes b{from{opacity:.25}to{opacity:1}}</style></head>
 <body><div class="c" data-testid="sw-restart"><h1>Reconnecting to the server…</h1><p>The server is not answering right now (it is usually restarting after an update). This page will open by itself as soon as it is back.</p>
 <button onclick="go()">Try now</button><div class="s"><span class="d"></span><span id="m">Checking…</span></div></div>
-<script>var T=${JSON.stringify(target)},n=0,m=document.getElementById("m");function go(){location.replace(T)}
-function check(){n++;fetch("/api/health?sw="+Date.now(),{cache:"no-store",credentials:"same-origin"}).then(function(r){if(r.ok){m.textContent="Server is back - opening…";go()}else{m.textContent="Still waiting… (check "+n+")"}}).catch(function(){m.textContent="Still waiting… (check "+n+")"})}
-setInterval(check,4000);setTimeout(check,1500);setInterval(go,30000);</script></body></html>`;
+<script>var T=${JSON.stringify(target)},n=0,d=4000,m=document.getElementById("m");function go(){location.replace(T)}
+function next(){d=Math.min(30000,d*2);setTimeout(check,d)}
+function check(){n++;fetch("/api/health?sw="+Date.now(),{cache:"no-store",credentials:"same-origin"}).then(function(r){if(r.ok){m.textContent="Server is back - opening…";go()}else{m.textContent="Still waiting… (check "+n+", next in "+Math.round(Math.min(30000,d*2)/1000)+" s)";next()}}).catch(function(){m.textContent="Still waiting… (check "+n+")";next()})}
+setTimeout(check,1500);setInterval(go,60000);</script></body></html>`;
 
 async function handleNavigation(req) {
   let res;

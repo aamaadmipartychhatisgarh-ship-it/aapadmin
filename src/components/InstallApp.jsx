@@ -42,7 +42,7 @@ export default function InstallApp({ variant = "sidebar", className = "" }) {
         window.location.reload();
       });
       navigator.serviceWorker
-        .register("/sw.js")
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
         .then((reg) => { reg.update?.().catch(() => {}); })
         .catch(() => {});
     }
