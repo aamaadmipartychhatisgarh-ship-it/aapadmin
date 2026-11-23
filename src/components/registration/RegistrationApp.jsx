@@ -34,7 +34,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid } from "rec
 const BRAND = "#164FA3";
 const PERIODS = [
   ["", "All time"], ["today", "Today"], ["yesterday", "Yesterday"],
-  ["week", "This Week"], ["month", "This Month"],
+  ["week", "This Week"], ["month", "This Month"], ["custom", "Custom date range"],
 ];
 
 const cardCls = "bg-white border border-gray-200 rounded-2xl shadow-sm";
@@ -281,6 +281,11 @@ export default function RegistrationApp() {
   const [sms, setSms] = useState(null);   // { configured, balance } — drives the OTP switch
   const [campaignId, setCampaignId] = useState("");
   const [period, setPeriod] = useState("");
+  // Custom date range for the shared period filter: the dates being typed, and the range actually applied (sent to every tab,
+  // count and export as period=custom&from&to — the server validates it and uses the same 6 pm IST reporting day).
+  const [customDraft, setCustomDraft] = useState({ from: "", to: "" });
+  const [customRange, setCustomRange] = useState(null);
+  const [customErr, setCustomErr] = useState("");
   const [ward, setWard] = useState("");
   const [err, setErr] = useState("");
 
@@ -289,11 +294,24 @@ export default function RegistrationApp() {
   const filterQs = useCallback((extra = {}) => {
     const p = new URLSearchParams();
     if (campaignId) p.set("campaign_id", campaignId);
-    if (period) p.set("period", period);
+    if (period === "custom") {
+      // Only an APPLIED range filters; until Apply is pressed the data stays as it was (all time).
+      if (customRange) { p.set("period", "custom"); p.set("from", customRange.from); p.set("to", customRange.to); }
+    } else if (period) p.set("period", period);
     if (ward) p.set("ward", ward);
     for (const [k, v] of Object.entries(extra)) if (v !== "" && v != null) p.set(k, String(v));
     return p.toString();
-  }, [campaignId, period, ward]);
+  }, [campaignId, period, customRange, ward]);
+  function applyCustom() {
+    let { from, to } = customDraft;
+    const ok = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= "2000-01-01";
+    if (!from && !to) { setCustomErr("Select a From Date (and a To Date for a range)."); return; }
+    if ((from && !ok(from)) || (to && !ok(to))) { setCustomErr("Enter a valid date."); return; }
+    if (from && !to) to = from;                 // one date = that single day
+    if (to && !from) from = to;
+    if (from > to) { setCustomErr("From Date cannot be later than To Date."); return; }
+    setCustomErr(""); setCustomDraft({ from, to }); setCustomRange({ from, to });
+  }
 
   const loadCampaigns = useCallback(async () => {
     try {
@@ -370,12 +388,28 @@ export default function RegistrationApp() {
 
       {/* Filters shared by every tab (Election Drive filter removed — §4). */}
       <div className={`${cardCls} p-3 mb-4 flex flex-wrap items-center gap-2`}>
-        <select className={inputCls} value={period} onChange={(e) => setPeriod(e.target.value)}>
+        <select className={inputCls} value={period} data-testid="period-select" aria-label="Period"
+                onChange={(e) => { setPeriod(e.target.value); if (e.target.value !== "custom") { setCustomRange(null); setCustomErr(""); } }}>
           {PERIODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
+        {period === "custom" && (
+          <div className="flex flex-wrap items-center gap-2" data-testid="period-custom">
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600">From
+              <input type="date" className={`${inputCls} w-[150px]`} value={customDraft.from} min="2000-01-01" max={istTodayClient()} data-testid="period-from"
+                     onChange={(e) => { setCustomDraft((d) => ({ ...d, from: e.target.value })); setCustomErr(""); }} />
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600">To
+              <input type="date" className={`${inputCls} w-[150px]`} value={customDraft.to} min={customDraft.from || "2000-01-01"} max={istTodayClient()} data-testid="period-to"
+                     onChange={(e) => { setCustomDraft((d) => ({ ...d, to: e.target.value })); setCustomErr(""); }} />
+            </label>
+            <button type="button" onClick={applyCustom} data-testid="period-apply" className={`${btnCls} text-white`} style={{ background: BRAND }}>Apply</button>
+            {customRange && <span className="text-xs font-semibold text-emerald-700" data-testid="period-applied">Showing {rangeWords(customRange)}</span>}
+            {customErr && <span className="text-xs font-semibold text-red-600" data-testid="period-error">{customErr}</span>}
+          </div>
+        )}
         <input className={`${inputCls} w-36`} placeholder="Ward no." value={ward} onChange={(e) => setWard(e.target.value)} />
         {(period || ward) && (
-          <button onClick={() => { setPeriod(""); setWard(""); }} className="text-sm text-gray-500 hover:text-gray-800 inline-flex items-center gap-1">
+          <button onClick={() => { setPeriod(""); setWard(""); setCustomRange(null); setCustomDraft({ from: "", to: "" }); setCustomErr(""); }} className="text-sm text-gray-500 hover:text-gray-800 inline-flex items-center gap-1">
             <X size={14} />Clear
           </button>
         )}
