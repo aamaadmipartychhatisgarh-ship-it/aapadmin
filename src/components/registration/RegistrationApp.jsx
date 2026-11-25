@@ -1279,7 +1279,7 @@ function PeopleTab({ filterQs, onError, canDelete = false, canConvert = false, p
     }
   }
 
-  // BULK Convert to Contact — the selected eligible Workers (rating 8-10) in one go. The server converts them one by one with
+  // BULK Convert to Contact — the selected eligible Workers (Rank above 3) in one go. The server converts them one by one with
   // the SAME rules as the single button (eligibility, duplicates, already converted) and reports each result.
   const [convSel, setConvSel] = useState(() => new Set());
   const [bulkConverting, setBulkConverting] = useState(false);
@@ -1394,7 +1394,7 @@ function PeopleTab({ filterQs, onError, canDelete = false, canConvert = false, p
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs text-gray-500 bg-gray-50">
-                {/* Bulk Convert to Contact: select the eligible Workers (rating 8-10, counted, not converted yet). */}
+                {/* Bulk Convert to Contact: select the eligible Workers (Rank above 3, counted, not converted yet). */}
                 <th className="px-3 py-2 w-8">
                   {canConvert && eligibleRows.length > 0 && (
                     <input type="checkbox" aria-label="Select all eligible workers on this page" data-testid="convert-select-all" className="accent-[#164FA3]"

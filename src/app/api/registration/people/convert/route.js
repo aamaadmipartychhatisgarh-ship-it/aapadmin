@@ -12,7 +12,7 @@ const MAX_BULK = 500;
 
 // POST { ids: [registration ids] } — BULK "Convert to Contact". Same access rule as the single convert (the Registration module
 // + the right to create Contacts). Each registration is converted on its own with the SAME locked, re-checked logic as the
-// single button (lib/registrationConvert): only Workers rated 8/10 or higher, counted, not yet converted; an existing Contact
+// single button (lib/registrationConvert): only Workers with Rank above 3, counted, not yet converted; an existing Contact
 // with the same mobile is linked, never duplicated. One failure never stops the rest; every id gets its own result.
 export async function POST(req) {
   try {

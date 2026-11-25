@@ -15,7 +15,7 @@ export async function GET(req) {
   try {
     const { session, error } = await requireRegistrationAccess();
     if (error) return error;
-    // One-time backfill of automatic Contact conversion (Rank >= 10) for workers registered before it existed — runs once,
+    // One-time backfill of automatic Contact conversion (Rank above 3) for workers registered before it existed — runs once,
     // resumable; waited for briefly so the list already shows the result, never longer than a few seconds.
     await Promise.race([runAutoConvertBackfill(), new Promise((r) => setTimeout(r, 8000))]);
     const { searchParams } = new URL(req.url);

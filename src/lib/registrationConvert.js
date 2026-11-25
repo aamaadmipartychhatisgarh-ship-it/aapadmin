@@ -16,12 +16,14 @@ import { hasApprovalStatusColumn } from "@/lib/contactExtras";
 //   contacts.source_registration_id  — UNIQUE: one Contact per Registration, ever
 //   reg_people.converted_contact_id / converted_at / converted_by
 // The Registration itself (and its history) is never deleted or altered otherwise.
-export const MIN_CONVERT_RATING = 8;   // the top 3 ratings (8, 9, 10)
+// Rank (worker_rating) MORE THAN 3 — i.e. 4 to 10 — is eligible: the Convert to Contact button / Bulk Convert, and automatic
+// conversion (AUTO_CONVERT_RANK below). Rank 1-3 is never converted.
+export const MIN_CONVERT_RATING = 4;
 
-// AUTOMATIC conversion: a counted Worker whose Rank (reg_people.worker_rating, its numeric value) is 10 OR HIGHER is converted
+// AUTOMATIC conversion: a counted Worker whose Rank (reg_people.worker_rating, its numeric value) is MORE THAN 3 (4 or higher) is converted
 // by the backend, with no button — on registration, on every edit / Rank change, and once for every existing record (backfill).
-// Below 10 is never converted automatically (the manual button above still applies from 8).
-export const AUTO_CONVERT_RANK = 10;
+// Rank 1-3 is never converted.
+export const AUTO_CONVERT_RANK = 4;    // Rank > 3
 export function isAutoConvertEligible(p) {
   const r = Number(p?.worker_rating);
   return !!p && p.person_type === "worker" && p.status === "active" && Number.isFinite(r) && r >= AUTO_CONVERT_RANK;
@@ -112,7 +114,7 @@ export async function convertRegistrationToContact({ registrationId, userId, mod
       await conn.rollback();
       return fail(400, p.person_type !== "worker" ? "Only Worker registrations can be converted to a Contact."
         : p.status !== "active" ? "Only counted registrations (not duplicate / rejected) can be converted."
-        : `Only Workers rated ${MIN_CONVERT_RATING}/10 or higher can be converted (this worker is rated ${p.worker_rating ?? "—"}/10).`);
+        : `Only Workers with a Rank above 3 can be converted (this worker's Rank is ${p.worker_rating ?? "—"}).`);
     }
     // Mandatory Contact fields: name + a valid mobile. Never create an incomplete Contact.
     const name = String(p.name || "").trim();
@@ -295,7 +297,7 @@ export function runAutoConvertBackfill() {
   if (!backfillRun) backfillRun = (async () => {
     await ensureConvertSchema();
     await query(`CREATE TABLE IF NOT EXISTS app_migrations (name VARCHAR(128) PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-    if ((await query("SELECT 1 FROM app_migrations WHERE name = 'reg_auto_convert_backfill_v1' LIMIT 1")).length) return { skipped: true };
+    if ((await query("SELECT 1 FROM app_migrations WHERE name = 'reg_auto_convert_backfill_rank_gt3' LIMIT 1")).length) return { skipped: true };
     const summary = { eligible: 0, created: 0, linked: 0, already: 0, failed: 0 };
     const rows = await query(
       `SELECT id FROM reg_people WHERE person_type = 'worker' AND status = 'active' AND worker_rating >= ? ORDER BY id`, [AUTO_CONVERT_RANK]);
@@ -305,7 +307,7 @@ export function runAutoConvertBackfill() {
       const out = await autoConvertRegistration(r.id, { source: "backfill" });
       if (summary[out.outcome] != null) summary[out.outcome] += 1;
     }
-    await query("INSERT IGNORE INTO app_migrations (name) VALUES ('reg_auto_convert_backfill_v1')");
+    await query("INSERT IGNORE INTO app_migrations (name) VALUES ('reg_auto_convert_backfill_rank_gt3')");
     console.log("[registration] auto-convert backfill:", JSON.stringify(summary));
     return summary;
   })().catch((e) => { backfillRun = null; console.error("[registration] auto-convert backfill:", e?.message || e); return { error: e?.message }; });

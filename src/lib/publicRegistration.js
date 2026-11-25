@@ -490,7 +490,7 @@ export async function submitPublicRegistration(req, token) {
     // Spend the proof so one verification cannot be replayed to push a second
     // person through on the same number.
     await consumeVerification(verificationId);
-    // AUTOMATIC Contact conversion (Rank >= 10): done by the backend right after the save — never blocks or fails it.
+    // AUTOMATIC Contact conversion (Rank above 3): done by the backend right after the save — never blocks or fails it.
     if (out.newId) await afterRegistrationSaved(out.newId, { source: "registration" });
 
     // Just an acknowledgement — no counts, for the same reason the bootstrap
