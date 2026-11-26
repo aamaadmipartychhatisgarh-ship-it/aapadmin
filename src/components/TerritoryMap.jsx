@@ -57,10 +57,13 @@ export default function TerritoryMap() {
     return () => { window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
   }, []);
 
+  // Inside each Division, the district with the MOST workers comes first (then by name). Divisions keep their order.
+  const byWorkers = (a, b) => ((Number(b.worker_count) || 0) - (Number(a.worker_count) || 0)) || String(a.name || "").localeCompare(String(b.name || ""));
   const zones = useMemo(() => {
     const m = {};
     districts.forEach((d) => { (m[d.zone_name] = m[d.zone_name] || []).push(d); });
-    return Object.entries(m);
+    return Object.entries(m).map(([z, items]) => [z, [...items].sort(byWorkers)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [districts]);
 
   const hovered = hoveredId ? districts.find((d) => d.id === hoveredId) : null;
@@ -97,7 +100,8 @@ export default function TerritoryMap() {
                     { header: "Strength %", flex: 1, align: "right" },
                     { header: "Band", flex: 1 },
                   ],
-                  rows: districts.map((d) => {
+                  // Same order as the screen: Division by Division, most workers first.
+                  rows: zones.flatMap(([, items]) => items).map((d) => {
                     const t = targetInfo(d);
                     return [
                       d.zone_name || "—",
