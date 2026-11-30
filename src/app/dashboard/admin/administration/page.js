@@ -14,7 +14,7 @@ import MasterDataSettings from "../settings/page";
 // Caste Master + Voter (Polling Station) Master were moved here from the Leader
 // Assessment module. Reuse the EXACT same components (same APIs, same records) —
 // no duplicate implementation.
-import { CasteMaster, PollingMaster } from "@/app/dashboard/leader-assessment/page";
+import { CasteMaster } from "@/app/dashboard/leader-assessment/page";
 import PartyMaster from "@/components/PartyMaster";
 import MasterDataAudit from "@/components/MasterDataAudit";
 import PageAccessManager from "@/components/PageAccessManager";
@@ -24,7 +24,6 @@ const TABS = [
   { key: "users", label: "Users" },
   { key: "master", label: "Master Data" },
   { key: "castes", label: "Caste Master" },
-  { key: "polling", label: "Polling Station Master" },
   { key: "parties", label: "Party Master" },
   { key: "audit", label: "Audit" },
   { key: "page_access", label: "Pages Access" },
@@ -37,7 +36,6 @@ const TAB_PAGE_KEY = {
   master: "master_data",
   audit: "master_data",
   castes: "caste_master",
-  polling: "polling_master",
   parties: "party_master",
 };
 
@@ -164,7 +162,6 @@ function Body({ session }) {
       {tab === "master" && canPage("master_data") && <MasterDataSettings embedded />}
       {tab === "audit" && canPage("master_data") && <MasterDataAudit />}
       {tab === "castes" && canPage("caste_master") && <CasteMaster flash={flash} fail={fail} />}
-      {tab === "polling" && canPage("polling_master") && <PollingMaster flash={flash} fail={fail} />}
       {tab === "parties" && canPage("party_master") && <PartyMaster flash={flash} fail={fail} />}
       {tab === "page_access" && canTab("page_access") && <PageAccessManager />}
     </div>

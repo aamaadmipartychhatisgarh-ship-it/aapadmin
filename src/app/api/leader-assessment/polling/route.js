@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { syncAssemblies } from "@/lib/leaderAssessment";
+import { villagesByAssembly } from "@/lib/pollingVillages";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +41,9 @@ export async function GET(req) {
         ORDER BY ml.name ASC`,
       params
     );
+    const villages = await villagesByAssembly(null);   // every Vidhan Sabha's villages, one query
     const items = rows.map((r) => ({
+      villages: villages.get(r.assembly_id) || [],
       assembly_id: r.assembly_id,
       assembly_name: r.assembly_name,
       district: r.district || null,

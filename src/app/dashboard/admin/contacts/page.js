@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Loader2, Users as UsersIcon, Star, UserCheck, AlertCircle } from "lucide-react";
+import { Loader2, Users as UsersIcon, Star, UserCheck, AlertCircle, ClipboardList } from "lucide-react";
 import { isAdmin, normalizeRole, ROLES } from "@/lib/permissions";
 import { usePageGuard } from "@/components/usePageGuard";
 import ContactsModule from "@/components/contacts/ContactsModule";
 import { WrongNumbersDashboard } from "@/app/dashboard/admin/wrong-numbers/page";
+import { PollingMaster } from "@/app/dashboard/leader-assessment/page";
+import { usePageAccess } from "@/components/usePageAccess";
 
 // Thin auth-gate wrapper — the actual Contacts UI/workflow lives in the ONE
 // shared ContactsModule, rendered here in "admin" mode and by
@@ -37,7 +39,15 @@ export default function Page() {
     if (typeof window === "undefined") return;
     const t = new URLSearchParams(window.location.search).get("tab");
     if (t === "wrong") setTab("wrong");
+    if (t === "polling") setTab("polling");
   }, []);
+  // Polling Station Master (moved here from Administration): shown to users who hold it (the same page key / grant as before);
+  // its API keeps its own check.
+  const pageAccess = usePageAccess();
+  const canPolling = pageAccess.has("polling_master");
+  const [note, setNote] = useState(null);
+  const flash = useCallback((m) => { setNote({ ok: true, m }); setTimeout(() => setNote(null), 3500); }, []);
+  const fail = useCallback((m) => setNote({ ok: false, m }), []);
 
   useEffect(() => {
     if (status === "unauthenticated") router.push("/login");
@@ -62,6 +72,7 @@ export default function Page() {
         <Link href="/dashboard/admin/active-workers" className={tabCls(false)}><UsersIcon size={15} /> Active Workers</Link>
         {isSuper && <Link href="/dashboard/admin/influencers" className={tabCls(false)}><Star size={15} /> Influencers</Link>}
         <button className={tabCls(tab === "wrong")} onClick={() => setTab("wrong")}><AlertCircle size={15} /> Status Management</button>
+        {canPolling && <button className={tabCls(tab === "polling")} onClick={() => setTab("polling")} data-testid="tab-polling"><ClipboardList size={15} /> Polling Station Master</button>}
         {/* Incomplete Designation is reached from the page's top navigation group
             (and the sidebar); it was removed from this tab bar to avoid showing the
             same entry twice on the Contacts page. */}
@@ -69,9 +80,12 @@ export default function Page() {
             from its own sidebar entry / dedicated page. */}
       </div>
 
+      {note && <div className={`rounded-lg border px-4 py-2.5 text-sm ${note.ok ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"}`}>{note.m}</div>}
       {tab === "wrong"
         ? <WrongNumbersDashboard session={session} oversight canDelete={isAdmin(session)} />
-        : <ContactsModule session={session} mode="admin" />}
+        : tab === "polling" && canPolling
+          ? <PollingMaster flash={flash} fail={fail} />
+          : <ContactsModule session={session} mode="admin" />}
     </div>
   );
 }

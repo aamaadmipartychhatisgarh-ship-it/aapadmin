@@ -167,7 +167,8 @@ export const PAGES = [
     roles: [ROLES.SUPER_ADMIN] },
   { key: "caste_master", label: "Caste Master", href: "/dashboard/admin/administration?tab=castes", prefixes: [], tab: true, parent: "administration", icon: "UserCheck",
     roles: [...OVERSIGHT] },
-  { key: "polling_master", label: "Polling Station Master", href: "/dashboard/admin/administration?tab=polling", prefixes: [], tab: true, parent: "administration", icon: "ClipboardList",
+  // Polling Station Master now lives INSIDE the Contacts page (its own tab), no longer under Administration.
+  { key: "polling_master", label: "Polling Station Master", href: "/dashboard/admin/contacts?tab=polling", prefixes: [], tab: true, parent: "contacts", icon: "ClipboardList",
     roles: [...OVERSIGHT] },
   { key: "party_master", label: "Party Master", href: "/dashboard/admin/administration?tab=parties", prefixes: [], tab: true, parent: "administration", icon: "Flag",
     roles: [...OVERSIGHT] },
