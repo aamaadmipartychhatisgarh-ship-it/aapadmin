@@ -47,7 +47,7 @@ const TABS = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, scoped: false },
   { key: "mla", label: "MLA Profile", icon: UserSquare2, scoped: false },
   // Vote-only comparison of the current MLA vs the AAP candidate, per assembly.
-  { key: "comparison", label: "Comparison", icon: BarChart3, scoped: false },
+  { key: "comparison", label: "Results", icon: BarChart3, scoped: false },
   { key: "candidates", label: "AAP Candidates", icon: Users, scoped: false },
   // Caste Master and Voter Master (Polling Station Master) were MOVED to
   // Administration → they are no longer tabs here. The CasteMaster / PollingMaster

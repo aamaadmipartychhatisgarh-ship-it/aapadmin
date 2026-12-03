@@ -91,7 +91,7 @@ export const PAGES = [
     roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN, ROLES.SUPERVISOR] },
   { key: "la_aap_candidates", label: "MLA Information · AAP Candidate", href: "/dashboard/leader-assessment?tab=candidates", prefixes: [], tab: true, parent: "leader_assessment", icon: "Users",
     roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN, ROLES.SUPERVISOR] },
-  { key: "la_comparison", label: "MLA Information · Comparison", href: "/dashboard/leader-assessment?tab=comparison", prefixes: [], tab: true, parent: "leader_assessment", icon: "BarChart3",
+  { key: "la_comparison", label: "MLA Information · Results", href: "/dashboard/leader-assessment?tab=comparison", prefixes: [], tab: true, parent: "leader_assessment", icon: "BarChart3",
     roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN, ROLES.SUPERVISOR] },
   { key: "media", label: "Media", href: "/dashboard/media", prefixes: ["/dashboard/media"], icon: "Newspaper",
     roles: [...OVERSIGHT, ROLES.PRESS_MEDIA, ROLES.MEDIA_USER] },
