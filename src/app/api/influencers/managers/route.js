@@ -60,14 +60,14 @@ export async function GET(req) {
   }
 }
 
-// POST { manager_id } | { user_id } | { contact_id }, assembly_ids: [] → create the manager or replace their assemblies.
+// POST { manager_id } | { user_id } | { contact_id } | { influencer_id }, assembly_ids: [] → create the manager or replace their assemblies.
 export async function POST(req) {
   const { session, error } = await guard();
   if (error) return error;
   try {
     const body = await req.json().catch(() => ({}));
-    const who = { managerId: Number(body?.manager_id) || null, userId: Number(body?.user_id) || null, contactId: Number(body?.contact_id) || null };
-    if (!who.managerId && !who.userId && !who.contactId) return NextResponse.json({ message: "Choose the person to make Influencer Manager." }, { status: 400, headers: NO_STORE });
+    const who = { managerId: Number(body?.manager_id) || null, userId: Number(body?.user_id) || null, contactId: Number(body?.contact_id) || null, influencerId: Number(body?.influencer_id) || null };
+    if (!who.managerId && !who.userId && !who.contactId && !who.influencerId) return NextResponse.json({ message: "Choose the person to make Influencer Manager." }, { status: 400, headers: NO_STORE });
     const ids = Array.isArray(body?.assembly_ids) ? body.assembly_ids : [];
     const r = await saveInfluencerManager(who, ids, session.user.id);
     if (r.error) return NextResponse.json({ message: r.error }, { status: r.status || 400, headers: NO_STORE });
@@ -75,7 +75,7 @@ export async function POST(req) {
     const n = r.assemblies.length;
     let message = `${r.name} is an Influencer Manager for ${n} Vidhan Sabha${n === 1 ? "" : "s"}.`;
     if (r.moved.length) message += ` ${r.moved.length} moved from another manager.`;
-    if (!r.can_login) message += " (No login linked — shown as the manager; they can't open the app until a login user is linked to this contact.)";
+    if (!r.can_login) message += " (No app login found for this person — they are shown as the manager, but can open the app only once a login user is linked to their mobile / contact.)";
     return NextResponse.json({ message, managers: await listInfluencerManagers() }, { headers: NO_STORE });
   } catch (e) {
     console.error("[influencer managers] POST:", e?.message || e);

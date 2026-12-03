@@ -11,7 +11,9 @@ import Avatar from "@/components/Avatar";
 const BRAND = "#164FA3";
 const roleText = (r) => String(r || "").replace(/_/g, " ");
 
-export default function InfluencerManagerModal({ onClose, onChanged }) {
+// `influencer` (optional): open straight on that influencer — Influencers list → "Create Manager" on the row. Their own Vidhan
+// Sabha is pre-selected; if they already are a manager, their current allocation opens for editing.
+export default function InfluencerManagerModal({ onClose, onChanged, influencer = null }) {
   const [data, setData] = useState(null);          // { managers, assemblies }
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -35,6 +37,20 @@ export default function InfluencerManagerModal({ onClose, onChanged }) {
     } catch (e) { setErr(e.message); }
   }
   useEffect(() => { load(); }, []);
+  const [presetDone, setPresetDone] = useState(false);
+  useEffect(() => {
+    if (!data || presetDone || !influencer) return;
+    setPresetDone(true);
+    const existing = (data.managers || []).find((m) => m.influencer_id === Number(influencer.id));
+    if (existing) { startEdit(existing); return; }
+    setEditing({
+      manager_id: null, isNew: true,
+      person: { kind: "influencer", influencer_id: Number(influencer.id), name: influencer.name, photo_url: influencer.photo_url || null,
+        phone: influencer.phone || null, assembly: influencer.assembly_name || null, role: "influencer", can_login: null },
+      assembly_ids: new Set(influencer.assembly_id ? [Number(influencer.assembly_id)] : []),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, influencer, presetDone]);
 
   useEffect(() => {
     const q = userQ.trim();
@@ -87,7 +103,7 @@ export default function InfluencerManagerModal({ onClose, onChanged }) {
       const p = editing.person || {};
       const body = editing.manager_id
         ? { manager_id: editing.manager_id }
-        : (p.user_id ? { user_id: p.user_id } : { contact_id: p.contact_id });
+        : p.influencer_id ? { influencer_id: p.influencer_id } : (p.user_id ? { user_id: p.user_id } : { contact_id: p.contact_id });
       const r = await fetch("/api/influencers/managers", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, assembly_ids: [...editing.assembly_ids] }),
@@ -144,7 +160,7 @@ export default function InfluencerManagerModal({ onClose, onChanged }) {
                       <Avatar name={m.name} src={m.photo_url} size={36} className="bg-[#164FA3]/10 shrink-0" textClassName="text-[#164FA3] text-xs" />
                       <div className="min-w-0 flex-1">
                         <div className="font-semibold text-gray-900">{m.name}
-                          <span className="text-xs font-normal text-gray-400 capitalize"> · {m.can_login ? `${m.username || ""}${m.role ? ` · ${roleText(m.role)}` : ""}` : "contact · no login"}{m.is_active ? "" : " · inactive"}</span></div>
+                          <span className="text-xs font-normal text-gray-400 capitalize"> · {m.influencer_id ? `influencer${m.can_login ? ` · login ${m.username || ""}` : " · no login"}` : m.can_login ? `${m.username || ""}${m.role ? ` · ${roleText(m.role)}` : ""}` : "contact · no login"}{m.is_active ? "" : " · inactive"}</span></div>
                         <div className="text-xs text-gray-500 mb-1.5">{m.assemblies.length} Vidhan Sabha{m.assemblies.length === 1 ? "" : "s"} · {m.influencers} influencer{m.influencers === 1 ? "" : "s"}</div>
                         <div className="flex flex-wrap gap-1">
                           {m.assemblies.length ? m.assemblies.map((a) => (
@@ -174,9 +190,9 @@ export default function InfluencerManagerModal({ onClose, onChanged }) {
                         <Avatar name={editing.person.name} src={editing.person.photo_url} size={28} className="bg-[#164FA3]/10 shrink-0" textClassName="text-[#164FA3] text-[10px]" />
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-semibold text-gray-900 truncate">{editing.person.name}</div>
-                          <div className="text-[11px] text-gray-500 truncate capitalize">{sub(editing.person)}{editing.person.can_login ? "" : " · no login"}</div>
+                          <div className="text-[11px] text-gray-500 truncate capitalize">{sub(editing.person)}{editing.person.can_login === false ? " · no login" : ""}</div>
                         </div>
-                        <button type="button" onClick={() => { setUserOpen(true); setUserQ(""); }} className="text-xs font-semibold text-[#164FA3] hover:underline">Change</button>
+                        {editing.person.kind !== "influencer" && <button type="button" onClick={() => { setUserOpen(true); setUserQ(""); }} className="text-xs font-semibold text-[#164FA3] hover:underline">Change</button>}
                       </div>
                     ) : (
                       <div className="relative">
@@ -212,7 +228,7 @@ export default function InfluencerManagerModal({ onClose, onChanged }) {
                         </div>
                       </>
                     )}
-                    {editing.person && !editing.person.can_login && !userOpen && (
+                    {editing.person && editing.person.can_login === false && !userOpen && (
                       <p className="text-[11px] text-amber-700 mt-1">This contact has no login — they will be shown as the manager, but cannot open the app until a login user is linked to them.</p>
                     )}
                   </div>

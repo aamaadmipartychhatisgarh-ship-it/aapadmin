@@ -35,8 +35,8 @@ export async function GET(req) {
       `SELECT a.*, ml.name AS master_name, dl.name AS master_district, dl.id AS master_district_id,
               ll.id AS master_lok_sabha_id, ll.name AS master_lok_sabha, ll.sort_order AS master_lok_sabha_sort,
               im.id AS influencer_manager_id,
-              COALESCE(NULLIF(TRIM(imc.person_name), ''), imu.username) AS influencer_manager,
-              COALESCE(NULLIF(TRIM(imc.photo_url), ''), NULLIF(TRIM(imu.photo_url), '')) AS influencer_manager_photo,
+              COALESCE(NULLIF(TRIM(imi.name), ''), NULLIF(TRIM(imc.person_name), ''), imu.username) AS influencer_manager,
+              COALESCE(NULLIF(TRIM(imi.photo_url), ''), NULLIF(TRIM(imc.photo_url), ''), NULLIF(TRIM(imu.photo_url), '')) AS influencer_manager_photo,
               m.name AS mla_name, m.photo_url AS mla_photo_url, m.party AS mla_party,
               (SELECT COUNT(*) FROM la_aap_candidates c WHERE c.assembly_id = a.id) AS candidate_count
          FROM la_assemblies a
@@ -48,6 +48,7 @@ export async function GET(req) {
          LEFT JOIN influencer_managers im ON im.id = ima.manager_id
          LEFT JOIN users imu ON imu.id = im.user_id
          LEFT JOIN contacts imc ON imc.id = COALESCE(im.contact_id, imu.contact_id)
+         LEFT JOIN influencers imi ON imi.id = im.influencer_id
          ${whereSql}
          ORDER BY ml.name ASC`,
       params

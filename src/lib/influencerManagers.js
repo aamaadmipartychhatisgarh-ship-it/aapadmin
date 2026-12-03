@@ -29,11 +29,13 @@ export async function ensureInfluencerManagers() {
     id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     user_id INT NULL,
     contact_id INT NULL,
+    influencer_id INT NULL,
     created_by INT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_im_user (user_id),
-    UNIQUE KEY uq_im_contact (contact_id)
+    UNIQUE KEY uq_im_contact (contact_id),
+    UNIQUE KEY uq_im_influencer (influencer_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
   await query(`CREATE TABLE IF NOT EXISTS influencer_manager_assemblies (
     assembly_id INT NOT NULL PRIMARY KEY,
@@ -53,6 +55,10 @@ export async function ensureInfluencerManagers() {
       ADD COLUMN contact_id INT NULL AFTER user_id,
       ADD UNIQUE KEY uq_im_user (user_id),
       ADD UNIQUE KEY uq_im_contact (contact_id)`);
+  }
+  // v3: an INFLUENCER can be made a manager (Influencers list → "Create Manager" on the row).
+  if (!(await columnsOf("influencer_managers")).has("influencer_id")) {
+    await query("ALTER TABLE influencer_managers ADD COLUMN influencer_id INT NULL AFTER contact_id, ADD UNIQUE KEY uq_im_influencer (influencer_id)");
   }
   const ac = await columnsOf("influencer_manager_assemblies");
   if (!ac.has("manager_id")) {
@@ -96,18 +102,19 @@ export async function isInfluencerManager(userId) {
 // (the manager's own contact, else their login's linked contact), else the username.
 export const MANAGER_DISPLAY_JOINS = `
   LEFT JOIN users mu ON mu.id = m.user_id
-  LEFT JOIN contacts mc ON mc.id = COALESCE(m.contact_id, mu.contact_id)`;
+  LEFT JOIN contacts mc ON mc.id = COALESCE(m.contact_id, mu.contact_id)
+  LEFT JOIN influencers mi ON mi.id = m.influencer_id`;
 export const MANAGER_DISPLAY_COLS = `
-  COALESCE(NULLIF(TRIM(mc.person_name), ''), mu.username) AS manager_name,
+  COALESCE(NULLIF(TRIM(mi.name), ''), NULLIF(TRIM(mc.person_name), ''), mu.username) AS manager_name,
   mu.username AS manager_username, mu.role AS manager_role,
-  COALESCE(NULLIF(TRIM(mc.photo_url), ''), NULLIF(TRIM(mu.photo_url), '')) AS manager_photo,
-  mc.phone_number AS manager_phone`;
+  COALESCE(NULLIF(TRIM(mi.photo_url), ''), NULLIF(TRIM(mc.photo_url), ''), NULLIF(TRIM(mu.photo_url), '')) AS manager_photo,
+  COALESCE(mi.phone, mc.phone_number) AS manager_phone`;
 
 // Every manager with their person details and allocated assemblies (+ live influencer count per assembly).
 export async function listInfluencerManagers() {
   await ensureInfluencerManagers();
   const managers = await query(
-    `SELECT m.id, m.user_id, m.contact_id, mu.is_active, ${MANAGER_DISPLAY_COLS}
+    `SELECT m.id, m.user_id, m.contact_id, m.influencer_id, mu.is_active, ${MANAGER_DISPLAY_COLS}
        FROM influencer_managers m ${MANAGER_DISPLAY_JOINS}
       ORDER BY manager_name`
   );
@@ -128,7 +135,8 @@ export async function listInfluencerManagers() {
     const assemblies = by.get(m.id) || [];
     return {
       id: Number(m.id), user_id: m.user_id != null ? Number(m.user_id) : null, contact_id: m.contact_id != null ? Number(m.contact_id) : null,
-      name: m.manager_name || (m.contact_id ? `Contact #${m.contact_id}` : `User #${m.user_id}`), username: m.manager_username || null,
+      influencer_id: m.influencer_id != null ? Number(m.influencer_id) : null,
+      name: m.manager_name || (m.influencer_id ? `Influencer #${m.influencer_id}` : m.contact_id ? `Contact #${m.contact_id}` : `User #${m.user_id}`), username: m.manager_username || null,
       role: m.manager_role || null, photo_url: m.manager_photo || null, phone: m.manager_phone || null,
       can_login: m.user_id != null, is_active: m.is_active == null ? true : !!Number(m.is_active),
       assemblies, influencers: assemblies.reduce((s, a) => s + a.influencers, 0),
@@ -138,9 +146,29 @@ export async function listInfluencerManagers() {
 
 // Resolve the picked person to a manager row (created when new). { user_id } or { contact_id }; a contact with a login user is
 // stored as that user, so the same person never becomes two managers.
-async function resolveManager({ userId, contactId }, by) {
+async function resolveManager({ userId, contactId, influencerId }, by) {
   let uid = Number(userId) || null;
   let cid = Number(contactId) || null;
+  const iid = Number(influencerId) || null;
+  if (iid && !uid && !cid) {
+    const [inf] = await query("SELECT id, phone FROM influencers WHERE id = ?", [iid]);
+    if (!inf) return { error: "Influencer not found.", status: 404 };
+    // The influencer's own row (kept even when a login is found, so the Influencers list shows them as a manager). When their
+    // mobile belongs to a contact with a login user, that user is linked too, so they can open their Vidhan Sabhas in the app.
+    const ten = String(inf.phone || "").replace(/\D/g, "").slice(-10);
+    let loginId = null;
+    if (ten.length === 10) {
+      const [lu] = await query(
+        `SELECT u.id FROM users u JOIN contacts c ON c.id = u.contact_id
+          WHERE (u.is_active IS NULL OR u.is_active = 1) AND RIGHT(REGEXP_REPLACE(COALESCE(c.phone_number, ''), '[^0-9]', ''), 10) = ?
+            AND NOT EXISTS (SELECT 1 FROM influencer_managers x WHERE x.user_id = u.id AND (x.influencer_id IS NULL OR x.influencer_id <> ?))
+          ORDER BY u.id LIMIT 1`, [ten, iid]).catch(() => []);
+      if (lu) loginId = Number(lu.id);
+    }
+    await query("INSERT INTO influencer_managers (influencer_id, user_id, created_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP, user_id = COALESCE(user_id, VALUES(user_id))", [iid, loginId, by ?? null]);
+    const [m] = await query("SELECT id, user_id FROM influencer_managers WHERE influencer_id = ?", [iid]);
+    return { managerId: Number(m.id), userId: m.user_id != null ? Number(m.user_id) : null };
+  }
   if (cid && !uid) {
     const [c] = await query("SELECT id, person_name FROM contacts WHERE id = ?", [cid]);
     if (!c) return { error: "Contact not found.", status: 404 };

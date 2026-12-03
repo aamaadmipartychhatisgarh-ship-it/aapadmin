@@ -127,7 +127,8 @@ export default function InfluencersPage() {
   // An Influencer Manager without the Influencers page itself: limited to their allocated Vidhan Sabhas (server-enforced).
   const limited = !!(stats?.scope && stats.scope.all === false);
   const [showImport, setShowImport] = useState(false);
-  const [showManagers, setShowManagers] = useState(false);
+  const [showManagers, setShowManagers] = useState(false); // false | the influencer row the manager screen is opened for
+  const [managerByInfluencer, setManagerByInfluencer] = useState({}); // influencer id → { id, assemblies } (Admins only)
 
   // Debounce the search box.
   useEffect(() => {
@@ -180,6 +181,19 @@ export default function InfluencersPage() {
     } catch { /* keep last stats */ }
   }, [canAccess]);
 
+  // Which influencers are Influencer Managers (for the "Manager" column) — Admins only, like the manager screen itself.
+  const loadManagers = useCallback(async () => {
+    if (!canManageManagers) return;
+    try {
+      const r = await fetch("/api/influencers/managers", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const map = {};
+      for (const m of d.managers || []) if (m.influencer_id) map[m.influencer_id] = m;
+      setManagerByInfluencer(map);
+    } catch (e) { /* column just shows "Create Manager" */ }
+  }, [canManageManagers]);
+  useEffect(() => { if (mode === "list") loadManagers(); }, [mode, loadManagers]);
   useEffect(() => { if (mode === "list") { loadList(); loadStats(); } }, [mode, loadList, loadStats]);
 
   async function openEdit(id) {
@@ -305,14 +319,6 @@ export default function InfluencersPage() {
           >
             <Plus size={17} /> Add Influencer
           </button>
-          {/* Influencer Managers: an existing user + whole Vidhan Sabhas allocated to them (Admins only; server-checked). */}
-          {canManageManagers && (
-            <button onClick={() => setShowManagers(true)} data-testid="influencer-managers"
-              className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border-2 text-sm font-semibold bg-white hover:bg-blue-50"
-              style={{ borderColor: BRAND, color: BRAND }}>
-              <UserCog size={17} /> Create Influencer Manager
-            </button>
-          )}
         </div>
       </div>
       {limited && (
@@ -321,7 +327,9 @@ export default function InfluencersPage() {
           {stats.scope.assemblies.length ? stats.scope.assemblies.join(", ") : "none allocated yet (ask an Admin)"}.
         </div>
       )}
-      {showManagers && <InfluencerManagerModal onClose={() => setShowManagers(false)} onChanged={() => { loadList(); loadStats(); }} />}
+      {/* Influencer Managers — opened from the "Manager" column of a row (Create Manager / the manager chip). */}
+      {showManagers && <InfluencerManagerModal influencer={showManagers === true ? null : showManagers} onClose={() => setShowManagers(false)}
+        onChanged={() => { loadList(); loadStats(); loadManagers(); }} />}
 
       {/* "Tomorrow Follow-up" reminders for the signed-in Supervisor-2 (the API returns
           nothing for anyone else, so this renders nothing for other users). */}
@@ -469,14 +477,15 @@ export default function InfluencersPage() {
                 <th className="px-4 py-3 font-semibold">Joined By</th>
                 <th className="px-4 py-3 font-semibold whitespace-nowrap">Follow-up Date</th>
                 <th className="px-4 py-3 font-semibold">Remark</th>
+                {canManageManagers && <th className="px-4 py-3 font-semibold whitespace-nowrap">Manager</th>}
                 <th className="px-4 py-3 font-semibold text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading ? (
-                <tr><td colSpan={7} className="px-4 py-16 text-center text-gray-400"><Loader2 className="animate-spin inline" size={22} /></td></tr>
+                <tr><td colSpan={canManageManagers ? 8 : 7} className="px-4 py-16 text-center text-gray-400"><Loader2 className="animate-spin inline" size={22} /></td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-16 text-center text-gray-400">
+                <tr><td colSpan={canManageManagers ? 8 : 7} className="px-4 py-16 text-center text-gray-400">
                   <Users size={30} className="mx-auto mb-2 opacity-40" />
                   No influencers found.
                 </td></tr>
@@ -536,6 +545,24 @@ export default function InfluencersPage() {
                       ? <div className="whitespace-pre-wrap break-words leading-snug">{r.remark}</div>
                       : <span className="text-gray-400">—</span>}
                   </td>
+                  {/* Make THIS influencer an Influencer Manager (their Vidhan Sabha pre-selected), or open their allocation. */}
+                  {canManageManagers && (
+                    <td className="px-4 py-3 whitespace-nowrap" data-testid="influencer-manager-cell">
+                      {managerByInfluencer[r.id] ? (
+                        <button type="button" onClick={() => setShowManagers(r)} data-testid="influencer-manager-chip"
+                          title={`Manager of: ${managerByInfluencer[r.id].assemblies.map((a) => a.name).join(", ") || "no Vidhan Sabha yet"} — click to change`}
+                          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold ring-1 ring-emerald-200 hover:bg-emerald-100">
+                          <UserCog size={14} /> Manager · {managerByInfluencer[r.id].assemblies.length} VS
+                        </button>
+                      ) : (
+                        <button type="button" onClick={() => setShowManagers(r)} data-testid="influencer-make-manager"
+                          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold bg-white hover:bg-blue-50"
+                          style={{ borderColor: BRAND, color: BRAND }}>
+                          <UserCog size={14} /> Create Manager
+                        </button>
+                      )}
+                    </td>
+                  )}
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-1">
                       <button onClick={() => setViewRow(r)} title="View" className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500"><Eye size={16} /></button>
