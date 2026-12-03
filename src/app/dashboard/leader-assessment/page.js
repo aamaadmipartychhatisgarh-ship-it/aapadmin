@@ -416,6 +416,27 @@ function Overview({ flash, fail }) {
     setOpenId(id);
   }, []);
 
+  // Assemblies list grouped Lok Sabha → District → Assembly (Master hierarchy; Lok Sabha by its Master order then name, District and
+  // Assembly by name). Assemblies whose District has no Lok Sabha are kept, under "Lok Sabha not set", last.
+  const [lsFilter, setLsFilter] = useState("");
+  const lsGroups = useMemo(() => {
+    const m = new Map();
+    for (const a of assemblies) {
+      const key = a.lok_sabha_id != null ? `id:${a.lok_sabha_id}` : a.lok_sabha ? `n:${a.lok_sabha}` : "none";
+      if (!m.has(key)) m.set(key, { key, name: a.lok_sabha || "Lok Sabha not set", sort: a.lok_sabha_sort, none: key === "none", items: [] });
+      m.get(key).items.push(a);
+    }
+    const cmp = (x, y) => String(x || "").localeCompare(String(y || ""));
+    return [...m.values()].sort((x, y) => (x.none - y.none)
+      || ((x.sort ?? 1e9) - (y.sort ?? 1e9)) || cmp(x.name, y.name)).map((g) => {
+      const d = new Map();
+      for (const a of g.items) { const k = a.district || "District not set"; if (!d.has(k)) d.set(k, []); d.get(k).push(a); }
+      const districts = [...d.entries()].sort((x, y) => cmp(x[0], y[0])).map(([name, items]) => ({ name, items: items.sort((x, y) => cmp(x.name, y.name)) }));
+      return { key: g.key, name: g.name, none: g.none, count: g.items.length, districts };
+    });
+  }, [assemblies]);
+  useEffect(() => { if (lsFilter && !lsGroups.some((g) => g.key === lsFilter)) setLsFilter(""); }, [lsGroups, lsFilter]);
+
   const s = data?.stats;
   return (
     <div className="space-y-5">
@@ -451,17 +472,20 @@ function Overview({ flash, fail }) {
               {
                 title: "Assemblies",
                 columns: [
-                  { header: "Assembly", flex: 1.8 },
-                  { header: "District", flex: 1.4 },
+                  { header: "Lok Sabha", flex: 1.3 },
+                  { header: "District", flex: 1.3 },
+                  { header: "Assembly", flex: 1.6 },
                   { header: "Current MLA", flex: 1.8 },
                   { header: "Candidates", flex: 0.9 },
                   { header: "Top Candidate", flex: 1.8 },
                   { header: "Score", flex: 0.8, align: "right" },
                   { header: "Status", flex: 1 },
                 ],
-                rows: (assemblies || []).map((a) => [
+                // Same order as the screen: Lok Sabha → District → Assembly.
+                rows: lsGroups.flatMap((g) => g.districts.flatMap((dg) => dg.items.map((a) => [g.name, dg.name, a]))).map(([ls, dist, a]) => [
+                  ls,
+                  dist,
                   a.name || "—",
-                  a.district || "—",
                   a.mla_name || "No MLA",
                   `${a.candidate_count ?? 0}/3`,
                   a.top_candidate || "—",
@@ -554,14 +578,27 @@ function Overview({ flash, fail }) {
       {/* Overview status cards moved to the TOP of the dashboard (BUG 30) — see the
           two-row Stat grid above Find an Assembly. Counts/logic unchanged. */}
 
-      <Card title="Assemblies" icon={Building2}>
+      <Card title="Assemblies" icon={Building2} sub="Grouped Lok Sabha-wise, then District-wise (from Master Data).">
         {assemblies.length === 0 ? <Empty msg="No assemblies yet. Add one on the Assemblies tab." /> : (
+          <>
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <select value={lsFilter} onChange={(e) => setLsFilter(e.target.value)} data-testid="la-ls-filter" aria-label="Lok Sabha"
+              className={`h-9 px-2 rounded-lg border text-sm bg-white max-w-full ${lsFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
+              <option value="">All Lok Sabha</option>
+              {lsGroups.map((g) => <option key={g.key} value={g.key}>{g.name} ({g.count})</option>)}
+            </select>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-left text-gray-500"><tr>{["Assembly", "Current MLA", "Candidates", "Top Candidate", "Score", "Status", ""].map((h) => <th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-gray-100">
-                {assemblies.map((a) => (
-                  <tr key={a.id} className="hover:bg-gray-50">
+              {lsGroups.filter((g) => !lsFilter || g.key === lsFilter).map((g) => (
+              <tbody key={g.key} className="divide-y divide-gray-100" data-testid="la-ls-group">
+                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={7} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-ls-heading">{g.none ? g.name : `${g.name} Lok Sabha`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
+                {g.districts.map((dg) => (
+                <Fragment key={dg.name}>
+                <tr className="bg-gray-50/70"><td colSpan={7} className="px-3 py-1.5 pl-5 text-xs font-semibold text-gray-600 uppercase tracking-wide" data-testid="la-district-heading">{dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length}</span></td></tr>
+                {dg.items.map((a) => (
+                  <tr key={a.id} className="hover:bg-gray-50" data-testid="la-asm-row">
                     <td className="px-3 py-2.5"><div className="font-semibold text-gray-900">{a.name}</div><div className="text-xs text-gray-400">{a.district || "—"}</div></td>
                     <td className="px-3 py-2.5 text-gray-700">
                       {a.mla_name ? (
@@ -591,9 +628,13 @@ function Overview({ flash, fail }) {
                     <td className="px-3 py-2.5 text-right"><button type="button" onClick={() => openAssemblyFullView(a.id)} className="text-[#164FA3] font-semibold hover:underline text-xs">Open →</button></td>
                   </tr>
                 ))}
+                </Fragment>
+                ))}
               </tbody>
+              ))}
             </table>
           </div>
+          </>
         )}
       </Card>
       </>

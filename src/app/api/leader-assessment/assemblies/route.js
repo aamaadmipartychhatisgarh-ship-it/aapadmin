@@ -31,11 +31,13 @@ export async function GET(req) {
     // authoritative name + parent district are read straight from master.
     const rows = await query(
       `SELECT a.*, ml.name AS master_name, dl.name AS master_district, dl.id AS master_district_id,
+              ll.id AS master_lok_sabha_id, ll.name AS master_lok_sabha, ll.sort_order AS master_lok_sabha_sort,
               m.name AS mla_name, m.photo_url AS mla_photo_url, m.party AS mla_party,
               (SELECT COUNT(*) FROM la_aap_candidates c WHERE c.assembly_id = a.id) AS candidate_count
          FROM la_assemblies a
          JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
          LEFT JOIN locations dl ON dl.id = ml.parent_id AND dl.type = 'district'
+         LEFT JOIN locations ll ON ll.id = dl.parent_id AND ll.type = 'lok_sabha'
          LEFT JOIN la_mla_profiles m ON m.assembly_id = a.id
          ${whereSql}
          ORDER BY ml.name ASC`,
@@ -66,7 +68,7 @@ export async function GET(req) {
     // are added / removed / reassigned).
     const workerMap = await workersByDistrict();
     const assemblies = rows.map((r) => {
-      const { master_name, master_district, master_district_id, ...rest } = r;
+      const { master_name, master_district, master_district_id, master_lok_sabha_id, master_lok_sabha, master_lok_sabha_sort, ...rest } = r;
       // Live worker count keyed by the authoritative master district id (FK),
       // falling back to the mirrored district_id.
       const districtId = master_district_id != null ? master_district_id : r.district_id;
@@ -76,6 +78,10 @@ export async function GET(req) {
         name: master_name || r.name,
         district: master_district || r.district,
         district_id: districtId,
+        // Lok Sabha from the Master hierarchy (assembly → district → Lok Sabha), so the list can be grouped Lok Sabha → District.
+        lok_sabha_id: master_lok_sabha_id ?? null,
+        lok_sabha: master_lok_sabha || r.lok_sabha || null,
+        lok_sabha_sort: master_lok_sabha_sort ?? null,
         candidate_count: Number(r.candidate_count) || 0,
         required_workers: r.required_workers != null ? Number(r.required_workers) : null,
         worker_count: districtId != null ? (workerMap.get(districtId) || 0) : 0,
