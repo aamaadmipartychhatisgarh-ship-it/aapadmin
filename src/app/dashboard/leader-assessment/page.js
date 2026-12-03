@@ -1021,6 +1021,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
   const [version, setVersion] = useState(0);             // bumped after an edit to refresh the inline view
   const [q, setQ] = useState("");                        // MLA-list search
   const [partyFilter, setPartyFilter] = useState("");    // "" | bjp | inc | other
+  const [districtFilter, setDistrictFilter] = useState(""); // "" = all districts
   const [showPhotoAudit, setShowPhotoAudit] = useState(false);
 
   const loadAssemblies = useCallback(async () => {
@@ -1084,11 +1085,17 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
   // Text search narrows the base set; the party counts are computed over this
   // SAME searched set, so selecting a party yields exactly the card's count.
   const needle = q.trim().toLowerCase();
-  const searchFiltered = useMemo(() => (
-    needle
-      ? baseMlas.filter((m) => `${m.name || ""} ${m.assembly_name || ""} ${m.district || ""} ${m.party || ""}`.toLowerCase().includes(needle))
-      : baseMlas
-  ), [baseMlas, needle]);
+  // District filter narrows it too (before the party counts, so the cards count the chosen district).
+  const districtOptions = useMemo(() => {
+    const m = new Map();
+    for (const x of baseMlas) { const d = String(x.district || "").trim(); if (d) m.set(d, (m.get(d) || 0) + 1); }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count }));
+  }, [baseMlas]);
+  const searchFiltered = useMemo(() => {
+    let list = districtFilter ? baseMlas.filter((m) => String(m.district || "").trim() === districtFilter) : baseMlas;
+    if (needle) list = list.filter((m) => `${m.name || ""} ${m.assembly_name || ""} ${m.district || ""} ${m.party || ""}`.toLowerCase().includes(needle));
+    return list;
+  }, [baseMlas, needle, districtFilter]);
 
   // Party-wise counts — same data + same classifier the list filter uses,
   // ordered highest→lowest (most MLAs first). No hardcoded or separately
@@ -1121,7 +1128,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
       const columns = exportColumnsParam(exportColumns, MLA_COL_KEYS); // null → all
       const r = await fetch("/api/leader-assessment/mlas/export", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows, format, columns, subtitle: `${shown.length} MLA${shown.length === 1 ? "" : "s"}${partyFilter ? ` · ${partyFilter.toUpperCase()}` : ""} · ${new Date().toLocaleString("en-GB")}` }),
+        body: JSON.stringify({ rows, format, columns, subtitle: `${shown.length} MLA${shown.length === 1 ? "" : "s"}${districtFilter ? ` · ${districtFilter} district` : ""}${partyFilter ? ` · ${partyFilter.toUpperCase()}` : ""} · ${new Date().toLocaleString("en-GB")}` }),
       });
       if (!r.ok) { const d = await r.json().catch(() => ({})); fail?.(d.message || "Export failed."); return; }
       const blob = await r.blob();
@@ -1184,17 +1191,24 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 mb-4 max-w-md">
-              <div className="flex items-center gap-2 border border-gray-200 rounded-xl px-3 py-2 bg-white w-full focus-within:ring-2 focus-within:ring-[#164FA3]/40">
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+              <div className="flex items-center gap-2 border border-gray-200 rounded-xl px-3 py-2 bg-white w-full max-w-md focus-within:ring-2 focus-within:ring-[#164FA3]/40">
                 <Search size={15} className="text-gray-400 shrink-0" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search MLA, assembly, district or party…" className="flex-1 outline-none text-sm bg-transparent" />
                 {q && <button onClick={() => setQ("")} className="text-gray-400 hover:text-gray-600"><X size={15} /></button>}
               </div>
+              {/* District-wise filter of the MLA list (the party cards and exports follow it). */}
+              <select value={districtFilter} onChange={(e) => setDistrictFilter(e.target.value)} data-testid="mla-district-filter" aria-label="District"
+                className={`h-10 px-3 rounded-xl border text-sm bg-white max-w-full ${districtFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
+                <option value="">All Districts</option>
+                {districtOptions.map((d) => <option key={d.name} value={d.name}>{d.name} ({d.count})</option>)}
+              </select>
             </div>
-            {shown.length === 0 ? <div className="text-sm text-gray-400 py-6 text-center">No MLAs match the current filter.{(partyFilter || q) && <button onClick={() => { setPartyFilter(""); setQ(""); }} className="ml-1 text-[#164FA3] font-semibold hover:underline">Clear</button>}</div> : (
+            {shown.length === 0 ? <div className="text-sm text-gray-400 py-6 text-center">No MLAs match the current filter.{(partyFilter || q || districtFilter) && <button onClick={() => { setPartyFilter(""); setQ(""); setDistrictFilter(""); }} className="ml-1 text-[#164FA3] font-semibold hover:underline">Clear</button>}</div> : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-left text-gray-500"><tr>{["MLA", "Assembly", "District", "Party", "Assessment Score", "Status", ""].map((h) => <th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
+              {/* Fixed share per column so Assembly / District / Party sit evenly spaced (the MLA column no longer swallows the width). */}
+              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[["MLA", "w-[24%]"], ["Assembly", "w-[12%]"], ["District", "w-[12%]"], ["Party", "w-[10%]"], ["Drawbacks", "w-[16%]"], ["Status", "w-[9%]"], ["", ""]].map(([h, w]) => <th key={h || "act"} className={`px-3 py-2.5 font-semibold whitespace-nowrap ${w}`}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {shown.map((m) => {
                   const open = expandedId === m.id;
