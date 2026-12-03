@@ -550,7 +550,6 @@ function Overview({ flash, fail }) {
                   { header: "Candidates", flex: 0.9 },
                   { header: "Top Candidate", flex: 1.8 },
                   { header: "Score", flex: 0.8, align: "right" },
-                  { header: "Status", flex: 1 },
                   { header: "Influencer Manager", flex: 1.4 },
                 ],
                 // Same order as the screen: Lok Sabha → District → Assembly.
@@ -562,7 +561,6 @@ function Overview({ flash, fail }) {
                   `${a.candidate_count ?? 0}/3`,
                   a.top_candidate || "—",
                   a.top_score != null ? `${a.top_score}/100` : "—",
-                  a.completed ? "Completed" : "Pending",
                   a.influencer_manager || "—",
                 ]),
               },
@@ -650,13 +648,13 @@ function Overview({ flash, fail }) {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-left text-gray-500"><tr>{["Assembly", "Current MLA", "Candidates", "Top Candidate", "Score", "Status", "Influencer Manager"].map((h, i) => <th key={i} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
+              <thead className="bg-gray-50 text-left text-gray-500"><tr>{["Assembly", "Current MLA", "Candidates", "Top Candidate", "Score", "Influencer Manager"].map((h, i) => <th key={i} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
               {lsGroups.filter((g) => !lsFilter || g.key === lsFilter).map((g) => (
               <tbody key={g.key} className="divide-y divide-gray-100" data-testid="la-ls-group">
-                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={7} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-ls-heading">{g.none ? g.name : `${g.name} Lok Sabha`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
+                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={6} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-ls-heading">{g.none ? g.name : `${g.name} Lok Sabha`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
                 {g.districts.map((dg) => (
                 <Fragment key={dg.name}>
-                <tr className="bg-gray-50/70"><td colSpan={7} className="px-3 py-1.5 pl-5 text-xs font-semibold text-gray-600 uppercase tracking-wide" data-testid="la-district-heading">{dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length}</span></td></tr>
+                <tr className="bg-gray-50/70"><td colSpan={6} className="px-3 py-1.5 pl-5 text-xs font-semibold text-gray-600 uppercase tracking-wide" data-testid="la-district-heading">{dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length}</span></td></tr>
                 {dg.items.map((a) => (
                   // The whole row opens the assembly's full details popup (replaces the "Open" button column).
                   <tr key={a.id} className="hover:bg-blue-50/60 cursor-pointer" data-testid="la-asm-row" title="Click to open full details"
@@ -685,9 +683,6 @@ function Overview({ flash, fail }) {
                       ) : <span className="text-gray-300">—</span>}
                     </td>
                     <td className="px-3 py-2.5 font-semibold">{a.top_score != null ? `${a.top_score}/100` : <span className="text-gray-300">—</span>}</td>
-                    <td className="px-3 py-2.5">{a.completed
-                      ? <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Completed</span>
-                      : <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">Pending</span>}</td>
                     {/* The assembly's Influencer Manager (Influencers → Create Influencer Manager), or "Not assigned". */}
                     <td className="px-3 py-2.5" data-testid="la-asm-influencer-manager">
                       {a.influencer_manager ? (
@@ -1908,7 +1903,7 @@ function CandidatesTab({ flash, fail }) {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[sortBy === "score" ? "#" : "", "Candidate", "Assembly", "District", "Current Designation", "Status", "Assessment Score", ""].map((h, i) => <th key={i} className={`px-3 py-2.5 font-semibold ${h === "Current Designation" ? "w-[150px]" : "whitespace-nowrap"}`}>{h}</th>)}</tr></thead>
+              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[sortBy === "score" ? "#" : "", "Candidate", "Assembly", "District", "Current Designation", "Assessment Score", ""].map((h, i) => <th key={i} className={`px-3 py-2.5 font-semibold ${h === "Current Designation" ? "w-[150px]" : "whitespace-nowrap"}`}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {view.map((c, idx) => (
                   <tr key={c.id} className="group hover:bg-gray-50">
@@ -1937,7 +1932,6 @@ function CandidatesTab({ flash, fail }) {
                         the column instead of expanding the table. Value is the
                         candidate's saved current designation (current_position). */}
                     <td className="px-3 py-2.5 align-top w-[150px] max-w-[150px]"><div className="whitespace-normal break-words text-xs font-semibold text-[#164FA3]">{c.current_position || "—"}</div></td>
-                    <td className="px-3 py-2.5"><span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${c.assessment_done ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>{c.assessment_done ? "Completed" : "Pending"}</span></td>
                     <td className="px-3 py-2.5"><div className="flex items-center gap-2 min-w-[130px]"><ScoreBar value={c.total} max={100} showValue={false} /><span className="text-sm font-bold text-[#164FA3] w-14 text-right">{c.total}/100</span></div></td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
                       <button onClick={() => setOpening(c)} className="text-xs font-bold text-[#164FA3] hover:bg-[#164FA3]/10 px-2.5 py-1 rounded-lg inline-flex items-center gap-1"><ClipboardCheck size={14} /> Open</button>
