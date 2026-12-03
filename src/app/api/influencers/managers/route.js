@@ -52,7 +52,7 @@ export async function GET(req) {
       managers,
       assemblies: assemblies.map((a) => ({
         id: Number(a.id), name: a.name, district: a.district || null,
-        manager_id: a.manager_id != null ? Number(a.manager_id) : null, manager: a.manager_id != null ? (a.manager_name || "Manager") : null,
+        manager_id: a.manager_id != null ? Number(a.manager_id) : null, manager: a.manager_id != null ? (a.manager_name || "Manager") : null, manager_photo: a.manager_id != null ? (a.manager_photo || null) : null,
         influencers: Number(a.influencers) || 0,
       })),
     }, { headers: NO_STORE });

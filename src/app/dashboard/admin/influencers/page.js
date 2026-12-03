@@ -189,7 +189,7 @@ export default function InfluencersPage() {
       if (!r.ok) return;
       const d = await r.json();
       const map = {};
-      for (const a of d.assemblies || []) if (a.manager_id) map[a.id] = { id: a.manager_id, name: a.manager };
+      for (const a of d.assemblies || []) if (a.manager_id) map[a.id] = { id: a.manager_id, name: a.manager, photo: a.manager_photo };
       setManagerByAssembly(map);
     } catch (e) { /* column just shows "Create Manager" */ }
   }, [canManageManagers]);
@@ -403,8 +403,8 @@ export default function InfluencersPage() {
                       {managerByAssembly[a.assembly_id] ? (
                         <button type="button" onClick={() => setShowManagers({ id: a.assembly_id, name: a.assembly_name })} data-testid="asm-manager-chip"
                           title="Influencer Manager — click to change"
-                          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold ring-1 ring-emerald-200 hover:bg-emerald-100 max-w-[220px]">
-                          <UserCog size={13} className="shrink-0" /> <span className="truncate">{managerByAssembly[a.assembly_id].name}</span>
+                          className="inline-flex items-center gap-1.5 h-8 pl-1 pr-2.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold ring-1 ring-emerald-200 hover:bg-emerald-100 max-w-[240px]">
+                          <Thumb src={managerByAssembly[a.assembly_id].photo} name={managerByAssembly[a.assembly_id].name} size={24} /> <span className="truncate">{managerByAssembly[a.assembly_id].name}</span>
                         </button>
                       ) : (
                         <button type="button" onClick={() => setShowManagers({ id: a.assembly_id, name: a.assembly_name })} data-testid="asm-create-manager"

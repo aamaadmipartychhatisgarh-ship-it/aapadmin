@@ -233,7 +233,13 @@ export default function InfluencerManagerModal({ onClose, onChanged, assembly = 
                     )}
                   </div>
                 ) : (
-                  <div className="text-sm font-semibold text-gray-900">{editing.person?.name}</div>
+                  <div className="flex items-center gap-2.5" data-testid="im-person">
+                    <Avatar name={editing.person?.name} src={editing.person?.photo_url} size={40} className="bg-[#164FA3]/10 border border-gray-200 shrink-0" textClassName="text-[#164FA3] text-xs" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-gray-900 truncate">{editing.person?.name}</div>
+                      {editing.person?.phone && <div className="text-[11px] text-gray-500">{editing.person.phone}</div>}
+                    </div>
+                  </div>
                 )}
               </div>
 
