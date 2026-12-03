@@ -87,7 +87,7 @@ export const PAGES = [
   // children and any child grant as unlocking the parent page (see
   // pageAccess.getEffectivePageKeys / the guards). Overview is always available
   // to anyone who can open the module, so it needs no separate key.
-  { key: "la_mla_profile", label: "MLA Information · MLA Profile", href: "/dashboard/leader-assessment?tab=mla", prefixes: [], tab: true, parent: "leader_assessment", icon: "UserSquare2",
+  { key: "la_mla_profile", label: "MLA Information · MLA Profile (in Overview)", href: "/dashboard/leader-assessment?tab=mla", prefixes: [], tab: true, parent: "leader_assessment", icon: "UserSquare2",
     roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN, ROLES.SUPERVISOR] },
   { key: "la_aap_candidates", label: "MLA Information · AAP Candidate", href: "/dashboard/leader-assessment?tab=candidates", prefixes: [], tab: true, parent: "leader_assessment", icon: "Users",
     roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN, ROLES.SUPERVISOR] },

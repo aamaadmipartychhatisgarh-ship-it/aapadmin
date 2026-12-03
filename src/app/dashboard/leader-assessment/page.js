@@ -45,7 +45,9 @@ const SCORE_MAX = 10;
 
 const TABS = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, scoped: false },
-  { key: "mla", label: "MLA Profile", icon: UserSquare2, scoped: false },
+  // The "MLA Profile" tab was REMOVED: its whole section (party-wise MLAs, search, the MLA table, Create MLA Profile, Photo Audit,
+  // Columns, Export) now renders inside Overview, below the Assemblies list — same component (MlaManager), same permission
+  // (la_mla_profile). An old ?tab=mla link opens Overview at that section.
   // Vote-only comparison of the current MLA vs the AAP candidate, per assembly.
   { key: "comparison", label: "Results", icon: BarChart3, scoped: false },
   { key: "candidates", label: "AAP Candidates", icon: Users, scoped: false },
@@ -228,11 +230,14 @@ function Body() {
   // Unrestricted (role-based) users see every tab exactly as before; a restricted
   // user sees only the sub-sections they were granted.
   const canTab = (key) => (restricted ? effective.has(LA_TAB_KEY[key]) : true);
-  const visibleTabs = TABS.filter((t) => canTab(t.key));
+  // Overview is shown to anyone granted Overview OR MLA Profile (the MLA section lives inside it now).
+  const canSee = (key) => (key === "overview" ? canTab("overview") || canTab("mla") : canTab(key));
+  const visibleTabs = TABS.filter((t) => canSee(t.key));
 
   const [tab, setTab] = useState(() => {
     if (typeof window !== "undefined") {
       const t = new URLSearchParams(window.location.search).get("tab");
+      if (t === "mla") return "overview";
       if (TABS.some((x) => x.key === t)) return t;
     }
     return "overview";
@@ -240,12 +245,22 @@ function Body() {
   // Keep the active tab valid for this user: if their granted set doesn't include
   // the current tab, fall back to the first tab they can see.
   useEffect(() => {
-    if (accessKeys && !canTab(tab) && visibleTabs[0]) setTab(visibleTabs[0].key);
+    if (accessKeys && !canSee(tab) && visibleTabs[0]) setTab(visibleTabs[0].key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessKeys, restricted, tab]);
   // Cross-tab: an "Edit" on the Current MLA in the Comparison table jumps to the
   // MLA Profile tab and opens that assembly's MLA editor (la_assemblies.id).
   const [mlaEditAssembly, setMlaEditAssembly] = useState(null);
+  // Bring the MLA section (inside Overview) into view: for an old ?tab=mla link and for an "Edit" from the Results tab.
+  const [scrollToMla, setScrollToMla] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "mla");
+  useEffect(() => {
+    if (!scrollToMla || tab !== "overview") return undefined;
+    // Overview content above it loads in after a moment and pushes the section down, so settle the scroll a few times.
+    const go = () => document.getElementById("mla-profiles")?.scrollIntoView({ block: "start" });
+    const ts = [700, 1800, 3500].map((ms) => setTimeout(go, ms));
+    const done = setTimeout(() => setScrollToMla(false), 3600);
+    return () => { ts.forEach(clearTimeout); clearTimeout(done); };
+  }, [scrollToMla, tab]);
   const [notice, setNotice] = useState("");
   const [err, setErr] = useState("");
   const flash = (m) => { setNotice(m); setErr(""); };
@@ -282,8 +297,12 @@ function Body() {
       </div>
 
       {tab === "overview" && canTab("overview") && <Overview flash={flash} fail={fail} />}
-      {tab === "mla" && canTab("mla") && <MlaManager flash={flash} fail={fail} editAssemblyId={mlaEditAssembly} onEditConsumed={() => setMlaEditAssembly(null)} />}
-      {tab === "comparison" && canTab("comparison") && <VoteComparisonTab flash={flash} fail={fail} onEditMla={(assemblyId) => { setMlaEditAssembly(assemblyId); setTab("mla"); }} />}
+      {tab === "overview" && canTab("mla") && (
+        <div id="mla-profiles" className="scroll-mt-24" data-testid="overview-mla-section">
+          <MlaManager flash={flash} fail={fail} editAssemblyId={mlaEditAssembly} onEditConsumed={() => setMlaEditAssembly(null)} />
+        </div>
+      )}
+      {tab === "comparison" && canTab("comparison") && <VoteComparisonTab flash={flash} fail={fail} onEditMla={(assemblyId) => { setMlaEditAssembly(assemblyId); setTab("overview"); setScrollToMla(true); }} />}
       {tab === "candidates" && canTab("candidates") && <CandidatesTab flash={flash} fail={fail} />}
     </div>
   );
