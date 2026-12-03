@@ -11,9 +11,9 @@ import Avatar from "@/components/Avatar";
 const BRAND = "#164FA3";
 const roleText = (r) => String(r || "").replace(/_/g, " ");
 
-// `influencer` (optional): open straight on that influencer — Influencers list → "Create Manager" on the row. Their own Vidhan
-// Sabha is pre-selected; if they already are a manager, their current allocation opens for editing.
-export default function InfluencerManagerModal({ onClose, onChanged, influencer = null }) {
+// `assembly` (optional): open straight on that Vidhan Sabha — Influencers → Assembly-wise table → "Create Manager". The
+// assembly is pre-selected and its influencers are suggested; if it already has a manager, that manager opens for editing.
+export default function InfluencerManagerModal({ onClose, onChanged, assembly = null }) {
   const [data, setData] = useState(null);          // { managers, assemblies }
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -39,33 +39,33 @@ export default function InfluencerManagerModal({ onClose, onChanged, influencer 
   useEffect(() => { load(); }, []);
   const [presetDone, setPresetDone] = useState(false);
   useEffect(() => {
-    if (!data || presetDone || !influencer) return;
+    if (!data || presetDone || !assembly) return;
     setPresetDone(true);
-    const existing = (data.managers || []).find((m) => m.influencer_id === Number(influencer.id));
+    const held = (data.assemblies || []).find((x) => x.id === Number(assembly.id));
+    const existing = held?.manager_id ? (data.managers || []).find((m) => m.id === held.manager_id) : null;
     if (existing) { startEdit(existing); return; }
-    setEditing({
-      manager_id: null, isNew: true,
-      person: { kind: "influencer", influencer_id: Number(influencer.id), name: influencer.name, photo_url: influencer.photo_url || null,
-        phone: influencer.phone || null, assembly: influencer.assembly_name || null, role: "influencer", can_login: null },
-      assembly_ids: new Set(influencer.assembly_id ? [Number(influencer.assembly_id)] : []),
-    });
+    setMsg(""); setErr(""); setUserQ(""); setAsmQ("");
+    setEditing({ manager_id: null, person: null, assembly_ids: new Set([Number(assembly.id)]), isNew: true });
+    setUserOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, influencer, presetDone]);
+  }, [data, assembly, presetDone]);
 
   useEffect(() => {
     const q = userQ.trim();
-    if (!userOpen || q.length < 2) { setPeople([]); setSearching(false); return undefined; }
+    const asmId = assembly ? Number(assembly.id) : null;
+    // With no text yet, the manager screen opened for a Vidhan Sabha suggests that assembly's influencers.
+    if (!userOpen || (q.length < 2 && !(q.length === 0 && asmId))) { setPeople([]); setSearching(false); return undefined; }
     let alive = true;
     setSearching(true);
     const t = setTimeout(() => {
-      fetch(`/api/influencers/managers?q=${encodeURIComponent(q)}`, { cache: "no-store" })
+      fetch(`/api/influencers/managers?q=${encodeURIComponent(q)}${asmId ? `&assembly_id=${asmId}` : ""}`, { cache: "no-store" })
         .then((r) => r.json().catch(() => ({})))
         .then((d) => { if (alive) setPeople(d.people || []); })
         .catch(() => { if (alive) setPeople([]); })
         .finally(() => { if (alive) setSearching(false); });
     }, 250);
     return () => { alive = false; clearTimeout(t); };
-  }, [userQ, userOpen]);
+  }, [userQ, userOpen, assembly]);
 
   const assemblies = useMemo(() => {
     const q = asmQ.trim().toLowerCase();
@@ -192,36 +192,36 @@ export default function InfluencerManagerModal({ onClose, onChanged, influencer 
                           <div className="text-sm font-semibold text-gray-900 truncate">{editing.person.name}</div>
                           <div className="text-[11px] text-gray-500 truncate capitalize">{sub(editing.person)}{editing.person.can_login === false ? " · no login" : ""}</div>
                         </div>
-                        {editing.person.kind !== "influencer" && <button type="button" onClick={() => { setUserOpen(true); setUserQ(""); }} className="text-xs font-semibold text-[#164FA3] hover:underline">Change</button>}
+                        <button type="button" onClick={() => { setUserOpen(true); setUserQ(""); }} className="text-xs font-semibold text-[#164FA3] hover:underline">Change</button>
                       </div>
                     ) : (
                       <div className="relative">
                         <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
                         <input value={userQ} autoFocus onChange={(e) => { setUserQ(e.target.value); setUserOpen(true); }} onFocus={() => setUserOpen(true)}
-                          placeholder="Type a name or mobile (users and contacts)…" data-testid="im-user-search"
+                          placeholder="Type a name or mobile (users, contacts, influencers)…" data-testid="im-user-search"
                           className="w-full h-10 pl-8 pr-8 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#164FA3]/40 focus:border-[#164FA3]" />
                         {searching && <Loader2 size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 animate-spin text-gray-400" />}
                       </div>
                     )}
-                    {userOpen && userQ.trim().length >= 1 && (
+                    {userOpen && (userQ.trim().length >= 1 || assembly) && (
                       <>
                         <div className="fixed inset-0 z-10" onClick={() => setUserOpen(false)} />
                         <div className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-lg" data-testid="im-user-suggestions">
-                          {userQ.trim().length < 2 ? (
+                          {userQ.trim().length === 1 ? (
                             <div className="px-3 py-3 text-sm text-gray-400">Type at least 2 letters…</div>
                           ) : searching && people.length === 0 ? (
                             <div className="px-3 py-3 text-sm text-gray-400">Searching…</div>
                           ) : people.length === 0 ? (
-                            <div className="px-3 py-3 text-sm text-gray-400">No user or contact matches “{userQ}”.</div>
+                            <div className="px-3 py-3 text-sm text-gray-400">{userQ.trim() ? `No user, contact or influencer matches “${userQ}”.` : "No influencers in this Vidhan Sabha yet — type a name or mobile to search everyone."}</div>
                           ) : people.map((p) => (
-                            <button type="button" key={`${p.kind}-${p.user_id || p.contact_id}`} data-testid="im-user-option" onClick={() => pickPerson(p)}
+                            <button type="button" key={`${p.kind}-${p.influencer_id || p.user_id || p.contact_id}`} data-testid="im-user-option" onClick={() => pickPerson(p)}
                               className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-blue-50">
                               <Avatar name={p.name} src={p.photo_url} size={28} className="bg-[#164FA3]/10 shrink-0" textClassName="text-[#164FA3] text-[10px]" />
                               <span className="min-w-0 flex-1">
                                 <span className="block text-sm font-medium text-gray-900 truncate">{p.name}</span>
                                 <span className="block text-[11px] text-gray-500 truncate capitalize">{sub(p)}</span>
                               </span>
-                              <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded ${p.can_login ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>{p.can_login ? "User" : "Contact"}</span>
+                              <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded ${p.kind === "influencer" ? "bg-violet-50 text-violet-700" : p.can_login ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>{p.kind === "influencer" ? "Influencer" : p.can_login ? "User" : "Contact"}</span>
                               {p.manager_id && <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">Manager</span>}
                             </button>
                           ))}

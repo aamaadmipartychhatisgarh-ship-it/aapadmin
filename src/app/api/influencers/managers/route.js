@@ -27,13 +27,15 @@ async function guard() {
 }
 
 // GET            → { managers, assemblies (every master assembly + its current manager) }
-// GET ?q=text    → { people } — users and contacts matching the text (name, mobile, username, role), for the picker
+// GET ?q=text    → { people } — users, contacts and influencers matching the text (name, mobile, username, role), for the picker
 export async function GET(req) {
   const { error } = await guard();
   if (error) return error;
   try {
-    const q = new URL(req.url).searchParams.get("q");
-    if (q != null) return NextResponse.json({ people: await searchManagerCandidates(q) }, { headers: NO_STORE });
+    const sp = new URL(req.url).searchParams;
+    const q = sp.get("q");
+    // ?q=text[&assembly_id=] — people (users, contacts, influencers); with only assembly_id, that Vidhan Sabha's influencers.
+    if (q != null) return NextResponse.json({ people: await searchManagerCandidates(q, 30, { assemblyId: sp.get("assembly_id") }) }, { headers: NO_STORE });
     const managers = await listInfluencerManagers();
     const assemblies = await query(
       `SELECT a.id, a.name, d.name AS district, ima.manager_id, ${MANAGER_DISPLAY_COLS},

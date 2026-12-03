@@ -246,10 +246,23 @@ export async function removeInfluencerManager(managerId) {
 
 // People to pick from, searched on the server: login users and contacts (name, mobile, username, role). A contact that is
 // linked to a login user is shown once, as that user.
-export async function searchManagerCandidates(q, limit = 30) {
+export async function searchManagerCandidates(q, limit = 30, { assemblyId = null } = {}) {
   await ensureInfluencerManagers();
   const words = String(q || "").trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 5);
-  if (!words.length) return [];
+  const asm = Number(assemblyId) || null;
+  // No text yet but a Vidhan Sabha is known (manager screen opened from that assembly): suggest its influencers.
+  if (!words.length) {
+    if (!asm) return [];
+    const rows = await query(
+      `SELECT i.id, i.name, i.phone, i.photo_url, COALESCE(l.name, i.assembly_name) AS assembly_name, m.id AS manager_id
+         FROM influencers i LEFT JOIN influencer_managers m ON m.influencer_id = i.id
+         LEFT JOIN locations l ON l.id = i.assembly_id
+        WHERE i.assembly_id = ? AND i.name IS NOT NULL AND i.name <> ''
+        ORDER BY i.name LIMIT ${Number(limit) | 0}`, [asm]);
+    return rows.map((i) => ({ kind: "influencer", influencer_id: Number(i.id), user_id: null, contact_id: null, name: i.name, username: null,
+      role: "influencer", assembly: i.assembly_name || null, phone: i.phone || null, photo_url: i.photo_url || null, can_login: null,
+      manager_id: i.manager_id ? Number(i.manager_id) : null }));
+  }
   const like = (w) => `%${w}%`;
   const uWhere = words.map(() => "(LOWER(u.username) LIKE ? OR LOWER(u.role) LIKE ? OR LOWER(COALESCE(c.person_name,'')) LIKE ? OR COALESCE(c.phone_number,'') LIKE ?)").join(" AND ");
   const users = await query(
@@ -290,8 +303,23 @@ export async function searchManagerCandidates(q, limit = 30) {
       phone: c.phone_number || null, photo_url: c.photo_url || null, can_login: !!c.login_user_id, manager_id: c.manager_id ? Number(c.manager_id) : null,
     });
   }
+  // Influencers (by name / mobile) — any district; those of the given Vidhan Sabha first.
+  const iWhere = words.map(() => "(LOWER(i.name) LIKE ? OR i.phone LIKE ?)").join(" AND ");
+  const infl = await query(
+    `SELECT i.id, i.name, i.phone, i.photo_url, i.assembly_id, COALESCE(l.name, i.assembly_name) AS assembly_name, m.id AS manager_id
+       FROM influencers i LEFT JOIN influencer_managers m ON m.influencer_id = i.id
+       LEFT JOIN locations l ON l.id = i.assembly_id
+      WHERE i.name IS NOT NULL AND i.name <> '' AND ${iWhere}
+      ORDER BY (i.assembly_id <=> ?) DESC, i.name LIMIT ${Number(limit) | 0}`,
+    [...words.flatMap((w) => [like(w), like(w)]), asm]
+  ).catch(() => []);
+  for (const i of infl) {
+    out.push({ kind: "influencer", influencer_id: Number(i.id), user_id: null, contact_id: null, name: i.name, username: null,
+      role: "influencer", assembly: i.assembly_name || null, phone: i.phone || null, photo_url: i.photo_url || null, can_login: null,
+      manager_id: i.manager_id ? Number(i.manager_id) : null, _here: asm != null && Number(i.assembly_id) === asm });
+  }
   const first = words[0];
-  const rank = (p) => (String(p.name || "").toLowerCase().startsWith(first) || String(p.username || "").toLowerCase().startsWith(first) ? 0 : 1);
+  const rank = (p) => (p._here ? -1 : 0) + (String(p.name || "").toLowerCase().startsWith(first) || String(p.username || "").toLowerCase().startsWith(first) ? 0 : 1);
   return out.sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name))).slice(0, limit);
 }
 
