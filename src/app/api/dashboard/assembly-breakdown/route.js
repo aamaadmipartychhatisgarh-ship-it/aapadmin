@@ -7,6 +7,7 @@ import { query } from "@/lib/db";
 import { contactsByAssembly, workerAssemblyReconciliation } from "@/lib/workerCounts";
 import { influencerAssemblyCounts } from "@/lib/influencerCounts";
 import { prabhariByAssembly } from "@/lib/assemblyPrabhari";
+import { assessmentTotal } from "@/lib/leaderAssessment";
 
 // GET /api/dashboard/assembly-breakdown
 // Assembly-wise counts for the Dashboard's bottom section:
@@ -73,7 +74,26 @@ export async function GET() {
       for (const [id, m] of await prabhariByAssembly()) prabhari[id] = { name: m.name || null, photo_url: m.photo_url || null };
     } catch (e) { console.error("[assembly-breakdown] prabhari failed:", e?.code || e?.message || e); prabhari = {}; }
 
-    return NextResponse.json({ workers, influencers, workers_overall, influencers_overall, prabhari }, { headers: NO_STORE });
+    // AAP candidates of every assembly (Leader Assessment), keyed by the master assembly id — name + own photo, highest assessment
+    // score first. Shown in front of each bar of the Influencer by Assembly chart.
+    let candidates = {};
+    try {
+      const rows = await query(
+        `SELECT a.location_id, c.id, c.name, c.photo_url, s.*
+           FROM la_aap_candidates c
+           JOIN la_assemblies a ON a.id = c.assembly_id
+           LEFT JOIN la_candidate_assessments s ON s.candidate_id = c.id
+          WHERE a.location_id IS NOT NULL`
+      );
+      const by = {};
+      for (const r of rows) (by[r.location_id] ||= []).push({ id: r.id, name: r.name, photo_url: r.photo_url || null, total: assessmentTotal(r) });
+      for (const [k, list] of Object.entries(by)) {
+        candidates[k] = list.sort((x, y) => (y.total - x.total) || String(x.name || "").localeCompare(String(y.name || "")))
+          .map(({ id, name, photo_url }) => ({ id, name, photo_url }));
+      }
+    } catch (e) { console.error("[assembly-breakdown] candidates failed:", e?.code || e?.message || e); candidates = {}; }
+
+    return NextResponse.json({ workers, influencers, workers_overall, influencers_overall, prabhari, candidates }, { headers: NO_STORE });
   } catch (err) {
     console.error("[assembly-breakdown] GET error:", err?.message || err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });

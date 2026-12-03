@@ -23,6 +23,21 @@ function PrabhariCell({ p }) {
   );
 }
 
+// The assembly's AAP candidates (Leader Assessment) in front of an assembly's bar: own photo (initials when none) + name, one per line.
+function CandidatesCell({ list }) {
+  if (!list?.length) return <span className="text-[11px] text-gray-300 italic truncate">No candidate</span>;
+  return (
+    <span className="flex flex-col gap-1 min-w-0">
+      {list.map((c) => (
+        <span key={c.id} className="flex items-center gap-1.5 min-w-0" title={`AAP Candidate: ${c.name}`}>
+          <Avatar name={c.name} src={c.photo_url} size={22} className="bg-emerald-50 shrink-0" textClassName="text-emerald-700" />
+          <span className="text-[11px] text-gray-800 font-medium truncate">{c.name}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 // Filters of a card (Assembly + search) → query string shared by the filtered chart counts and the PDF export, so both always hold
 // the same records. The API (/api/dashboard/assembly-breakdown/people) applies the same rules as the unfiltered chart.
 function filterQs(kind, assembly, search, extra = {}) {
@@ -33,7 +48,7 @@ function filterQs(kind, assembly, search, extra = {}) {
   return p.toString();
 }
 
-function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {} }) {
+function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {}, candidates = null }) {
   const [assembly, setAssembly] = useState("");          // "" = all, an id, or "none" (not mapped)
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -121,7 +136,7 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
           <div className="sticky top-0 z-[1] bg-white flex items-center gap-2 pb-1 mb-1 border-b border-gray-100 text-[10px] font-semibold uppercase tracking-wide text-gray-400">
             <span className="w-[96px] sm:w-[130px] shrink-0 text-right">Assembly</span>
             <span className="flex-1 min-w-0">{unitLabel}</span>
-            <span className="w-[112px] sm:w-[150px] shrink-0">Vidhan Sabha Prabhari</span>
+            <span className="w-[112px] sm:w-[150px] shrink-0">{candidates ? "AAP Candidates" : "Vidhan Sabha Prabhari"}</span>
           </div>
           {data.map((r) => {
             const max = maxValue;
@@ -133,8 +148,9 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
                   <span className="h-[16px] rounded-r" style={{ width: `${(r.value / max) * 82}%`, minWidth: r.value ? 3 : 0, background: color }} />
                   <span className="text-[11px] font-semibold text-gray-700 shrink-0">{Number(r.value).toLocaleString("en-IN")}</span>
                 </span>
-                <span className="w-[112px] sm:w-[150px] shrink-0 min-w-0" data-testid={`${kind}-assembly-prabhari`}>
-                  {r.id != null ? <PrabhariCell p={prabhari[r.id]} /> : <span className="text-[11px] text-gray-300">—</span>}
+                <span className="w-[112px] sm:w-[150px] shrink-0 min-w-0" data-testid={`${kind}-assembly-${candidates ? "candidates" : "prabhari"}`}>
+                  {r.id == null ? <span className="text-[11px] text-gray-300">—</span>
+                    : candidates ? <CandidatesCell list={candidates[r.id]} /> : <PrabhariCell p={prabhari[r.id]} />}
                 </span>
               </div>
             );
@@ -189,7 +205,7 @@ export default function AssemblyBreakdown() {
               {data.workers_overall.duplicates_excluded > 0 ? ` Counted once per person: ${data.workers_overall.duplicates_excluded.toLocaleString("en-IN")} repeat contact record${data.workers_overall.duplicates_excluded === 1 ? "" : "s"} of the same number not counted.` : ""}
               </p>
             ) : null} />
-          <AssemblyBarChart prabhari={data?.prabhari || {}} kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
+          <AssemblyBarChart candidates={data?.candidates || {}} kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
             totalOverride={data?.influencers_overall?.total}
             note={data?.influencers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-influencer-reconciliation">
