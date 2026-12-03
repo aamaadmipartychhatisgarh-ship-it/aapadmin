@@ -1208,7 +1208,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               {/* Fixed share per column so Assembly / District / Party sit evenly spaced (the MLA column no longer swallows the width). */}
-              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[["MLA", "w-[24%]"], ["Assembly", "w-[12%]"], ["District", "w-[12%]"], ["Party", "w-[10%]"], ["Drawbacks", "w-[16%]"], ["Status", "w-[9%]"], ["", ""]].map(([h, w]) => <th key={h || "act"} className={`px-3 py-2.5 font-semibold whitespace-nowrap ${w}`}>{h}</th>)}</tr></thead>
+              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[["MLA", "w-[26%]"], ["Assembly", "w-[14%]"], ["District", "w-[14%]"], ["Party", "w-[11%]"], ["Drawbacks", "w-[18%]"], ["", ""]].map(([h, w]) => <th key={h || "act"} className={`px-3 py-2.5 font-semibold whitespace-nowrap ${w}`}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {shown.map((m) => {
                   const open = expandedId === m.id;
@@ -1239,14 +1239,13 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
                         <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{m.district || "—"}</td>
                         <td className="px-3 py-2.5 text-gray-700">{m.party ? <PartyLogo name={m.party} byName={partyByName} size={18} /> : "—"}</td>
                         <td className="px-3 py-2.5"><div className="flex items-center gap-2 min-w-[130px]"><ScoreBar value={m.total} max={100} showValue={false} /><span className="text-sm font-bold text-[#164FA3] w-14 text-right">{m.total}/100</span></div></td>
-                        <td className="px-3 py-2.5"><span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${m.assessment_done ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>{m.assessment_done ? "Assessed" : "Pending"}</span></td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           <button onClick={() => setEditingAssessment(m)} className="text-xs font-bold text-[#164FA3] hover:bg-[#164FA3]/10 px-2.5 py-1 rounded-lg inline-flex items-center gap-1"><ClipboardCheck size={13} /> Add Assessment</button>
                         </td>
                       </tr>
                       {open && (
                         <tr>
-                          <td colSpan={7} className="px-3 pb-4 pt-0 bg-[#164FA3]/5">
+                          <td colSpan={6} className="px-3 pb-4 pt-0 bg-[#164FA3]/5">
                             <MlaInlineAssessment
                               mla={m}
                               version={version}
