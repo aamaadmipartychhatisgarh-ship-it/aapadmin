@@ -29,9 +29,13 @@ export async function GET() {
   if (error) return error;
   try {
     const managers = await listInfluencerManagers();
+    // Pickable users + the name / mobile of their linked Contact (when any), so the picker can be searched by person name too.
     const users = await query(
-      `SELECT id, username, role FROM users WHERE (is_active IS NULL OR is_active = 1) ORDER BY username`
-    );
+      `SELECT u.id, u.username, u.role, u.photo_url, c.person_name, c.phone_number
+         FROM users u LEFT JOIN contacts c ON c.id = u.contact_id
+        WHERE (u.is_active IS NULL OR u.is_active = 1)
+        ORDER BY u.username`
+    ).catch(() => query(`SELECT id, username, role FROM users WHERE (is_active IS NULL OR is_active = 1) ORDER BY username`));
     const assemblies = await query(
       `SELECT a.id, a.name, d.name AS district, ima.user_id AS manager_id, u.username AS manager,
               (SELECT COUNT(*) FROM influencers i WHERE i.assembly_id = a.id) AS influencers
@@ -44,7 +48,7 @@ export async function GET() {
     );
     return NextResponse.json({
       managers,
-      users: users.map((u) => ({ id: Number(u.id), username: u.username, role: u.role })),
+      users: users.map((u) => ({ id: Number(u.id), username: u.username, role: u.role, photo_url: u.photo_url || null, name: u.person_name || null, phone: u.phone_number || null })),
       assemblies: assemblies.map((a) => ({ id: Number(a.id), name: a.name, district: a.district || null, manager_id: a.manager_id != null ? Number(a.manager_id) : null, manager: a.manager || null, influencers: Number(a.influencers) || 0 })),
     }, { headers: NO_STORE });
   } catch (e) {

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { X, UserCog, Loader2, Search, Pencil, Trash2, Plus } from "lucide-react";
+import { X, UserCog, Loader2, Search, Pencil, Trash2, Plus, Check } from "lucide-react";
+import Avatar from "@/components/Avatar";
 
 // Influencer Dashboard → "Create Influencer Manager". Make an EXISTING user an Influencer Manager and allocate whole Vidhan
 // Sabhas to them: every influencer in those assemblies (now and later) belongs to that manager, who then sees only those
@@ -29,16 +30,26 @@ export default function InfluencerManagerModal({ onClose, onChanged }) {
   useEffect(() => { load(); }, []);
 
   const managerIds = useMemo(() => new Set((data?.managers || []).map((m) => m.user_id)), [data]);
+  // Type-to-search suggestions: username, role, the linked contact's name or mobile — every word must match somewhere.
   const users = useMemo(() => {
-    const q = userQ.trim().toLowerCase();
-    return (data?.users || []).filter((u) => !q || `${u.username} ${u.role}`.toLowerCase().includes(q));
+    const words = userQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const list = (data?.users || []).filter((u) => {
+      const hay = `${u.username} ${String(u.role || "").replace(/_/g, " ")} ${u.name || ""} ${u.phone || ""}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    // Best matches first: username / name starting with the query, then the rest.
+    const q = words[0] || "";
+    const rank = (u) => (q && (u.username.toLowerCase().startsWith(q) || String(u.name || "").toLowerCase().startsWith(q)) ? 0 : 1);
+    return list.sort((a, b) => rank(a) - rank(b) || a.username.localeCompare(b.username)).slice(0, 50);
   }, [data, userQ]);
+  const [userOpen, setUserOpen] = useState(false);
+  const pickedUser = editing?.isNew && editing.user_id ? (data?.users || []).find((u) => u.id === Number(editing.user_id)) : null;
   const assemblies = useMemo(() => {
     const q = asmQ.trim().toLowerCase();
     return (data?.assemblies || []).filter((a) => !q || `${a.name} ${a.district || ""} ${a.manager || ""}`.toLowerCase().includes(q));
   }, [data, asmQ]);
 
-  function startNew() { setMsg(""); setErr(""); setUserQ(""); setAsmQ(""); setEditing({ user_id: "", assembly_ids: new Set(), isNew: true }); }
+  function startNew() { setMsg(""); setErr(""); setUserQ(""); setAsmQ(""); setUserOpen(false); setEditing({ user_id: "", assembly_ids: new Set(), isNew: true }); }
   function startEdit(m) { setMsg(""); setErr(""); setAsmQ(""); setEditing({ user_id: m.user_id, assembly_ids: new Set(m.assemblies.map((a) => a.id)), isNew: false }); }
   function toggle(id) {
     setEditing((e) => { const s = new Set(e.assembly_ids); if (s.has(id)) s.delete(id); else s.add(id); return { ...e, assembly_ids: s }; });
@@ -128,20 +139,46 @@ export default function InfluencerManagerModal({ onClose, onChanged }) {
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">User</label>
                 {editing.isNew ? (
-                  <>
-                    <div className="relative mb-1.5">
-                      <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400" />
-                      <input value={userQ} onChange={(e) => setUserQ(e.target.value)} placeholder="Search user name or role" data-testid="im-user-search"
-                        className="w-full h-9 pl-7 pr-2 rounded-lg border border-gray-200 text-sm" />
-                    </div>
-                    <select value={editing.user_id} onChange={(e) => setEditing((x) => ({ ...x, user_id: e.target.value }))} data-testid="im-user"
-                      className="w-full h-9 px-2 rounded-lg border border-gray-200 text-sm bg-white">
-                      <option value="">Choose a user…</option>
-                      {users.map((u) => (
-                        <option key={u.id} value={u.id}>{u.username} ({String(u.role || "").replace(/_/g, " ")}){managerIds.has(u.id) ? " — already a manager" : ""}</option>
-                      ))}
-                    </select>
-                  </>
+                  <div className="relative">
+                    {pickedUser && !userOpen ? (
+                      <div className="flex items-center gap-2 h-11 px-2.5 rounded-lg border border-[#164FA3] bg-blue-50/40" data-testid="im-user-picked">
+                        <Avatar name={pickedUser.name || pickedUser.username} src={pickedUser.photo_url} size={28} className="bg-[#164FA3]/10 shrink-0" textClassName="text-[#164FA3] text-[10px]" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-semibold text-gray-900 truncate">{pickedUser.name ? `${pickedUser.name} · ` : ""}{pickedUser.username}</div>
+                          <div className="text-[11px] text-gray-500 truncate capitalize">{String(pickedUser.role || "").replace(/_/g, " ")}{pickedUser.phone ? ` · ${pickedUser.phone}` : ""}</div>
+                        </div>
+                        <button type="button" onClick={() => { setUserOpen(true); setUserQ(""); }} className="text-xs font-semibold text-[#164FA3] hover:underline">Change</button>
+                      </div>
+                    ) : (
+                      <div className="relative">
+                        <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                        <input value={userQ} autoFocus={userOpen} onChange={(e) => { setUserQ(e.target.value); setUserOpen(true); }} onFocus={() => setUserOpen(true)}
+                          placeholder="Type a name, username, role or mobile…" data-testid="im-user-search"
+                          className="w-full h-10 pl-8 pr-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#164FA3]/40 focus:border-[#164FA3]" />
+                      </div>
+                    )}
+                    {userOpen && (
+                      <>
+                        <div className="fixed inset-0 z-10" onClick={() => setUserOpen(false)} />
+                        <div className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-lg" data-testid="im-user-suggestions">
+                          {users.length === 0 ? (
+                            <div className="px-3 py-3 text-sm text-gray-400">No user matches “{userQ}”.</div>
+                          ) : users.map((u) => (
+                            <button type="button" key={u.id} data-testid="im-user-option"
+                              onClick={() => { setEditing((x) => ({ ...x, user_id: String(u.id) })); setUserOpen(false); setUserQ(""); }}
+                              className={`w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-blue-50 ${String(editing.user_id) === String(u.id) ? "bg-blue-50/60" : ""}`}>
+                              <Avatar name={u.name || u.username} src={u.photo_url} size={28} className="bg-[#164FA3]/10 shrink-0" textClassName="text-[#164FA3] text-[10px]" />
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-sm font-medium text-gray-900 truncate">{u.name ? `${u.name} · ` : ""}{u.username}</span>
+                                <span className="block text-[11px] text-gray-500 truncate capitalize">{String(u.role || "").replace(/_/g, " ")}{u.phone ? ` · ${u.phone}` : ""}{managerIds.has(u.id) ? " · already a manager" : ""}</span>
+                              </span>
+                              {String(editing.user_id) === String(u.id) && <Check size={15} className="text-[#164FA3] shrink-0" />}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 ) : (
                   <div className="text-sm font-semibold text-gray-900">{editUser?.username || `User #${editing.user_id}`}</div>
                 )}
