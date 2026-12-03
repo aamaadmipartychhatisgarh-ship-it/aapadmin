@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import * as XLSX from "xlsx";
 import { authOptions } from "@/lib/auth";
-import { userCanAccessPageKey } from "@/lib/pageAccess";
+import { getInfluencerScope } from "@/lib/influencerAccess";
+import { scopeSql } from "@/lib/influencerManagers";
 import { query } from "@/lib/db";
 import { ensureInfluencerSchema } from "@/lib/influencerSchema";
 import { ensureContactDesignationsSchema } from "@/lib/contactDesignations";
@@ -29,12 +30,16 @@ export async function GET(req) {
   try {
     const session = await getServerSession(authOptions);
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    if (!(await userCanAccessPageKey(session, "influencers"))) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    const scope = await getInfluencerScope(session);   // an Influencer Manager exports only their allocated assemblies
+    if (!scope) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
     await ensureInfluencerSchema();
     await ensureContactDesignationsSchema().catch(() => {});
     const { searchParams } = new URL(req.url);
     const format = searchParams.get("format") === "xlsx" ? "xlsx" : "csv";
-    const { whereSql, params } = influencerListWhere(searchParams);
+    const lw = influencerListWhere(searchParams);
+    const sc = scopeSql(scope, "assembly_id");
+    const whereSql = lw.whereSql ? `${lw.whereSql}${sc.sql}` : (sc.sql ? `WHERE 1 = 1${sc.sql}` : "");
+    const params = [...lw.params, ...sc.params];
     const orderBy = INFLUENCER_SORTS[searchParams.get("sort")] || INFLUENCER_SORTS.newest;
     const rows = await query(
       `SELECT influencers.*, ${await createdBySelect()} FROM influencers ${whereSql} ORDER BY ${orderBy}, id DESC LIMIT ${MAX_ROWS}`,

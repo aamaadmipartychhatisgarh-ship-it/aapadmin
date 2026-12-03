@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { userCanAccessPageKey } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import {
   ensureInfluencerSchema, getInfluencerColumns, normalizeStatus, resolveAssemblyHierarchy,
@@ -11,6 +10,8 @@ import { resolveContactCard, resolveContactByPhone } from "@/lib/contactCard";
 import { influencerListWhere, enrichJoinedBy, INFLUENCER_SORTS, createdBySelect } from "@/lib/influencerIO";
 import { isoDateOrNull, influencerPhoneKey } from "@/lib/influencerColumns";
 import { findInfluencerByPhone, duplicatePhoneBody } from "@/lib/influencerPhone";
+import { getInfluencerScope } from "@/lib/influencerAccess";
+import { scopeSql, scopeAllowsAssembly } from "@/lib/influencerManagers";
 
 // Access to the Influencer module is governed by the "influencers" page key
 // (Super Admin + Supervisor by baseline, plus anyone granted it in Page Access).
@@ -39,7 +40,10 @@ export async function GET(req) {
   try {
     const session = await getServerSession(authOptions);
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    if (!(await userCanAccessPageKey(session, "influencers"))) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    // Influencers page holders see everything; an Influencer Manager only their allocated assemblies (lib/influencerManagers).
+    const scope = await getInfluencerScope(session);
+    if (!scope) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    const sc = scopeSql(scope, "assembly_id");
     await ensureInfluencerSchema();
 
     const { searchParams } = new URL(req.url);
@@ -72,7 +76,8 @@ export async function GET(req) {
                 COALESCE(SUM(CASE WHEN ${BJP} THEN 1 ELSE 0 END), 0) AS bjp,
                 COALESCE(SUM(CASE WHEN ${INC} THEN 1 ELSE 0 END), 0) AS inc,
                 COALESCE(SUM(CASE WHEN ${BJP} THEN 0 WHEN ${INC} THEN 0 ELSE 1 END), 0) AS others
-           FROM influencers`
+           FROM influencers WHERE 1 = 1 ${sc.sql}`,
+        sc.params
       );
       const iBJP = bjpExpr("i.");
       const iINC = incExpr("i.");
@@ -88,13 +93,15 @@ export async function GET(req) {
                 COALESCE(SUM(CASE WHEN i.id IS NULL THEN 0 WHEN ${iBJP} THEN 0 WHEN ${iINC} THEN 0 ELSE 1 END), 0) AS others
            FROM locations a
            LEFT JOIN influencers i ON i.assembly_id = a.id
-          WHERE a.type = 'assembly'
+          WHERE a.type = 'assembly' ${scopeSql(scope, "a.id").sql}
           GROUP BY a.id, a.name
-          ORDER BY total DESC, a.name ASC, a.id ASC`
+          ORDER BY total DESC, a.name ASC, a.id ASC`,
+        scopeSql(scope, "a.id").params
       );
       const num = (r) => ({ ...r, total: Number(r.total) || 0, joined: Number(r.joined) || 0, pending: Number(r.pending) || 0, cancelled: Number(r.cancelled) || 0, bjp: Number(r.bjp) || 0, inc: Number(r.inc) || 0, others: Number(r.others) || 0 });
       return NextResponse.json(
-        { totals: num(totals || {}), assemblies: assemblies.map(num) },
+        // scope: lets the page tell an Influencer Manager which Vidhan Sabhas they are limited to (and hide bulk Import).
+        { totals: num(totals || {}), assemblies: assemblies.map(num), scope: scope.all ? { all: true } : { all: false, assemblies: assemblies.map((a) => a.assembly_name) } },
         { headers: NO_STORE }
       );
     }
@@ -111,7 +118,9 @@ export async function GET(req) {
     const offset = (page - 1) * pageSize;
 
     // Search + filters — the same WHERE the export uses (lib/influencerIO).
-    const { whereSql, params } = influencerListWhere(searchParams);
+    const lw = influencerListWhere(searchParams);
+    const whereSql = lw.whereSql ? `${lw.whereSql}${sc.sql}` : (sc.sql ? `WHERE 1 = 1${sc.sql}` : "");
+    const params = [...lw.params, ...sc.params];
 
     const orderBy = SORT_COLS[searchParams.get("sort")] || SORT_COLS.newest;
 
@@ -172,7 +181,9 @@ export async function POST(req) {
   try {
     const session = await getServerSession(authOptions);
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    if (!(await userCanAccessPageKey(session, "influencers"))) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    // Influencers page holders see everything; an Influencer Manager only their allocated assemblies (lib/influencerManagers).
+    const scope = await getInfluencerScope(session);
+    if (!scope) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
     await ensureInfluencerSchema();
 
     const d = await req.json().catch(() => null);
@@ -183,6 +194,9 @@ export async function POST(req) {
     if (err) return NextResponse.json({ message: err }, { status: 400, headers: NO_STORE });
 
     const v = await coerce(d);
+    if (!scope.all && !scopeAllowsAssembly(scope, v.assembly_id)) {
+      return NextResponse.json({ message: "You can add influencers only in the Vidhan Sabhas allocated to you as Influencer Manager." }, { status: 403, headers: NO_STORE });
+    }
     // Added By / Created By is ALWAYS the authenticated user — never client-supplied.
     const record = { ...v, created_by: session.user.id || null };
     // Build the column list from the columns that actually exist on the table, so a

@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { isInfluencerManager } from "@/lib/influencerManagers";
 import { normalizeRole, ROLES, roleOf } from "@/lib/permissions";
 import { WORKER_DEFAULT_PAGES, PAGES, PAGE_KEYS, baselinePagesForRole, isValidPageKey, pageKeyForPath, expandPageKeys, grantSetAllows, descendantKeysOf } from "@/lib/pages";
 
@@ -332,11 +333,24 @@ export async function getEffectivePageKeys(userId, role, { strict = false } = {}
     keys.delete(REGISTRATION_PAGE_KEY);
     if (await callerHasRegistrationZone(userId)) keys.add(REGISTRATION_PAGE_KEY);
   }
+  // An Influencer Manager sees the Influencers page (limited to their allocated assemblies by the API).
+  if (!keys.has("influencers") && (await isInfluencerManager(userId))) {
+    keys = expandPageKeys([...keys, "influencers"]);
+  }
   return keys;
 }
 
 // Does this session's user have access to a given page key?
+// An INFLUENCER MANAGER (lib/influencerManagers) who does not hold the Influencers page by role / Page Access is also let in to
+// it — the /api/influencers routes then limit them to their allocated assemblies (see userHoldsPageKey for the page itself).
 export async function userCanAccessPageKey(session, pageKey) {
+  if (await userHoldsPageKey(session, pageKey)) return true;
+  if (pageKey === "influencers" && session?.user && (await isInfluencerManager(session.user.id))) return true;
+  return false;
+}
+
+// The page itself, by Super Admin / role baseline / Page Access grants only (no Influencer Manager allowance).
+export async function userHoldsPageKey(session, pageKey) {
   if (!session?.user) return false;
   if (!isValidPageKey(pageKey)) return false;
   const role = roleOf(session);

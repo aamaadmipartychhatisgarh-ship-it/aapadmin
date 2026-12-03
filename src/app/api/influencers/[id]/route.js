@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { userCanAccessPageKey } from "@/lib/pageAccess";
+import { getInfluencerScope } from "@/lib/influencerAccess";
+import { scopeAllowsAssembly } from "@/lib/influencerManagers";
 import { query } from "@/lib/db";
 import { ensureInfluencerSchema, getInfluencerColumns } from "@/lib/influencerSchema";
 import { resolveContactCard, compactContactCard } from "@/lib/contactCard";
@@ -21,21 +22,24 @@ const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-ag
 async function guard() {
   const session = await getServerSession(authOptions);
   if (!session) return { error: NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE }) };
-  if (!(await userCanAccessPageKey(session, "influencers"))) return { error: NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE }) };
-  return { session };
+  // Influencers page holders: every record. An Influencer Manager: only records in their allocated assemblies (a record
+  // outside them reads as "not found").
+  const scope = await getInfluencerScope(session);
+  if (!scope) return { error: NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE }) };
+  return { session, scope };
 }
 
 // GET /api/influencers/[id] → full profile.
 export async function GET(_req, { params }) {
   try {
-    const { error } = await guard();
+    const { error, scope } = await guard();
     if (error) return error;
     await ensureInfluencerSchema();
     const { id } = await params;
     const iid = Number(id);
     if (!Number.isInteger(iid) || iid <= 0) return NextResponse.json({ message: "Invalid id." }, { status: 400, headers: NO_STORE });
     const [row] = await query("SELECT * FROM influencers WHERE id = ?", [iid]);
-    if (!row) return NextResponse.json({ message: "Influencer not found." }, { status: 404, headers: NO_STORE });
+    if (!row || !scopeAllowsAssembly(scope, row.assembly_id)) return NextResponse.json({ message: "Influencer not found." }, { status: 404, headers: NO_STORE });
     const shaped = shape(row);
     if (shaped.assigned_supervisor_id) {
       const [s] = await query("SELECT username FROM users WHERE id = ?", [shaped.assigned_supervisor_id]);
@@ -57,14 +61,14 @@ export async function GET(_req, { params }) {
 // client always sends the complete form, so no field is silently erased).
 export async function PUT(req, { params }) {
   try {
-    const { error } = await guard();
+    const { error, scope } = await guard();
     if (error) return error;
     await ensureInfluencerSchema();
     const { id } = await params;
     const iid = Number(id);
     if (!Number.isInteger(iid) || iid <= 0) return NextResponse.json({ message: "Invalid id." }, { status: 400, headers: NO_STORE });
     const [existing] = await query("SELECT * FROM influencers WHERE id = ?", [iid]);
-    if (!existing) return NextResponse.json({ message: "Influencer not found." }, { status: 404, headers: NO_STORE });
+    if (!existing || !scopeAllowsAssembly(scope, existing.assembly_id)) return NextResponse.json({ message: "Influencer not found." }, { status: 404, headers: NO_STORE });
 
     const d = await req.json().catch(() => null);
     if (!d || typeof d !== "object") return NextResponse.json({ message: "Invalid request body." }, { status: 400, headers: NO_STORE });
@@ -74,6 +78,9 @@ export async function PUT(req, { params }) {
     // Pass the existing row so join/cancel dates are preserved correctly across a
     // status change (e.g. Joined → Cancelled keeps the original join date).
     const v = await coerce(d, existing);
+    if (!scopeAllowsAssembly(scope, v.assembly_id)) {
+      return NextResponse.json({ message: "You can move an influencer only to a Vidhan Sabha allocated to you as Influencer Manager." }, { status: 403, headers: NO_STORE });
+    }
     // Influence Type and Election "Position and Post" are intentionally NOT written
     // (the columns are retained — historical data preserved — but the module no
     // longer sets them), and created_by is never overwritten so the original Added
@@ -122,14 +129,14 @@ export async function PUT(req, { params }) {
 // DELETE /api/influencers/[id] → remove (Super-Admin verified server-side).
 export async function DELETE(_req, { params }) {
   try {
-    const { error } = await guard();
+    const { error, scope } = await guard();
     if (error) return error;
     await ensureInfluencerSchema();
     const { id } = await params;
     const iid = Number(id);
     if (!Number.isInteger(iid) || iid <= 0) return NextResponse.json({ message: "Invalid id." }, { status: 400, headers: NO_STORE });
-    const [existing] = await query("SELECT id FROM influencers WHERE id = ?", [iid]);
-    if (!existing) return NextResponse.json({ message: "Influencer not found." }, { status: 404, headers: NO_STORE });
+    const [existing] = await query("SELECT id, assembly_id FROM influencers WHERE id = ?", [iid]);
+    if (!existing || !scopeAllowsAssembly(scope, existing.assembly_id)) return NextResponse.json({ message: "Influencer not found." }, { status: 404, headers: NO_STORE });
     await query("DELETE FROM influencers WHERE id = ?", [iid]);
     return NextResponse.json({ ok: true }, { headers: NO_STORE });
   } catch (err) {

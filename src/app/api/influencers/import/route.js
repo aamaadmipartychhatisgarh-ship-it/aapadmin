@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import * as XLSX from "xlsx";
 import { authOptions } from "@/lib/auth";
-import { userCanAccessPageKey } from "@/lib/pageAccess";
+import { userHoldsPageKey } from "@/lib/pageAccess";
 import { getPool } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import { ensureInfluencerSchema, getInfluencerColumns } from "@/lib/influencerSchema";
@@ -19,7 +19,8 @@ const LOCK = "aapadmin_influencer_import";
 async function guard() {
   const session = await getServerSession(authOptions);
   if (!session) return { error: NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE }) };
-  if (!(await userCanAccessPageKey(session, "influencers"))) return { error: NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE }) };
+  // Bulk import is for Influencers page holders only — an Influencer Manager (limited to their assemblies) adds one by one.
+  if (!(await userHoldsPageKey(session, "influencers"))) return { error: NextResponse.json({ message: "Import is not available for Influencer Managers. Add influencers one by one in your allocated Vidhan Sabhas." }, { status: 403, headers: NO_STORE }) };
   await ensureInfluencerSchema();
   return { session };
 }

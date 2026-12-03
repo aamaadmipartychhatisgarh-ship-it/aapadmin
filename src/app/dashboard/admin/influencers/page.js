@@ -6,17 +6,18 @@ import { useRouter } from "next/navigation";
 import {
   Star, Search, Plus, Filter, Eye, Pencil, Trash2, X, ChevronLeft, ChevronRight,
   Loader2, Shield, Phone, MapPin, Save, ArrowLeft, Users, CheckCircle2, Camera, ImagePlus,
-  Upload, Download, FileSpreadsheet,
+  Upload, Download, FileSpreadsheet, UserCog,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { ImportModal } from "@/components/contacts/ContactsModule";
 import { DUPLICATE_PHONE_MESSAGE } from "@/lib/influencerMessages";
 import { INFLUENCER_IMPORT_FIELDS, mapInfluencerHeaders, validInfluencerPhone, influencerPhoneKey, isoDateOrNull } from "@/lib/influencerColumns";
-import { normalizeRole, ROLES } from "@/lib/permissions";
+import { normalizeRole, ROLES, isAdmin } from "@/lib/permissions";
 import { usePageAccess } from "@/components/usePageAccess";
 import PartySelect, { usePartyMaster, PartyLogo } from "@/components/PartySelect";
 import { RatingScale, RatingBadge } from "@/components/KaryakartaRating";
 import InfluencerFollowUpReminders from "@/components/InfluencerFollowUpReminders";
+import InfluencerManagerModal from "@/components/InfluencerManagerModal";
 
 // Colour used across the dashboard.
 const BRAND = "#164FA3";
@@ -90,6 +91,7 @@ export default function InfluencersPage() {
   // Super Admin is a synchronous fast-path so their view never waits on /my-pages.
   const { has, loading: pagesLoading } = usePageAccess();
   const canAccess = isSuper || has("influencers");
+  const canManageManagers = !!session && isAdmin(session) && (isSuper || has("influencers"));
   // Party master → resolve each row's party logo live (a logo change in Party
   // Master is reflected here immediately).
   const { byName: partyByName } = usePartyMaster();
@@ -122,7 +124,10 @@ export default function InfluencersPage() {
   const [viewRow, setViewRow] = useState(null);
   const [deleteRow, setDeleteRow] = useState(null);
   const [stats, setStats] = useState(null); // { totals, assemblies } — live dashboard
+  // An Influencer Manager without the Influencers page itself: limited to their allocated Vidhan Sabhas (server-enforced).
+  const limited = !!(stats?.scope && stats.scope.all === false);
   const [showImport, setShowImport] = useState(false);
+  const [showManagers, setShowManagers] = useState(false);
 
   // Debounce the search box.
   useEffect(() => {
@@ -279,11 +284,12 @@ export default function InfluencersPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Bulk import (CSV / Excel) and export of the CURRENT search + filters. */}
-          <button onClick={() => setShowImport(true)} data-testid="influencer-import"
+          {/* Bulk import (CSV / Excel) and export of the CURRENT search + filters. Import is hidden for an Influencer Manager
+              (limited to their Vidhan Sabhas — the API refuses it too). */}
+          {!limited && <button onClick={() => setShowImport(true)} data-testid="influencer-import"
             className="inline-flex items-center gap-2 h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm font-semibold text-gray-700 hover:bg-gray-50">
             <Upload size={16} /> Import
-          </button>
+          </button>}
           <a href={`/api/influencers/export?${exportQs("csv")}`} data-testid="influencer-export-csv"
             className="inline-flex items-center gap-2 h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm font-semibold text-gray-700 hover:bg-gray-50">
             <Download size={16} /> Export CSV
@@ -299,8 +305,23 @@ export default function InfluencersPage() {
           >
             <Plus size={17} /> Add Influencer
           </button>
+          {/* Influencer Managers: an existing user + whole Vidhan Sabhas allocated to them (Admins only; server-checked). */}
+          {canManageManagers && (
+            <button onClick={() => setShowManagers(true)} data-testid="influencer-managers"
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border-2 text-sm font-semibold bg-white hover:bg-blue-50"
+              style={{ borderColor: BRAND, color: BRAND }}>
+              <UserCog size={17} /> Create Influencer Manager
+            </button>
+          )}
         </div>
       </div>
+      {limited && (
+        <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-[#164FA3]" data-testid="influencer-manager-scope">
+          <strong>Influencer Manager</strong> — you see and manage only the influencers of your allocated Vidhan Sabha{stats.scope.assemblies.length === 1 ? "" : "s"}:{" "}
+          {stats.scope.assemblies.length ? stats.scope.assemblies.join(", ") : "none allocated yet (ask an Admin)"}.
+        </div>
+      )}
+      {showManagers && <InfluencerManagerModal onClose={() => setShowManagers(false)} onChanged={() => { loadList(); loadStats(); }} />}
 
       {/* "Tomorrow Follow-up" reminders for the signed-in Supervisor-2 (the API returns
           nothing for anyone else, so this renders nothing for other users). */}
