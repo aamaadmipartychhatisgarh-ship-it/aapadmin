@@ -650,15 +650,18 @@ function Overview({ flash, fail }) {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-left text-gray-500"><tr>{["Assembly", "Current MLA", "Candidates", "Top Candidate", "Score", "Status", "", "Influencer Manager"].map((h, i) => <th key={i} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
+              <thead className="bg-gray-50 text-left text-gray-500"><tr>{["Assembly", "Current MLA", "Candidates", "Top Candidate", "Score", "Status", "Influencer Manager"].map((h, i) => <th key={i} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
               {lsGroups.filter((g) => !lsFilter || g.key === lsFilter).map((g) => (
               <tbody key={g.key} className="divide-y divide-gray-100" data-testid="la-ls-group">
-                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={8} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-ls-heading">{g.none ? g.name : `${g.name} Lok Sabha`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
+                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={7} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-ls-heading">{g.none ? g.name : `${g.name} Lok Sabha`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
                 {g.districts.map((dg) => (
                 <Fragment key={dg.name}>
-                <tr className="bg-gray-50/70"><td colSpan={8} className="px-3 py-1.5 pl-5 text-xs font-semibold text-gray-600 uppercase tracking-wide" data-testid="la-district-heading">{dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length}</span></td></tr>
+                <tr className="bg-gray-50/70"><td colSpan={7} className="px-3 py-1.5 pl-5 text-xs font-semibold text-gray-600 uppercase tracking-wide" data-testid="la-district-heading">{dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length}</span></td></tr>
                 {dg.items.map((a) => (
-                  <tr key={a.id} className="hover:bg-gray-50" data-testid="la-asm-row">
+                  // The whole row opens the assembly's full details popup (replaces the "Open" button column).
+                  <tr key={a.id} className="hover:bg-blue-50/60 cursor-pointer" data-testid="la-asm-row" title="Click to open full details"
+                    tabIndex={0} onClick={() => openAssemblyFullView(a.id)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openAssemblyFullView(a.id); } }}>
                     <td className="px-3 py-2.5"><div className="font-semibold text-gray-900">{a.name}</div><div className="text-xs text-gray-400">{a.district || "—"}</div></td>
                     <td className="px-3 py-2.5 text-gray-700">
                       {a.mla_name ? (
@@ -685,7 +688,6 @@ function Overview({ flash, fail }) {
                     <td className="px-3 py-2.5">{a.completed
                       ? <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Completed</span>
                       : <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">Pending</span>}</td>
-                    <td className="px-3 py-2.5 text-right"><button type="button" onClick={() => openAssemblyFullView(a.id)} className="text-[#164FA3] font-semibold hover:underline text-xs">Open →</button></td>
                     {/* The assembly's Influencer Manager (Influencers → Create Influencer Manager), or "Not assigned". */}
                     <td className="px-3 py-2.5" data-testid="la-asm-influencer-manager">
                       {a.influencer_manager ? (
