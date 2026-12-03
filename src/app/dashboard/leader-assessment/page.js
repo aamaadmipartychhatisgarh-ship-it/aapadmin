@@ -337,16 +337,68 @@ function Card({ title, icon: Icon, children, right, sub }) {
     </div>
   );
 }
-function Stat({ label, value, hint }) {
-  const has = value != null && value !== "";
+function OverviewHero({ stats: s, totalAssemblies, children }) {
+  const n = (v) => (v != null && v !== "" ? Number(v) : null);
+  const pct = (a, b) => (a != null && b ? Math.max(0, Math.min(100, Math.round((a / b) * 100))) : null);
+  const mla = n(s?.assemblies_with_mla), cand = n(s?.total_candidates), done = n(s?.assessments_completed), asm = n(s?.total_completed_assemblies);
+  const total = totalAssemblies || null;
+  const items = [
+    { label: "MLA Data", value: mla, icon: UserSquare2, sub: total ? `of ${total} assemblies` : "assemblies with an MLA", pct: pct(mla, total) },
+    { label: "Total Candidate", value: cand, icon: Users, sub: "AAP candidates added" },
+    { label: "Candidate Assessment Done", value: done, icon: ClipboardCheck, sub: cand ? `of ${cand} candidates` : "complete assessments", pct: pct(done, cand) },
+    { label: "Assembly Candidate", value: asm, icon: Building2, sub: total ? `of ${total} complete` : "assemblies complete", pct: pct(asm, total) },
+  ];
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
-      <div className={`text-2xl font-bold ${has ? "text-gray-900" : "text-gray-300"}`}>{has ? value : "N/A"}</div>
-      <div className="text-xs text-gray-500 mt-0.5">{label}</div>
-      {hint && <div className="text-[11px] text-gray-400 mt-0.5">{hint}</div>}
+    // Not overflow-hidden itself (the assembly search's dropdown must be able to open below the panel) — the glow shapes are
+    // clipped by their own layer instead.
+    <div className="relative z-10 rounded-3xl shadow-lg text-white" data-testid="la-hero"
+      style={{ background: "linear-gradient(135deg, #0f3a7d 0%, #164FA3 55%, #2a6bd1 100%)" }}>
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
+        <div className="absolute -top-24 -right-16 w-72 h-72 rounded-full bg-white/10 blur-2xl" />
+        <div className="absolute -bottom-28 -left-10 w-80 h-80 rounded-full bg-sky-300/10 blur-3xl" />
+      </div>
+      <div className="relative p-5 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/60">Leader Assessment</div>
+            <div className="text-lg sm:text-xl font-bold">Overview at a glance</div>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 ring-1 ring-white/20">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" /> Live
+          </span>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 rounded-2xl bg-white/[0.07] ring-1 ring-white/15 backdrop-blur-sm">
+          {items.map((it, i) => {
+            const Icon = it.icon;
+            return (
+              <div key={it.label} data-testid="la-hero-stat"
+                className={`p-4 sm:p-5 min-w-0 border-white/10 ${i % 2 ? "border-l" : ""} ${i === 2 ? "lg:border-l" : ""} ${i >= 2 ? "border-t lg:border-t-0" : ""}`}>
+                <div className="flex items-center gap-2 mb-3">
+                  <span className="w-8 h-8 rounded-xl bg-white/15 ring-1 ring-white/20 flex items-center justify-center shrink-0"><Icon size={16} /></span>
+                  <span className="text-[11px] sm:text-xs font-semibold text-white/75 leading-tight">{it.label}</span>
+                </div>
+                <div className={`text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums ${it.value == null ? "text-white/40" : ""}`}>{it.value == null ? "N/A" : it.value.toLocaleString("en-IN")}</div>
+                <div className="text-[11px] text-white/60 mt-1 truncate">{it.sub}</div>
+                {it.pct != null && (
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <div className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden"><div className="h-full rounded-full bg-gradient-to-r from-emerald-300 to-sky-200" style={{ width: `${it.pct}%` }} /></div>
+                    <span className="text-[11px] font-bold text-white/80 tabular-nums">{it.pct}%</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-5">
+          <div className="flex items-center gap-2 mb-2 text-sm font-semibold"><Search size={15} className="text-white/80" /> Find an Assembly
+            <span className="hidden sm:inline text-xs font-normal text-white/55">· search any assembly by name to load its assessment</span></div>
+          <div className="rounded-xl bg-white text-gray-900 shadow-md">{children}</div>
+        </div>
+      </div>
     </div>
   );
 }
+
 function ScoreBar({ value, max = 10, showValue = true }) {
   const v = Number(value) || 0;
   const pct = Math.max(0, Math.min(100, (v / max) * 100));
@@ -523,24 +575,11 @@ function Overview({ flash, fail }) {
           only the position moved. Two rows of two = the two named cards, in order:
             Row 1 — MLA Data · Total Candidate
             Row 2 — Candidate Assessment Done (Assessment) · Assembly Candidate. */}
-      <div className="grid grid-cols-2 gap-3">
-        <Stat label="MLA Data" value={s?.assemblies_with_mla} />
-        <Stat label="Total Candidate" value={s?.total_candidates} />
-        <Stat label="Candidate Assessment Done" value={s?.assessments_completed} />
-        <Stat label="Assembly Candidate" value={s?.total_completed_assemblies} />
-      </div>
-
-      {/* SEARCH CARD — a PERMANENT top-level block: rendered UNCONDITIONALLY (never
-          behind the loading/error/selection gates below), so it can never hide or
-          be replaced as a side effect of searching, selecting, opening Full View,
-          or a background refresh. Options come only from the master-backed list;
-          the picked id drives the result panel that renders BELOW — never in place
-          of — this card. BUG 30: NOT sticky/frozen — it scrolls with the page. */}
-      <div>
-        <Card title="Find an Assembly" icon={Search} sub="Search any assembly by name to load its assessment. Assemblies come from Master Data.">
-          <AssemblyCombobox assemblies={assemblies} value={pickedId} onPick={setPickedId} />
-        </Card>
-      </div>
+      {/* TOP SECTION — one premium panel instead of four separate cards + a separate search card: the four Overview figures
+          (same values / calculations as before, N/A until loaded) with their progress, and Find an Assembly built into it. */}
+      <OverviewHero stats={s} totalAssemblies={assemblies.length}>
+        <AssemblyCombobox assemblies={assemblies} value={pickedId} onPick={setPickedId} />
+      </OverviewHero>
       {/* Search result / selected assembly — a SEPARATE container directly BELOW
           the Search Card. key={pickedId} cleanly remounts it when another assembly
           is searched, so only the result changes while the card stays put. */}
