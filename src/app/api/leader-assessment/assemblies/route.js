@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { assessmentTotal, assemblyComplete, syncAssemblies } from "@/lib/leaderAssessment";
 import { workersByDistrict } from "@/lib/workerCounts";
+import { ensureInfluencerManagers } from "@/lib/influencerManagers";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export async function GET(req) {
   if (error) return error;
   try {
     await syncAssemblies();
+    await ensureInfluencerManagers().catch(() => {});
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search")?.trim();
     const district = searchParams.get("district")?.trim();
@@ -32,6 +34,7 @@ export async function GET(req) {
     const rows = await query(
       `SELECT a.*, ml.name AS master_name, dl.name AS master_district, dl.id AS master_district_id,
               ll.id AS master_lok_sabha_id, ll.name AS master_lok_sabha, ll.sort_order AS master_lok_sabha_sort,
+              imu.id AS influencer_manager_id, imu.username AS influencer_manager, imu.photo_url AS influencer_manager_photo,
               m.name AS mla_name, m.photo_url AS mla_photo_url, m.party AS mla_party,
               (SELECT COUNT(*) FROM la_aap_candidates c WHERE c.assembly_id = a.id) AS candidate_count
          FROM la_assemblies a
@@ -39,6 +42,8 @@ export async function GET(req) {
          LEFT JOIN locations dl ON dl.id = ml.parent_id AND dl.type = 'district'
          LEFT JOIN locations ll ON ll.id = dl.parent_id AND ll.type = 'lok_sabha'
          LEFT JOIN la_mla_profiles m ON m.assembly_id = a.id
+         LEFT JOIN influencer_manager_assemblies ima ON ima.assembly_id = ml.id
+         LEFT JOIN users imu ON imu.id = ima.user_id
          ${whereSql}
          ORDER BY ml.name ASC`,
       params

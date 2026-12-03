@@ -551,6 +551,7 @@ function Overview({ flash, fail }) {
                   { header: "Top Candidate", flex: 1.8 },
                   { header: "Score", flex: 0.8, align: "right" },
                   { header: "Status", flex: 1 },
+                  { header: "Influencer Manager", flex: 1.4 },
                 ],
                 // Same order as the screen: Lok Sabha → District → Assembly.
                 rows: lsGroups.flatMap((g) => g.districts.flatMap((dg) => dg.items.map((a) => [g.name, dg.name, a]))).map(([ls, dist, a]) => [
@@ -562,6 +563,7 @@ function Overview({ flash, fail }) {
                   a.top_candidate || "—",
                   a.top_score != null ? `${a.top_score}/100` : "—",
                   a.completed ? "Completed" : "Pending",
+                  a.influencer_manager || "—",
                 ]),
               },
             ],
@@ -648,13 +650,13 @@ function Overview({ flash, fail }) {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-left text-gray-500"><tr>{["Assembly", "Current MLA", "Candidates", "Top Candidate", "Score", "Status", ""].map((h) => <th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
+              <thead className="bg-gray-50 text-left text-gray-500"><tr>{["Assembly", "Current MLA", "Candidates", "Top Candidate", "Score", "Status", "", "Influencer Manager"].map((h, i) => <th key={i} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
               {lsGroups.filter((g) => !lsFilter || g.key === lsFilter).map((g) => (
               <tbody key={g.key} className="divide-y divide-gray-100" data-testid="la-ls-group">
-                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={7} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-ls-heading">{g.none ? g.name : `${g.name} Lok Sabha`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
+                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={8} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-ls-heading">{g.none ? g.name : `${g.name} Lok Sabha`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
                 {g.districts.map((dg) => (
                 <Fragment key={dg.name}>
-                <tr className="bg-gray-50/70"><td colSpan={7} className="px-3 py-1.5 pl-5 text-xs font-semibold text-gray-600 uppercase tracking-wide" data-testid="la-district-heading">{dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length}</span></td></tr>
+                <tr className="bg-gray-50/70"><td colSpan={8} className="px-3 py-1.5 pl-5 text-xs font-semibold text-gray-600 uppercase tracking-wide" data-testid="la-district-heading">{dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length}</span></td></tr>
                 {dg.items.map((a) => (
                   <tr key={a.id} className="hover:bg-gray-50" data-testid="la-asm-row">
                     <td className="px-3 py-2.5"><div className="font-semibold text-gray-900">{a.name}</div><div className="text-xs text-gray-400">{a.district || "—"}</div></td>
@@ -684,6 +686,15 @@ function Overview({ flash, fail }) {
                       ? <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Completed</span>
                       : <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">Pending</span>}</td>
                     <td className="px-3 py-2.5 text-right"><button type="button" onClick={() => openAssemblyFullView(a.id)} className="text-[#164FA3] font-semibold hover:underline text-xs">Open →</button></td>
+                    {/* The assembly's Influencer Manager (Influencers → Create Influencer Manager), or "Not assigned". */}
+                    <td className="px-3 py-2.5" data-testid="la-asm-influencer-manager">
+                      {a.influencer_manager ? (
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Avatar name={a.influencer_manager} src={a.influencer_manager_photo} size={26} className="bg-emerald-50 border border-gray-200 shrink-0" textClassName="text-emerald-700 text-[10px]" />
+                          <span className="truncate text-gray-800">{a.influencer_manager}</span>
+                        </div>
+                      ) : <span className="text-xs text-gray-300 italic whitespace-nowrap">Not assigned</span>}
+                    </td>
                   </tr>
                 ))}
                 </Fragment>
