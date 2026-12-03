@@ -6,6 +6,7 @@ import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { contactsByAssembly, workerAssemblyReconciliation } from "@/lib/workerCounts";
 import { influencerAssemblyCounts } from "@/lib/influencerCounts";
+import { prabhariByAssembly } from "@/lib/assemblyPrabhari";
 
 // GET /api/dashboard/assembly-breakdown
 // Assembly-wise counts for the Dashboard's bottom section:
@@ -65,7 +66,14 @@ export async function GET() {
       workers_overall = { ...rec, sum_of_assemblies: workers.reduce((a, w) => a + w.workers, 0) };
     } catch (e) { console.error("[assembly-breakdown] reconciliation failed:", e?.code || e?.message || e); }
 
-    return NextResponse.json({ workers, influencers, workers_overall, influencers_overall }, { headers: NO_STORE });
+    // Vidhan Sabha Prabhari (name + own profile photo) of every assembly, keyed by assembly id — the same resolver the Assembly
+    // Ranking uses (lib/assemblyPrabhari), shown in front of each bar. An assembly with none is simply absent (UI: "Not assigned").
+    let prabhari = {};
+    try {
+      for (const [id, m] of await prabhariByAssembly()) prabhari[id] = { name: m.name || null, photo_url: m.photo_url || null };
+    } catch (e) { console.error("[assembly-breakdown] prabhari failed:", e?.code || e?.message || e); prabhari = {}; }
+
+    return NextResponse.json({ workers, influencers, workers_overall, influencers_overall, prabhari }, { headers: NO_STORE });
   } catch (err) {
     console.error("[assembly-breakdown] GET error:", err?.message || err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });

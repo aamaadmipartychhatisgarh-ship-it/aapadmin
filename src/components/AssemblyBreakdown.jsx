@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Layers, Star, Loader2, FileText, Search, X } from "lucide-react";
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, LabelList } from "recharts";
+import Avatar from "@/components/Avatar";
 
 // Dashboard bottom section — two assembly-wise charts side by side:
 //   • Worker by Assembly     (live Contacts-based worker count, moved here from Analytics)
@@ -12,14 +12,14 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGri
 // each other and with the rest of the app. Same chart design as the old Analytics
 // "Workers by Assembly" (horizontal bars, scroll container, right labels, total).
 
-function ChartTooltip({ active, payload, unitLabel, color }) {
-  if (!active || !payload?.length) return null;
-  const d = payload[0].payload;
+// The Vidhan Sabha Prabhari in front of an assembly's bar: own profile photo (initials when there is none) + name.
+function PrabhariCell({ p }) {
+  if (!p?.name) return <span className="text-[11px] text-gray-300 italic truncate">Not assigned</span>;
   return (
-    <div className="bg-white border border-gray-200 rounded-lg shadow-md px-3 py-2 text-xs">
-      <div className="font-bold text-gray-900">{d.assembly}</div>
-      <div className="text-gray-600 mt-0.5">{unitLabel}: <strong style={{ color }}>{Number(d.value).toLocaleString("en-IN")}</strong></div>
-    </div>
+    <span className="flex items-center gap-1.5 min-w-0" title={`Vidhan Sabha Prabhari: ${p.name}`}>
+      <Avatar name={p.name} src={p.photo_url} size={22} className="bg-[#164FA3]/10 shrink-0" textClassName="text-[#164FA3]" />
+      <span className="text-[11px] text-gray-800 font-medium truncate">{p.name}</span>
+    </span>
   );
 }
 
@@ -33,7 +33,7 @@ function filterQs(kind, assembly, search, extra = {}) {
   return p.toString();
 }
 
-function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind }) {
+function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {} }) {
   const [assembly, setAssembly] = useState("");          // "" = all, an id, or "none" (not mapped)
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -56,8 +56,9 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
   }, [kind, assembly, debounced, filtering]);
   const options = useMemo(() => [...rows].sort((a, b) => String(a.assembly).localeCompare(String(b.assembly))), [rows]);
   const data = useMemo(() => (filtering && filtered
-    ? filtered.rows.map((r) => ({ assembly: r.assembly, value: Number(r.value) || 0 })).concat(filtered.show_unmapped && filtered.unmapped ? [{ assembly: "Not mapped to an Assembly", value: filtered.unmapped }] : [])
-    : rows.map((r) => ({ assembly: r.assembly, value: Number(r[dataKey]) || 0 }))), [rows, dataKey, filtering, filtered]);
+    ? filtered.rows.map((r) => ({ id: r.id, assembly: r.assembly, value: Number(r.value) || 0 })).concat(filtered.show_unmapped && filtered.unmapped ? [{ id: null, assembly: "Not mapped to an Assembly", value: filtered.unmapped }] : [])
+    : rows.map((r) => ({ id: r.id, assembly: r.assembly, value: Number(r[dataKey]) || 0 }))), [rows, dataKey, filtering, filtered]);
+  const maxValue = useMemo(() => data.reduce((m, x) => Math.max(m, x.value), 0) || 1, [data]);
   const total = useMemo(() => (filtering && filtered ? filtered.total : totalOverride != null ? totalOverride : data.reduce((s, r) => s + r.value, 0)), [data, totalOverride, filtering, filtered]);
 
   // Every record matching the card's filters (all Assemblies / pages — the server reads them all), as a PDF.
@@ -115,18 +116,29 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
       {data.length === 0 ? (
         <div className="h-[120px] flex items-center justify-center text-gray-400 text-sm">No assembly data available.</div>
       ) : (
-        <div className="overflow-y-auto" style={{ maxHeight: 520 }}>
-          <ResponsiveContainer width="100%" height={Math.max(220, data.length * 24)}>
-            <BarChart layout="vertical" data={data} margin={{ top: 4, right: 48, bottom: 4, left: 8 }} barCategoryGap={4}>
-              <CartesianGrid horizontal={false} strokeDasharray="3 3" stroke="#eef2f7" />
-              <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "#9ca3af" }} />
-              <YAxis type="category" dataKey="assembly" width={150} interval={0} tick={{ fontSize: 11, fill: "#374151" }} />
-              <Tooltip cursor={{ fill: "rgba(22,79,163,0.06)" }} content={<ChartTooltip unitLabel={unitLabel} color={color} />} />
-              <Bar dataKey="value" fill={color} radius={[0, 4, 4, 0]} maxBarSize={18} isAnimationActive={false}>
-                <LabelList dataKey="value" position="right" formatter={(v) => Number(v).toLocaleString("en-IN")} style={{ fontSize: 11, fill: "#374151", fontWeight: 600 }} />
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+        <div className="overflow-y-auto" style={{ maxHeight: 520 }} data-testid={`${kind}-assembly-rows`}>
+          {/* One row per assembly: name · progress bar with the count · the assembly's Vidhan Sabha Prabhari (photo + name). */}
+          <div className="sticky top-0 z-[1] bg-white flex items-center gap-2 pb-1 mb-1 border-b border-gray-100 text-[10px] font-semibold uppercase tracking-wide text-gray-400">
+            <span className="w-[96px] sm:w-[130px] shrink-0 text-right">Assembly</span>
+            <span className="flex-1 min-w-0">{unitLabel}</span>
+            <span className="w-[112px] sm:w-[150px] shrink-0">Vidhan Sabha Prabhari</span>
+          </div>
+          {data.map((r) => {
+            const max = maxValue;
+            return (
+              <div key={`${r.id ?? "none"}-${r.assembly}`} className="flex items-center gap-2 py-[3px] hover:bg-blue-50/40 rounded" data-testid={`${kind}-assembly-row`}
+                title={`${r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}`}>
+                <span className="w-[96px] sm:w-[130px] shrink-0 text-right text-[11px] text-gray-700 truncate">{r.assembly}</span>
+                <span className="flex-1 min-w-0 flex items-center gap-1.5">
+                  <span className="h-[16px] rounded-r" style={{ width: `${(r.value / max) * 82}%`, minWidth: r.value ? 3 : 0, background: color }} />
+                  <span className="text-[11px] font-semibold text-gray-700 shrink-0">{Number(r.value).toLocaleString("en-IN")}</span>
+                </span>
+                <span className="w-[112px] sm:w-[150px] shrink-0 min-w-0" data-testid={`${kind}-assembly-prabhari`}>
+                  {r.id != null ? <PrabhariCell p={prabhari[r.id]} /> : <span className="text-[11px] text-gray-300">—</span>}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -167,7 +179,7 @@ export default function AssemblyBreakdown() {
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-center text-sm text-gray-500">{err}</div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <AssemblyBarChart kind="workers" title="Worker by Assembly" icon={Layers} rows={data?.workers || []} dataKey="workers" unitLabel="Workers" color="#164FA3"
+          <AssemblyBarChart prabhari={data?.prabhari || {}} kind="workers" title="Worker by Assembly" icon={Layers} rows={data?.workers || []} dataKey="workers" unitLabel="Workers" color="#164FA3"
             note={data?.workers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-worker-reconciliation">
                 Total workers <strong className="text-gray-900">{data.workers_overall.total.toLocaleString("en-IN")}</strong> = in an assembly{" "}
@@ -177,7 +189,7 @@ export default function AssemblyBreakdown() {
               {data.workers_overall.duplicates_excluded > 0 ? ` Counted once per person: ${data.workers_overall.duplicates_excluded.toLocaleString("en-IN")} repeat contact record${data.workers_overall.duplicates_excluded === 1 ? "" : "s"} of the same number not counted.` : ""}
               </p>
             ) : null} />
-          <AssemblyBarChart kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
+          <AssemblyBarChart prabhari={data?.prabhari || {}} kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
             totalOverride={data?.influencers_overall?.total}
             note={data?.influencers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-influencer-reconciliation">
