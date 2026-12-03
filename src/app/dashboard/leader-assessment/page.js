@@ -1217,8 +1217,15 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
                       <tr className={`group ${open ? "bg-[#164FA3]/5" : "hover:bg-gray-50"}`}>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <ProfilePhoto name={m.name} src={m.photo_url} size={34} editable={false} className="bg-[#164FA3]/10 border border-gray-200 shrink-0" textClassName="text-[#164FA3]" />
-                            <div className="min-w-0"><div className="font-semibold text-gray-900 truncate">{m.name}</div>{m.phone && <div className="text-[11px] text-gray-400 truncate">{m.phone}</div>}</div>
+                            {/* Click the MLA's photo (or name) to open / close their full details below the row (replaces the "Open" button). */}
+                            <button type="button" onClick={() => setExpandedId(open ? null : m.id)} data-testid="mla-photo-open" aria-expanded={open}
+                              title={open ? "Close details" : "Open full details"}
+                              className={`shrink-0 rounded-full cursor-pointer transition-shadow ${open ? "ring-2 ring-[#164FA3] ring-offset-1" : "hover:ring-2 hover:ring-[#164FA3]/50 hover:ring-offset-1"}`}>
+                              <ProfilePhoto name={m.name} src={m.photo_url} size={34} editable={false} className="bg-[#164FA3]/10 border border-gray-200 shrink-0" textClassName="text-[#164FA3]" />
+                            </button>
+                            <button type="button" onClick={() => setExpandedId(open ? null : m.id)} className="min-w-0 text-left cursor-pointer" title={open ? "Close details" : "Open full details"}>
+                              <div className={`font-semibold truncate hover:text-[#164FA3] ${open ? "text-[#164FA3]" : "text-gray-900"}`}>{m.name}</div>{m.phone && <div className="text-[11px] text-gray-400 truncate">{m.phone}</div>}
+                            </button>
                             {/* Edit / Delete right by the name — no need to scroll to
                                 the far-right Action column. Revealed on row hover /
                                 keyboard focus (always shown while the row is open). */}
@@ -1234,7 +1241,6 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
                         <td className="px-3 py-2.5"><div className="flex items-center gap-2 min-w-[130px]"><ScoreBar value={m.total} max={100} showValue={false} /><span className="text-sm font-bold text-[#164FA3] w-14 text-right">{m.total}/100</span></div></td>
                         <td className="px-3 py-2.5"><span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${m.assessment_done ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>{m.assessment_done ? "Assessed" : "Pending"}</span></td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <button onClick={() => setExpandedId(open ? null : m.id)} className="text-xs font-bold text-[#164FA3] hover:bg-[#164FA3]/10 px-2.5 py-1 rounded-lg inline-flex items-center gap-1">{open ? <ChevronUp size={14} /> : <ChevronDown size={14} />} {open ? "Close" : "Open"}</button>
                           <button onClick={() => setEditingAssessment(m)} className="text-xs font-bold text-[#164FA3] hover:bg-[#164FA3]/10 px-2.5 py-1 rounded-lg inline-flex items-center gap-1"><ClipboardCheck size={13} /> Add Assessment</button>
                         </td>
                       </tr>
