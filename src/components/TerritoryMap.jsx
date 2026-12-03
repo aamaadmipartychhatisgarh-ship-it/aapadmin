@@ -57,12 +57,17 @@ export default function TerritoryMap() {
     return () => { window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
   }, []);
 
-  // Inside each Division, the district with the MOST workers comes first (then by name). Divisions keep their order.
-  const byWorkers = (a, b) => ((Number(b.worker_count) || 0) - (Number(a.worker_count) || 0)) || String(a.name || "").localeCompare(String(b.name || ""));
+  // Inside each Division, the district with the HIGHEST Strength % comes first (then more workers, then by name); a district
+  // with no target (no %) goes last. Divisions keep their order.
+  const byStrength = (a, b) => {
+    const ta = targetInfo(a), tb = targetInfo(b);
+    const pa = ta.hasTarget ? ta.pct : -1, pb = tb.hasTarget ? tb.pct : -1;
+    return (pb - pa) || (tb.workers - ta.workers) || String(a.name || "").localeCompare(String(b.name || ""));
+  };
   const zones = useMemo(() => {
     const m = {};
     districts.forEach((d) => { (m[d.zone_name] = m[d.zone_name] || []).push(d); });
-    return Object.entries(m).map(([z, items]) => [z, [...items].sort(byWorkers)]);
+    return Object.entries(m).map(([z, items]) => [z, [...items].sort(byStrength)]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [districts]);
 
@@ -100,7 +105,7 @@ export default function TerritoryMap() {
                     { header: "Strength %", flex: 1, align: "right" },
                     { header: "Band", flex: 1 },
                   ],
-                  // Same order as the screen: Division by Division, most workers first.
+                  // Same order as the screen: Division by Division, highest Strength % first.
                   rows: zones.flatMap(([, items]) => items).map((d) => {
                     const t = targetInfo(d);
                     return [
