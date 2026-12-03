@@ -37,6 +37,14 @@ export default function InfluencerManagerModal({ onClose, onChanged, assembly = 
     } catch (e) { setErr(e.message); }
   }
   useEffect(() => { load(); }, []);
+  // Escape closes; the page behind is locked so a touch scroll (iPad / phone) moves the popup, never the page under it.
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose?.(); };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+  }, [onClose]);
   const [presetDone, setPresetDone] = useState(false);
   useEffect(() => {
     if (!data || presetDone || !assembly) return;
@@ -110,7 +118,10 @@ export default function InfluencerManagerModal({ onClose, onChanged, assembly = 
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.message || "Could not save.");
-      setMsg(d.message); setEditing(null); await load(); onChanged?.();
+      onChanged?.(d.message);
+      // Opened for one Vidhan Sabha (Assembly-wise table): done — close and let the page confirm it.
+      if (assembly) { onClose?.(); return; }
+      setMsg(d.message); setEditing(null); await load();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
@@ -121,26 +132,31 @@ export default function InfluencerManagerModal({ onClose, onChanged, assembly = 
       const r = await fetch(`/api/influencers/managers?id=${m.id}`, { method: "DELETE" });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.message || "Could not remove.");
-      setMsg(d.message); await load(); onChanged?.();
-    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+      setMsg(d.message); await load(); onChanged?.(d.message);
+      return true;
+    } catch (e) { setErr(e.message); return false; } finally { setBusy(false); }
   }
 
   const sub = (p) => [p.username && p.name !== p.username ? p.username : null, p.role ? roleText(p.role) : null, p.assembly || null, p.phone || null]
     .filter(Boolean).join(" · ");
 
   return (
-    <div className="fixed inset-0 z-[70] bg-black/40 flex items-start sm:items-center justify-center p-3 overflow-y-auto" data-testid="im-modal">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl my-6">
-        <div className="flex items-center gap-3 px-5 py-4 border-b border-gray-100">
+    // Fits the visible screen on every device (dvh — iPad / phone toolbars included): the header with the close button and the
+    // action buttons always stay on screen and only the middle scrolls. Tapping outside the popup closes it.
+    <div className="fixed inset-0 z-[70] bg-black/40 flex items-center justify-center p-3" data-testid="im-modal"
+      onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose?.(); }}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl flex flex-col max-h-[calc(100vh-24px)] overflow-hidden"
+        style={{ maxHeight: "calc(100dvh - 24px)" }}>
+        <div className="flex items-center gap-3 px-5 py-4 border-b border-gray-100 shrink-0">
           <span className="w-9 h-9 rounded-lg flex items-center justify-center text-white" style={{ background: BRAND }}><UserCog size={18} /></span>
           <div className="min-w-0">
             <h2 className="font-bold text-gray-900">Influencer Managers</h2>
             <p className="text-xs text-gray-500">Make a person (user or contact) an Influencer Manager and allocate Vidhan Sabhas. With a login, they see and manage only the influencers of those Vidhan Sabhas.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="ml-auto text-gray-400 hover:text-gray-700"><X size={20} /></button>
+          <button type="button" onClick={onClose} aria-label="Close" data-testid="im-close" className="ml-auto -mr-2 p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"><X size={22} /></button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0">
           {err && <p className="text-sm text-red-600" data-testid="im-error">{err}</p>}
           {msg && <p className="text-sm text-emerald-700" data-testid="im-msg">{msg}</p>}
           {!data && !err && <div className="py-10 flex justify-center text-gray-400"><Loader2 className="animate-spin" size={20} /></div>}
@@ -273,8 +289,18 @@ export default function InfluencerManagerModal({ onClose, onChanged, assembly = 
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2">
-                <button type="button" onClick={() => { setEditing(null); setErr(""); }} disabled={busy} className="h-9 px-3 rounded-lg border border-gray-300 text-sm font-semibold text-gray-700">Back</button>
+              <div className="sticky bottom-0 -mx-5 -mb-5 px-5 py-3 bg-white border-t border-gray-100 flex items-center justify-end gap-2">
+                {editing.manager_id && (
+                  <button type="button" disabled={busy} data-testid="im-remove-current"
+                    onClick={async () => {
+                      const m = (data?.managers || []).find((x) => x.id === editing.manager_id);
+                      if (!m) return;
+                      if (!(await remove(m))) return;
+                      if (assembly) onClose?.(); else setEditing(null);
+                    }}
+                    className="mr-auto inline-flex items-center gap-1 h-9 px-3 rounded-lg text-sm font-semibold text-red-600 hover:bg-red-50"><Trash2 size={14} /> Remove manager</button>
+                )}
+                <button type="button" onClick={() => { if (assembly) onClose?.(); else { setEditing(null); setErr(""); } }} disabled={busy} className="h-9 px-3 rounded-lg border border-gray-300 text-sm font-semibold text-gray-700">Back</button>
                 <button type="button" onClick={save} disabled={busy} data-testid="im-save"
                   className="inline-flex items-center gap-2 h-9 px-4 rounded-lg text-white text-sm font-semibold disabled:opacity-60" style={{ background: BRAND }}>
                   {busy && <Loader2 size={14} className="animate-spin" />} {editing.isNew && !editing.manager_id ? "Create Influencer Manager" : "Save allocation"}

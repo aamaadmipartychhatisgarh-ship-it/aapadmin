@@ -127,6 +127,7 @@ export default function InfluencersPage() {
   // An Influencer Manager without the Influencers page itself: limited to their allocated Vidhan Sabhas (server-enforced).
   const limited = !!(stats?.scope && stats.scope.all === false);
   const [showImport, setShowImport] = useState(false);
+  const [managerToast, setManagerToast] = useState("");
   const [showManagers, setShowManagers] = useState(false); // false | { id, name } of the Vidhan Sabha the manager screen is opened for
   const [managerByAssembly, setManagerByAssembly] = useState({}); // assembly id → { id, name } of its Influencer Manager (Admins only)
 
@@ -329,7 +330,12 @@ export default function InfluencersPage() {
       )}
       {/* Influencer Managers — opened from the Assembly-wise table's "Manager" column (Create Manager / the manager's name). */}
       {showManagers && <InfluencerManagerModal assembly={showManagers === true ? null : showManagers} onClose={() => setShowManagers(false)}
-        onChanged={() => { loadList(); loadStats(); loadManagers(); }} />}
+        onChanged={(m) => { loadList(); loadStats(); loadManagers(); if (m) { setManagerToast(m); setTimeout(() => setManagerToast(""), 5000); } }} />}
+      {managerToast && (
+        <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-[80] max-w-md flex items-start gap-2 rounded-xl bg-emerald-600 text-white text-sm font-medium px-4 py-3 shadow-lg" data-testid="manager-toast">
+          <CheckCircle2 size={18} className="shrink-0 mt-0.5" /> <span>{managerToast}</span>
+        </div>
+      )}
 
       {/* "Tomorrow Follow-up" reminders for the signed-in Supervisor-2 (the API returns
           nothing for anyone else, so this renders nothing for other users). */}
