@@ -5,7 +5,7 @@ import { isOversight } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { contactsByAssembly } from "@/lib/workerCounts";
-import { prabhariByAssembly } from "@/lib/assemblyPrabhari";
+import { prabhariByAssembly, sangathanMantriByAssembly } from "@/lib/assemblyPrabhari";
 
 // Assembly-wise "Area Ranking" for Strength & Ranking. Every assembly (from the
 // locations master) is ranked by its ACTUAL worker/contact count — the same
@@ -39,7 +39,7 @@ export async function GET() {
     // contact in that assembly) with the person's own profile photo. See
     // lib/assemblyPrabhari.js. Nothing is matched by name text or by a random
     // contact; an assembly with no Prabhari renders "Not Assigned".
-    const memberByLoc = await prabhariByAssembly();
+    const [memberByLoc, smByLoc] = await Promise.all([prabhariByAssembly(), sangathanMantriByAssembly()]);
 
     const ranked = rows
       .map((r) => {
@@ -53,6 +53,11 @@ export async function GET() {
           current_member_photo: m?.photo_url || null,
           current_member_role: m ? "Vidhansabha Prabhari" : null,
           current_member_contact_id: m?.contact_id || null,
+          current_member_phone: m?.phone || null,
+          // Vidhansabha Sangathan Mantri (same resolution as the Prabhari) — shown right of the Prabhari, with photo + mobile.
+          sangathan_mantri_name: smByLoc.get(Number(r.id))?.name || null,
+          sangathan_mantri_photo: smByLoc.get(Number(r.id))?.photo_url || null,
+          sangathan_mantri_phone: smByLoc.get(Number(r.id))?.phone || null,
         };
       })
       // Highest worker count first; ties broken by name for a stable order.

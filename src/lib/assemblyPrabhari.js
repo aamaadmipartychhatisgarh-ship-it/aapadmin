@@ -25,9 +25,25 @@ const PRABHARI_MATCH = `(LOWER(%s) REGEXP '(vidhan ?sabha|vidhansbha|vidhansbaha
 const nameMatch = (col) => PRABHARI_MATCH.replace(/%s/g, col);
 
 const PHOTO = "COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), ''))";
+const PHONE = "COALESCE(NULLIF(TRIM(c.phone_number), ''), NULLIF(TRIM(w.mobile), ''))";
 
-// Returns Map<assembly_location_id, { name, photo_url, contact_id, source }>.
+// "Vidhansabha Sangathan Mantri" (main organisation post, any spelling) — not the Wing posts ("Assembly Sangathan Mantri,
+// Mahila Wing" …) and not the Lok Sabha / District / Block ones.
+const SANGATHAN_MATCH = `(LOWER(%s) REGEXP '(vidhan ?sabha|vidhansbha|vidhansbaha|assembly).*(sangathan|sanghathan|sangthan|sanghtan|sangatan) ?mantri'
+   AND LOWER(%s) NOT LIKE '%%wing%%')`;
+const sangathanMatch = (col) => SANGATHAN_MATCH.replace(/%s/g, col).replace(/%%/g, "%");
+
+// Returns Map<assembly_location_id, { name, photo_url, phone, contact_id, source }>.
 export async function prabhariByAssembly() {
+  return holderByAssembly(nameMatch);
+}
+
+// The Vidhansabha Sangathan Mantri of every master assembly — same two sources and the same priority as the Prabhari.
+export async function sangathanMantriByAssembly() {
+  return holderByAssembly(sangathanMatch);
+}
+
+async function holderByAssembly(nameMatch) {
   const out = new Map();
   await ensureContactDesignationsSchema();
   const liveContact = (await notWrongNumberClause("c")) + (await notPendingClause("c"));
@@ -35,7 +51,7 @@ export async function prabhariByAssembly() {
   // 2 (lower priority — written first so source 1 overrides): Designation Master link.
   try {
     const rows = await query(
-      `SELECT c.assembly_id, c.id AS contact_id, c.person_name, ${PHOTO} AS photo_url
+      `SELECT c.assembly_id, c.id AS contact_id, c.person_name, ${PHOTO} AS photo_url, ${PHONE} AS phone
          FROM contacts c
          LEFT JOIN workers w ON w.id = c.worker_id
          JOIN designations d
@@ -49,7 +65,7 @@ export async function prabhariByAssembly() {
       // Older master without the rank column: same query without that order key.
       if (!/rank/i.test(e?.message || "")) throw e;
       return query(
-        `SELECT c.assembly_id, c.id AS contact_id, c.person_name, ${PHOTO} AS photo_url
+        `SELECT c.assembly_id, c.id AS contact_id, c.person_name, ${PHOTO} AS photo_url, ${PHONE} AS phone
            FROM contacts c
            LEFT JOIN workers w ON w.id = c.worker_id
            JOIN designations d
@@ -61,7 +77,7 @@ export async function prabhariByAssembly() {
     });
     for (const r of rows) {
       const k = Number(r.assembly_id);
-      if (!out.has(k)) out.set(k, { name: r.person_name, photo_url: r.photo_url || null, contact_id: r.contact_id, source: "designation" });
+      if (!out.has(k)) out.set(k, { name: r.person_name, photo_url: r.photo_url || null, phone: r.phone || null, contact_id: r.contact_id, source: "designation" });
     }
   } catch (e) {
     console.error("[assembly prabhari] designation lookup:", e?.message || e);
@@ -72,7 +88,8 @@ export async function prabhariByAssembly() {
     const rows = await query(
       `SELECT da.assembly_id, da.member_id, da.member_name,
               COALESCE(${PHOTO}, NULLIF(TRIM(da.member_photo_url), '')) AS photo_url,
-              COALESCE(NULLIF(TRIM(c.person_name), ''), da.member_name) AS name
+              COALESCE(NULLIF(TRIM(c.person_name), ''), da.member_name) AS name,
+              COALESCE(${PHONE}, NULLIF(TRIM(da.member_phone), '')) AS phone
          FROM designation_assignments da
          LEFT JOIN contacts c ON c.id = da.member_id
          LEFT JOIN workers w ON w.id = c.worker_id
@@ -86,7 +103,7 @@ export async function prabhariByAssembly() {
       const k = Number(r.assembly_id);
       if (seen.has(k)) continue;
       seen.add(k);
-      out.set(k, { name: r.name, photo_url: r.photo_url || null, contact_id: r.member_id || null, source: "approval" });
+      out.set(k, { name: r.name, photo_url: r.photo_url || null, phone: r.phone || null, contact_id: r.member_id || null, source: "approval" });
     }
   } catch (e) {
     // No approvals table on this deployment → the Designation Master link stands.

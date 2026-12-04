@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, MapPin, Trophy, Building2, Users } from "lucide-react";
+import { Loader2, MapPin, Trophy, Building2, Users, Phone } from "lucide-react";
 import Avatar from "@/components/Avatar";
 
 // Assembly-wise "Area Ranking": ALL assemblies (from the locations master) ranked by
@@ -48,19 +48,20 @@ export default function AssemblyRankingView() {
           <span className="ml-auto text-xs text-gray-400">Ranked by workers · state-wide</span>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[640px]">
+          <table className="w-full text-sm min-w-[860px]">
             <thead className="bg-gray-50 text-left text-[11px] uppercase tracking-wide text-gray-400">
               <tr>
                 <th className="px-4 py-2.5 w-16">Rank</th>
                 <th className="px-4 py-2.5">Assembly</th>
                 <th className="px-4 py-2.5">Current Member</th>
+                <th className="px-4 py-2.5">Vidhansabha Sangathan Mantri</th>
                 <th className="px-4 py-2.5">District</th>
                 <th className="px-4 py-2.5 text-right">Workers</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {rows.length === 0 ? (
-                <tr><td colSpan={5} className="px-4 py-10 text-center text-gray-400">No assemblies found.</td></tr>
+                <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-400">No assemblies found.</td></tr>
               ) : rows.map((a) => (
                 <tr key={a.id} className="hover:bg-gray-50/60">
                   <td className="px-4 py-2.5">
@@ -74,6 +75,22 @@ export default function AssemblyRankingView() {
                         <span className="min-w-0">
                           <span className="block font-medium text-gray-800 truncate">{a.current_member_name}</span>
                           <span className="block text-[11px] text-gray-400 truncate">{a.current_member_role || "Vidhansabha Prabhari"}</span>
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-gray-400 italic">Not Assigned</span>
+                    )}
+                  </td>
+                  {/* Vidhansabha Sangathan Mantri — photo, name and mobile (tap to call). */}
+                  <td className="px-4 py-2.5" data-testid="rank-sangathan-mantri">
+                    {a.sangathan_mantri_name ? (
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Avatar name={a.sangathan_mantri_name} src={a.sangathan_mantri_photo} size={28} className="bg-emerald-50" textClassName="text-emerald-700" />
+                        <span className="min-w-0">
+                          <span className="block font-medium text-gray-800 truncate">{a.sangathan_mantri_name}</span>
+                          {a.sangathan_mantri_phone
+                            ? <a href={`tel:${a.sangathan_mantri_phone}`} className="inline-flex items-center gap-1 text-[11px] text-[#164FA3] hover:underline"><Phone size={10} /> {a.sangathan_mantri_phone}</a>
+                            : <span className="block text-[11px] text-gray-400">No mobile</span>}
                         </span>
                       </span>
                     ) : (
