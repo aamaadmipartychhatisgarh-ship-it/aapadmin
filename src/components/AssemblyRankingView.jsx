@@ -53,7 +53,7 @@ export default function AssemblyRankingView() {
               <tr>
                 <th className="px-4 py-2.5 w-16">Rank</th>
                 <th className="px-4 py-2.5">Assembly</th>
-                <th className="px-4 py-2.5">Current Member</th>
+                <th className="px-4 py-2.5">Vidhansabha Prabhari</th>
                 <th className="px-4 py-2.5">Vidhansabha Sangathan Mantri</th>
                 <th className="px-4 py-2.5">District</th>
                 <th className="px-4 py-2.5 text-right">Workers</th>
@@ -74,7 +74,10 @@ export default function AssemblyRankingView() {
                         <Avatar name={a.current_member_name} src={a.current_member_photo} size={28} className="bg-[#164FA3]/10" textClassName="text-[#164FA3]" />
                         <span className="min-w-0">
                           <span className="block font-medium text-gray-800 truncate">{a.current_member_name}</span>
-                          <span className="block text-[11px] text-gray-400 truncate">{a.current_member_role || "Vidhansabha Prabhari"}</span>
+                          {/* Mobile, shown like the Sangathan Mantri's (tap to call). */}
+                          {a.current_member_phone
+                            ? <a href={`tel:${a.current_member_phone}`} className="inline-flex items-center gap-1 text-[11px] text-[#164FA3] hover:underline" data-testid="rank-prabhari-phone"><Phone size={10} /> {a.current_member_phone}</a>
+                            : <span className="block text-[11px] text-gray-400">No mobile</span>}
                         </span>
                       </span>
                     ) : (
