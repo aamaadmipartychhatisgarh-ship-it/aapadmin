@@ -39,7 +39,7 @@ function peopleFilters({ campaignId, from, to, ward, workerId, personType, statu
   // at the database — it can't be bypassed from the client.
   if (scope && scope.cond) { cond.push(scope.cond); params.push(...(scope.params || [])); }
   if (campaignId) { cond.push("p.campaign_id = ?"); params.push(campaignId); }
-  // Reporting days (6 pm IST cut-off — registrationSchema.regDayBounds): day D = D−1 18:00 … D 17:59:59.
+  // IST calendar days (registrationSchema.regDayBounds): day D = D 00:00 … D 23:59:59.
   { const bd = regDayBounds(from, to);
     if (bd.start) { cond.push("p.registered_at >= ?"); params.push(bd.start); }
     if (bd.end) { cond.push("p.registered_at < ?"); params.push(bd.end); } }
@@ -142,7 +142,7 @@ function workerCreatedConds(col, createdFrom, createdTo) {
 function workerRankingParts({ campaignId, from, to, ward, search, workerScope, workerIds, createdFrom, createdTo }) {
   const on = ["p.worker_id = w.id", "p.status = 'active'", "p.person_type = 'worker'"];   // workers only (Voter Registration removed)
   const params = [];
-  { const bd = regDayBounds(from, to);   // reporting days, 6 pm IST cut-off
+  { const bd = regDayBounds(from, to);   // IST calendar days, midnight to midnight
     if (bd.start) { on.push("p.registered_at >= ?"); params.push(bd.start); }
     if (bd.end) { on.push("p.registered_at < ?"); params.push(bd.end); } }
   const where = ["1 = 1"];
