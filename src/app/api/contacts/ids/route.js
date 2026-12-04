@@ -77,6 +77,13 @@ export async function GET(req) {
     const addedDate = await addedDateClause(searchParams, "c");
     if (addedDate.error) return NextResponse.json({ message: addedDate.error }, { status: 400 });
     where += addedDate.sql; params.push(...addedDate.params);
+    // Address / Photo filters — the SAME conditions as the list (/api/contacts), so "select all matching" = the list.
+    if (searchParams.get("has_address") === "1") where += " AND c.address IS NOT NULL AND TRIM(c.address) <> ''";
+    if (searchParams.get("has_photo") === "1") {
+      const refCond = "COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), '')) IS NOT NULL";
+      const hasVerified = (await query("SHOW COLUMNS FROM contacts LIKE 'photo_verified'").catch(() => [])).length > 0;
+      where += hasVerified ? ` AND (c.photo_verified = 1 OR (c.photo_verified IS NULL AND ${refCond}))` : ` AND ${refCond}`;
+    }
     if (duplicates === "1") {
       where += ` AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone_number, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', ''), 10) IN (
         SELECT p FROM (

@@ -68,6 +68,9 @@ export async function GET(req) {
     const addedDate = await addedDateClause(searchParams, "c");
     if (addedDate.error) return NextResponse.json({ message: addedDate.error }, { status: 400 });
     where += addedDate.sql; params.push(...addedDate.params);
+    // Address / Photo filters — the SAME conditions as the supervisor list, so "select all matching" = the list.
+    if (searchParams.get("has_address") === "1") where += " AND c.address IS NOT NULL AND TRIM(c.address) <> ''";
+    if (searchParams.get("has_photo") === "1") where += " AND COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), '')) IS NOT NULL";
     if (duplicates === "1") {
       where += ` AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone_number, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', ''), 10) IN (
         SELECT p FROM (

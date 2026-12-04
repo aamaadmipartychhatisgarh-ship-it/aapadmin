@@ -161,7 +161,12 @@ export default function ContactsModule({ session, mode }) {
   // Active count-card filter: "" | "has_address" | "has_photo". Clicking the
   // Address / Photo Update count card filters the list to EXACTLY the records
   // that card counts (same backend flag), so the count and the list always match.
-  const [flagFilter, setFlagFilter] = useState("");
+  // Address / Photo filters — two INDEPENDENT switches (Search & Filters checkboxes; the Address / Photo count cards set them
+  // too). Each on → only records with that data; both on → records with BOTH; off → not applied.
+  const [hasAddressF, setHasAddressF] = useState(false);
+  const [hasPhotoF, setHasPhotoF] = useState(false);
+  // Which count card is "active": exactly one of the two switches on (both on = neither card alone).
+  const flagFilter = hasAddressF && !hasPhotoF ? "has_address" : hasPhotoF && !hasAddressF ? "has_photo" : hasAddressF && hasPhotoF ? "both" : "";
   // Initialise from a ?filter= deep-link (e.g. sidebar "Wrong Numbers") on the
   // very first render, so every load uses the right filter and none race in as
   // the default. This component only mounts client-side, so reading the URL
@@ -270,11 +275,11 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Reload the page of results whenever a filter or the page number changes.
-  useEffect(() => { if (!scopeLoading) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, flagFilter, sortKey, sortDir]);
+  useEffect(() => { if (!scopeLoading) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, sortKey, sortDir]);
   // Any filter change (not a page change) jumps back to page 1 and drops any
   // bulk selection — a selection made under one filter view shouldn't silently
   // carry over and get acted on under a different one.
-  useEffect(() => { setPage(1); setSelectedIds(new Set()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, search, flagFilter, addedMode, addedOn, addedFrom, addedTo]);
+  useEffect(() => { setPage(1); setSelectedIds(new Set()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, search, hasAddressF, hasPhotoF, addedMode, addedOn, addedFrom, addedTo]);
   // A SORT change re-orders the whole set, so jump to page 1 — but KEEP the
   // selection (it's tracked by id and stays valid regardless of order/page).
   useEffect(() => { setPage(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [sortKey, sortDir]);
@@ -556,7 +561,7 @@ export default function ContactsModule({ session, mode }) {
   const addedActive = addedMode === "single" ? !!addedOn : !!(addedFrom || addedTo);
   // Any search / filter applied → a dot on the Search icon (the panel itself may be closed).
   const filtersApplied = !!(search.trim() || zoneId || lokSabhaId || districtId || assemblyIds.length || designationIds.length
-    || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || (filter && filter !== "all"));
+    || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || hasAddressF || hasPhotoF || (filter && filter !== "all"));
   const clearAdded = () => { setAddedOn(""); setAddedFrom(""); setAddedTo(""); };
   const fmtDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const addedLabel = addedMode === "single" ? (addedOn ? `on ${fmtDay(addedOn)}` : "") : addedFrom && addedTo ? (addedFrom === addedTo ? `on ${fmtDay(addedFrom)}` : `from ${fmtDay(addedFrom)} to ${fmtDay(addedTo)}`) : addedFrom ? `since ${fmtDay(addedFrom)}` : addedTo ? `up to ${fmtDay(addedTo)}` : "";
@@ -586,7 +591,8 @@ export default function ContactsModule({ session, mode }) {
     }
     // Count-card filter — the SAME flag the card's count is computed from, so the
     // filtered list matches the card total exactly (record-for-record).
-    if (flagFilter) params.set(flagFilter, "1");
+    if (hasAddressF) params.set("has_address", "1");
+    if (hasPhotoF) params.set("has_photo", "1");
     // Active server-side sort (also carried into exports so file order == screen).
     if (sortKey) { params.set("sort", sortKey); params.set("dir", sortDir); }
     params.set("page", String(pageNum));
@@ -945,7 +951,8 @@ export default function ContactsModule({ session, mode }) {
               type="button"
               onClick={() => {
                 const next = s.flag === flagFilter ? "" : s.flag;
-                setFlagFilter(next);
+                setHasAddressF(next === "has_address");
+                setHasPhotoF(next === "has_photo");
                 // The card count is over the geo scope, ALL statuses, no search —
                 // so match the list to it: clear the status pill + search when a
                 // flag card is activated, guaranteeing list total === card count.
@@ -997,6 +1004,15 @@ export default function ContactsModule({ session, mode }) {
       <div className="flex items-center gap-3 flex-wrap">
         <Search size={18} className="text-gray-400 ml-2" />
         <input type="text" placeholder="Search by name or phone" value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1 min-w-[180px] outline-none text-sm py-2" />
+        {/* Address / Photo — independent checkboxes; both ticked = only records with an Address AND a Photo. */}
+        <label className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${hasAddressF ? "border-emerald-500 bg-emerald-50 text-emerald-700" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+          <input type="checkbox" checked={hasAddressF} onChange={(e) => setHasAddressF(e.target.checked)} data-testid="filter-has-address" className="accent-emerald-600" />
+          <MapPin size={14} /> Address
+        </label>
+        <label className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${hasPhotoF ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+          <input type="checkbox" checked={hasPhotoF} onChange={(e) => setHasPhotoF(e.target.checked)} data-testid="filter-has-photo" className="accent-amber-600" />
+          <Camera size={14} /> Photo
+        </label>
         <select value={zoneId} disabled={cfg.territoryScoped && !!territory?.zone} onChange={(e) => setZoneId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
           {cfg.territoryScoped && territory?.zone ? (
             <option value={territory.zone.id}>{territory.zone.name}</option>
