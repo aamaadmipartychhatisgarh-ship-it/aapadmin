@@ -132,25 +132,26 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
         <div className="h-[120px] flex items-center justify-center text-gray-400 text-sm">No assembly data available.</div>
       ) : (
         <div className="overflow-y-auto" style={{ maxHeight: 520 }} data-testid={`${kind}-assembly-rows`}>
-          {/* One row per assembly: name · progress bar with the count · the assembly's Vidhan Sabha Prabhari (photo + name). */}
+          {/* One row per assembly: the assembly's Vidhan Sabha Prabhari / AAP candidates (photo + name) on the LEFT · assembly name ·
+              progress bar with the count. */}
           <div className="sticky top-0 z-[1] bg-white flex items-center gap-2 pb-1 mb-1 border-b border-gray-100 text-[10px] font-semibold uppercase tracking-wide text-gray-400">
-            <span className="w-[96px] sm:w-[130px] shrink-0 text-right">Assembly</span>
-            <span className="flex-1 min-w-0">{unitLabel}</span>
             <span className="w-[112px] sm:w-[150px] shrink-0">{candidates ? "AAP Candidates" : "Vidhan Sabha Prabhari"}</span>
+            <span className="w-[90px] sm:w-[120px] shrink-0">Assembly</span>
+            <span className="flex-1 min-w-0">{unitLabel}</span>
           </div>
           {data.map((r) => {
             const max = maxValue;
             return (
               <div key={`${r.id ?? "none"}-${r.assembly}`} className="flex items-center gap-2 py-[3px] hover:bg-blue-50/40 rounded" data-testid={`${kind}-assembly-row`}
                 title={`${r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}`}>
-                <span className="w-[96px] sm:w-[130px] shrink-0 text-right text-[11px] text-gray-700 truncate">{r.assembly}</span>
-                <span className="flex-1 min-w-0 flex items-center gap-1.5">
-                  <span className="h-[16px] rounded-r" style={{ width: `${(r.value / max) * 82}%`, minWidth: r.value ? 3 : 0, background: color }} />
-                  <span className="text-[11px] font-semibold text-gray-700 shrink-0">{Number(r.value).toLocaleString("en-IN")}</span>
-                </span>
                 <span className="w-[112px] sm:w-[150px] shrink-0 min-w-0" data-testid={`${kind}-assembly-${candidates ? "candidates" : "prabhari"}`}>
                   {r.id == null ? <span className="text-[11px] text-gray-300">—</span>
                     : candidates ? <CandidatesCell list={candidates[r.id]} /> : <PrabhariCell p={prabhari[r.id]} />}
+                </span>
+                <span className="w-[90px] sm:w-[120px] shrink-0 text-[11px] font-medium text-gray-700 truncate">{r.assembly}</span>
+                <span className="flex-1 min-w-0 flex items-center gap-1.5">
+                  <span className="h-[16px] rounded-r" style={{ width: `${(r.value / max) * 82}%`, minWidth: r.value ? 3 : 0, background: color }} />
+                  <span className="text-[11px] font-semibold text-gray-700 shrink-0">{Number(r.value).toLocaleString("en-IN")}</span>
                 </span>
               </div>
             );
