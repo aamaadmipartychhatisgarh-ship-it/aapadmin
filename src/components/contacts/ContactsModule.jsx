@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2 } from "lucide-react";
+import { Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle } from "lucide-react";
 import { shareGenerated, offerFile, responseToFile } from "@/components/pdfShare/fileShare";
 import PageHeader from "@/components/PageHeader";
 import DesignationMultiSelect, { parseDesignationIdList } from "@/components/contacts/DesignationMultiSelect";
@@ -11,7 +11,6 @@ import { qualificationLabel } from "@/lib/qualificationOptions";
 import VehicleField from "@/components/contacts/VehicleField";
 import { vehicleLabel } from "@/lib/vehicleOptions";
 import ActionBar from "@/components/ActionBar";
-import CollapsibleSection from "@/components/CollapsibleSection";
 import FilterMultiSelect from "@/components/FilterMultiSelect";
 import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
 import { usePageAccess } from "@/components/usePageAccess";
@@ -152,6 +151,8 @@ export default function ContactsModule({ session, mode }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE); // configurable (20/25/50/100)
   const [search, setSearch] = useState("");
+  // Which tool panel is open from its icon: "" | "search" (Search & Filters) | "distribute" (Distribute Contacts Across Callers).
+  const [toolPanel, setToolPanel] = useState("");
   // "Added date" filter — contacts.created_at, single IST calendar date or a range.
   const [addedMode, setAddedMode] = useState("single"); // "single" | "range"
   const [addedOn, setAddedOn] = useState("");
@@ -553,6 +554,9 @@ export default function ContactsModule({ session, mode }) {
   // same filtered set so the sequence paged through stays consistent.
   const addedRangeInvalid = addedMode === "range" && !!addedFrom && !!addedTo && addedFrom > addedTo;
   const addedActive = addedMode === "single" ? !!addedOn : !!(addedFrom || addedTo);
+  // Any search / filter applied → a dot on the Search icon (the panel itself may be closed).
+  const filtersApplied = !!(search.trim() || zoneId || lokSabhaId || districtId || assemblyIds.length || designationIds.length
+    || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || (filter && filter !== "all"));
   const clearAdded = () => { setAddedOn(""); setAddedFrom(""); setAddedTo(""); };
   const fmtDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const addedLabel = addedMode === "single" ? (addedOn ? `on ${fmtDay(addedOn)}` : "") : addedFrom && addedTo ? (addedFrom === addedTo ? `on ${fmtDay(addedFrom)}` : `from ${fmtDay(addedFrom)} to ${fmtDay(addedTo)}`) : addedFrom ? `since ${fmtDay(addedFrom)}` : addedTo ? `up to ${fmtDay(addedTo)}` : "";
@@ -964,7 +968,32 @@ export default function ContactsModule({ session, mode }) {
       {/* Vidhan Sabha highlights — Top 3 by Total Voters, Total Booths and Villages, live from the Polling Station Master. */}
       <AssemblyHighlights />
 
-      <CollapsibleSection title="Search & Filters">
+      {/* Tool icons — Search & Filters and Distribute Contacts Across Callers open from these icons instead of always-visible
+          sections. A dot on an icon means a search / filter is currently applied. */}
+      <div className="flex items-center justify-end gap-2" data-testid="contacts-tool-icons">
+        <button type="button" onClick={() => setToolPanel((p) => (p === "search" ? "" : "search"))} aria-label="Search & Filters" title="Search & Filters"
+          aria-pressed={toolPanel === "search"} data-testid="contacts-search-icon"
+          className={`relative w-11 h-11 rounded-xl border shadow-sm flex items-center justify-center transition-colors ${toolPanel === "search" ? "bg-[#164FA3] border-[#164FA3] text-white" : "bg-white border-gray-200 text-[#164FA3] hover:bg-blue-50"}`}>
+          <Search size={19} />
+          {filtersApplied && <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-500 ring-2 ring-white" />}
+        </button>
+        {filter !== "duplicates" && filter !== "wrong" && (
+          <button type="button" onClick={() => setToolPanel((p) => (p === "distribute" ? "" : "distribute"))} aria-label="Distribute Contacts Across Callers" title="Distribute Contacts Across Callers"
+            aria-pressed={toolPanel === "distribute"} data-testid="contacts-distribute-icon"
+            className={`w-11 h-11 rounded-xl border shadow-sm flex items-center justify-center transition-colors ${toolPanel === "distribute" ? "bg-[#164FA3] border-[#164FA3] text-white" : "bg-white border-gray-200 text-[#164FA3] hover:bg-blue-50"}`}>
+            <Shuffle size={19} />
+          </button>
+        )}
+      </div>
+
+      {toolPanel === "search" && (
+      <div className="rounded-2xl border shadow-sm bg-white border-gray-100" data-testid="contacts-search-panel">
+        <div className="flex items-center gap-2 px-4 py-3">
+          <Search size={16} className="text-[#164FA3]" />
+          <span className="text-sm font-semibold text-gray-700">Search & Filters</span>
+          <button type="button" onClick={() => setToolPanel("")} aria-label="Close" className="ml-auto w-7 h-7 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-50"><X size={16} /></button>
+        </div>
+        <div className="px-4 pb-4 space-y-3">
       <div className="flex items-center gap-3 flex-wrap">
         <Search size={18} className="text-gray-400 ml-2" />
         <input type="text" placeholder="Search by name or phone" value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1 min-w-[180px] outline-none text-sm py-2" />
@@ -1063,7 +1092,9 @@ export default function ContactsModule({ session, mode }) {
           ))}
         </div>
       </div>
-      </CollapsibleSection>
+        </div>
+      </div>
+      )}
 
       {addedRangeInvalid && (
         <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-2.5 text-sm">The start date is after the end date — the date filter is not applied until it is fixed.</div>
@@ -1081,13 +1112,14 @@ export default function ContactsModule({ session, mode }) {
 
       {/* Distribute Contacts Across Callers — hidden in duplicates/wrong views,
           those aren't assignable scopes. */}
-      {filter !== "duplicates" && filter !== "wrong" && (
-      <CollapsibleSection
-        title="Distribute Contacts Across Callers"
-        defaultExpanded={false}
-        storageKey={`contacts_bulk_distribute_${mode}`}
-        className="bg-blue-50 border-blue-100"
-      >
+      {filter !== "duplicates" && filter !== "wrong" && toolPanel === "distribute" && (
+      <div className="rounded-2xl border shadow-sm bg-blue-50 border-blue-100" data-testid="contacts-distribute-panel">
+        <div className="flex items-center gap-2 px-4 py-3">
+          <Shuffle size={16} className="text-[#164FA3]" />
+          <span className="text-sm font-semibold text-gray-700">Distribute Contacts Across Callers</span>
+          <button type="button" onClick={() => setToolPanel("")} aria-label="Close" className="ml-auto w-7 h-7 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-white"><X size={16} /></button>
+        </div>
+        <div className="px-4 pb-4 space-y-3">
         {/* Assignment Summary — dynamic counters */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
           {[
@@ -1183,7 +1215,8 @@ export default function ContactsModule({ session, mode }) {
           </button>
           <span className="text-xs text-gray-500">Contacts go back to the pool — nothing is deleted from the database.</span>
         </div>
-      </CollapsibleSection>
+        </div>
+      </div>
       )}
 
       {/* Wrong-number cleanup bar — bulk-delete everything in this filtered view */}
