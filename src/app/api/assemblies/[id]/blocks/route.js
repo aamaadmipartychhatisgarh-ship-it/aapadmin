@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { blocksForAssembly, isAssembly, normalizeBlockName } from "@/lib/politicalLocation";
+import { blockStats, parsePopulation, setBlockPopulation } from "@/lib/blockVillages";
 
 // GET /api/assemblies/{id}/blocks — the Assembly → Block dependent dropdown (§11).
 // Returns ONLY the Blocks mapped to this assembly (by the stored parent_id), so
@@ -17,7 +18,9 @@ export async function GET(req, { params }) {
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     const { id } = await params;
     const blocks = await blocksForAssembly(id);
-    return NextResponse.json({ assembly_id: Number(id), blocks });
+    // Each Block's Population and its villages (count + total village population) — Master Data → Assembly-wise Blocks.
+    const stats = await blockStats(blocks.map((b) => b.id)).catch(() => new Map());
+    return NextResponse.json({ assembly_id: Number(id), blocks: blocks.map((b) => ({ ...b, ...(stats.get(Number(b.id)) || {}) })) });
   } catch (e) {
     console.error("assembly blocks GET error:", e);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });
@@ -41,6 +44,8 @@ export async function POST(req, { params }) {
     const name = String(d?.name || "").replace(/\s+/g, " ").trim();
     const nameHi = String(d?.name_hi || "").replace(/\s+/g, " ").trim() || null;
     if (!name) return NextResponse.json({ message: "Block name is required." }, { status: 400 });
+    const pop = parsePopulation(d?.population);
+    if (pop.error) return NextResponse.json({ message: pop.error }, { status: 400 });
 
     const existing = await query(`SELECT name FROM locations WHERE type = 'ward' AND parent_id = ?`, [assemblyId]);
     if (existing.some((r) => normalizeBlockName(r.name) === normalizeBlockName(name))) {
@@ -50,7 +55,8 @@ export async function POST(req, { params }) {
       `INSERT INTO locations (type, name, name_hi, parent_id, status) VALUES ('ward', ?, ?, ?, 'active')`,
       [name.slice(0, 190), nameHi ? nameHi.slice(0, 190) : null, assemblyId]
     );
-    return NextResponse.json({ id: res.insertId, name_en: name, name_hi: nameHi, status: "active" }, { status: 201 });
+    if (pop.value != null) await setBlockPopulation(res.insertId, pop.value, session.user.id);
+    return NextResponse.json({ id: res.insertId, name_en: name, name_hi: nameHi, status: "active", population: pop.value }, { status: 201 });
   } catch (e) {
     console.error("assembly blocks POST error:", e);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

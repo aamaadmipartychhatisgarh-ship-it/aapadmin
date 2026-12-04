@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { blockBelongsToAssembly, isAssembly, normalizeBlockName, ensureBlockColumns } from "@/lib/politicalLocation";
+import { parsePopulation, setBlockPopulation } from "@/lib/blockVillages";
 
 // PATCH /api/assemblies/{id}/blocks/{blockId} — edit a Block (rename, Hindi name,
 // status) or MOVE it to another assembly. The block must currently belong to {id}
@@ -40,6 +41,13 @@ export async function PATCH(req, { params }) {
     }
     if (d.name_hi !== undefined) { sets.push("name_hi = ?"); vals.push(String(d.name_hi || "").replace(/\s+/g, " ").trim().slice(0, 190) || null); }
     if (d.status !== undefined) { sets.push("status = ?"); vals.push(d.status === "inactive" ? "inactive" : "active"); }
+    // Population (stored in block_population, not in locations).
+    if (d.population !== undefined) {
+      const pop = parsePopulation(d.population);
+      if (pop.error) return NextResponse.json({ message: pop.error }, { status: 400 });
+      await setBlockPopulation(blockId, pop.value, session.user.id);
+      if (!sets.length) return NextResponse.json({ ok: true, population: pop.value });
+    }
     if (!sets.length) return NextResponse.json({ message: "Nothing to update." }, { status: 400 });
     vals.push(Number(blockId));
     await query(`UPDATE locations SET ${sets.join(", ")} WHERE id = ? AND type = 'ward'`, vals);

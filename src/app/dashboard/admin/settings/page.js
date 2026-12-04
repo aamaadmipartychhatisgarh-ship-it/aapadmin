@@ -1,5 +1,6 @@
 "use client";
 
+import BlockVillagesModal from "@/components/BlockVillagesModal";
 import { useState, useEffect, useMemo } from "react";
 import { ASSEMBLY_CATEGORIES, ASSEMBLY_CATEGORY_LABEL } from "@/lib/assemblyCategoryOptions";
 import { Settings as SettingsIcon, Map, Plus, Users, ChevronRight, ChevronDown, Loader2, Pencil, Trash2, Check, X, Search } from "lucide-react";
@@ -58,7 +59,9 @@ function AssemblyBlocksPanel() {
   const [blocks, setBlocks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("");
-  const [nameHi, setNameHi] = useState("");
+  const [population, setPopulation] = useState("");      // the new Block's Population (replaces the old Hindi-name field)
+  const [villagesFor, setVillagesFor] = useState(null);  // the Block whose "Villages & Population" popup is open
+  const [popEdit, setPopEdit] = useState(null);          // { id, value } — inline edit of a Block's Population
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -89,13 +92,25 @@ function AssemblyBlocksPanel() {
     try {
       const r = await fetch(`/api/assemblies/${assemblyId}/blocks`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, name_hi: nameHi }),
+        body: JSON.stringify({ name, population }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setErr(d?.message || "Could not add the block."); return; }
-      setName(""); setNameHi(""); setMsg("Block added."); loadBlocks(assemblyId);
+      setName(""); setPopulation(""); setMsg("Block added."); loadBlocks(assemblyId);
     } catch { setErr("Could not add the block."); }
     finally { setBusy(false); }
+  }
+
+  async function savePopulation(b) {
+    setErr(""); setMsg("");
+    try {
+      const r = await fetch(`/api/assemblies/${assemblyId}/blocks/${b.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ population: popEdit.value }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setErr(d?.message || "Could not save the population."); return; }
+      setPopEdit(null); setMsg(`Population of ${b.name_en} saved.`); loadBlocks(assemblyId);
+    } catch { setErr("Could not save the population."); }
   }
 
   async function removeBlock(b) {
@@ -147,6 +162,9 @@ function AssemblyBlocksPanel() {
       {msg && <div className="mx-6 mt-4 text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{msg}</div>}
       {err && <div className="mx-6 mt-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</div>}
 
+      {villagesFor && (
+        <BlockVillagesModal assemblyId={assemblyId} block={villagesFor} onClose={() => setVillagesFor(null)} onChanged={() => loadBlocks(assemblyId)} />
+      )}
       {!assemblyId ? (
         <div className="p-8 text-center text-gray-400 text-sm">Select an Assembly to view and manage its Blocks.</div>
       ) : (
@@ -159,8 +177,9 @@ function AssemblyBlocksPanel() {
                 className="w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
             </div>
             <div>
-              <Label>Block Name (Hindi)</Label>
-              <input value={nameHi} onChange={(e) => setNameHi(e.target.value)} placeholder="ब्लॉक का नाम…"
+              <Label>Population</Label>
+              <input value={population} onChange={(e) => setPopulation(e.target.value.replace(/[^\d]/g, ""))} inputMode="numeric" placeholder="Block population…"
+                data-testid="block-population-input"
                 className="w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
             </div>
             <button type="submit" disabled={busy}
@@ -179,8 +198,9 @@ function AssemblyBlocksPanel() {
                 <thead className="bg-gray-50 text-left text-xs text-gray-500">
                   <tr>
                     <th className="px-4 py-2.5 font-semibold">Block</th>
-                    <th className="px-4 py-2.5 font-semibold">Hindi Name</th>
+                    <th className="px-4 py-2.5 font-semibold">Population</th>
                     <th className="px-4 py-2.5 font-semibold">ID</th>
+                    <th className="px-4 py-2.5 font-semibold">Villages &amp; Population</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
@@ -188,8 +208,31 @@ function AssemblyBlocksPanel() {
                   {blocks.map((b) => (
                     <tr key={b.id} className="hover:bg-gray-50/60">
                       <td className="px-4 py-2.5 font-medium text-gray-900">{b.name_en}</td>
-                      <td className="px-4 py-2.5 text-gray-600">{b.name_hi || "—"}</td>
+                      <td className="px-4 py-2.5 text-gray-700" data-testid="block-population">
+                        {popEdit?.id === b.id ? (
+                          <span className="inline-flex items-center gap-1">
+                            <input autoFocus value={popEdit.value} onChange={(e) => setPopEdit({ ...popEdit, value: e.target.value.replace(/[^\d]/g, "") })} inputMode="numeric"
+                              onKeyDown={(e) => { if (e.key === "Enter") savePopulation(b); if (e.key === "Escape") setPopEdit(null); }}
+                              className="w-28 bg-white border border-gray-200 h-8 rounded-lg px-2 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
+                            <button type="button" onClick={() => savePopulation(b)} className="text-xs font-semibold text-emerald-700 px-1.5 py-1 rounded hover:bg-emerald-50">Save</button>
+                            <button type="button" onClick={() => setPopEdit(null)} className="text-xs text-gray-400 px-1 py-1 rounded hover:bg-gray-100">Cancel</button>
+                          </span>
+                        ) : (
+                          <button type="button" onClick={() => setPopEdit({ id: b.id, value: b.population != null ? String(b.population) : "" })} title="Edit population"
+                            className="inline-flex items-center gap-1.5 hover:text-[#164FA3] tabular-nums">
+                            {b.population != null ? Number(b.population).toLocaleString("en-IN") : <span className="text-gray-300">—</span>}
+                            <Pencil size={12} className="text-gray-300" />
+                          </button>
+                        )}
+                      </td>
                       <td className="px-4 py-2.5 text-gray-400 font-mono text-xs">{b.id}</td>
+                      {/* Villages of this Block with each village's population — opens the Villages & Population popup. */}
+                      <td className="px-4 py-2.5" data-testid="block-villages">
+                        <button type="button" onClick={() => setVillagesFor(b)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#164FA3]/30 text-[#164FA3] hover:bg-blue-50">
+                          {b.villages_count ? `${b.villages_count} village${b.villages_count === 1 ? "" : "s"} · ${Number(b.villages_population || 0).toLocaleString("en-IN")}` : <><Plus size={13} /> Add villages</>}
+                        </button>
+                      </td>
                       <td className="px-4 py-2.5 text-right">
                         <button onClick={() => removeBlock(b)} className="text-xs text-red-600 hover:bg-red-50 px-2 py-1 rounded-lg font-medium inline-flex items-center gap-1">
                           <Trash2 size={14} /> Delete
