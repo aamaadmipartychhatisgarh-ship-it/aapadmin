@@ -12,32 +12,6 @@ import Avatar from "@/components/Avatar";
 // each other and with the rest of the app. Same chart design as the old Analytics
 // "Workers by Assembly" (horizontal bars, scroll container, right labels, total).
 
-// The Vidhan Sabha Prabhari in front of an assembly's bar: own profile photo (initials when there is none) + name.
-function PrabhariCell({ p }) {
-  if (!p?.name) return <span className="text-[11px] text-gray-300 italic truncate">Not assigned</span>;
-  return (
-    <span className="flex items-center gap-1.5 min-w-0" title={`Vidhan Sabha Prabhari: ${p.name}`}>
-      <Avatar name={p.name} src={p.photo_url} size={22} className="bg-[#164FA3]/10 shrink-0" textClassName="text-[#164FA3]" />
-      <span className="text-[11px] text-gray-800 font-medium truncate">{p.name}</span>
-    </span>
-  );
-}
-
-// The assembly's AAP candidates (Leader Assessment) in front of an assembly's bar: own photo (initials when none) + name, one per line.
-function CandidatesCell({ list }) {
-  if (!list?.length) return <span className="text-[11px] text-gray-300 italic truncate">No candidate</span>;
-  return (
-    <span className="flex flex-col gap-1 min-w-0">
-      {list.map((c) => (
-        <span key={c.id} className="flex items-center gap-1.5 min-w-0" title={`AAP Candidate: ${c.name}`}>
-          <Avatar name={c.name} src={c.photo_url} size={22} className="bg-emerald-50 shrink-0" textClassName="text-emerald-700" />
-          <span className="text-[11px] text-gray-800 font-medium truncate">{c.name}</span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
 // Filters of a card (Assembly + search) → query string shared by the filtered chart counts and the PDF export, so both always hold
 // the same records. The API (/api/dashboard/assembly-breakdown/people) applies the same rules as the unfiltered chart.
 function filterQs(kind, assembly, search, extra = {}) {
@@ -132,26 +106,33 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
         <div className="h-[120px] flex items-center justify-center text-gray-400 text-sm">No assembly data available.</div>
       ) : (
         <div className="overflow-y-auto" style={{ maxHeight: 520 }} data-testid={`${kind}-assembly-rows`}>
-          {/* One row per assembly: the assembly's Vidhan Sabha Prabhari / AAP candidates (photo + name) on the LEFT · assembly name ·
-              progress bar with the count. */}
-          <div className="sticky top-0 z-[1] bg-white flex items-center gap-2 pb-1 mb-1 border-b border-gray-100 text-[10px] font-semibold uppercase tracking-wide text-gray-400">
-            <span className="w-[112px] sm:w-[150px] shrink-0">{candidates ? "AAP Candidates" : "Vidhan Sabha Prabhari"}</span>
-            <span className="w-[90px] sm:w-[120px] shrink-0">Assembly</span>
-            <span className="flex-1 min-w-0">{unitLabel}</span>
-          </div>
+          {/* One row per assembly, leaderboard style: the person's photo · their NAME (bold) with the assembly under it · the bar ·
+              the count. The person is the Vidhan Sabha Prabhari (Worker chart) or the top AAP candidate (Influencer chart; "+N"
+              when the assembly has more). An assembly with nobody shows just its name. */}
           {data.map((r) => {
             const max = maxValue;
+            const list = r.id == null ? [] : candidates ? (candidates[r.id] || []) : (prabhari[r.id]?.name ? [prabhari[r.id]] : []);
+            const person = list[0] || null;
+            const more = list.length - 1;
             return (
-              <div key={`${r.id ?? "none"}-${r.assembly}`} className="flex items-center gap-2 py-[3px] hover:bg-blue-50/40 rounded" data-testid={`${kind}-assembly-row`}
-                title={`${r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}`}>
-                <span className="w-[112px] sm:w-[150px] shrink-0 min-w-0" data-testid={`${kind}-assembly-${candidates ? "candidates" : "prabhari"}`}>
-                  {r.id == null ? <span className="text-[11px] text-gray-300">—</span>
-                    : candidates ? <CandidatesCell list={candidates[r.id]} /> : <PrabhariCell p={prabhari[r.id]} />}
+              <div key={`${r.id ?? "none"}-${r.assembly}`} className="flex items-center gap-3 py-1.5 px-1 hover:bg-blue-50/40 rounded-lg" data-testid={`${kind}-assembly-row`}
+                title={`${r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}${person ? ` · ${candidates ? "AAP Candidate" : "Vidhan Sabha Prabhari"}: ${list.map((x) => x.name).join(", ")}` : ""}`}>
+                <span className="w-[150px] sm:w-[190px] shrink-0 min-w-0 flex items-center gap-2.5" data-testid={`${kind}-assembly-${candidates ? "candidates" : "prabhari"}`}>
+                  {person
+                    ? <Avatar name={person.name} src={person.photo_url} size={34} className={`${candidates ? "bg-emerald-50" : "bg-[#164FA3]/10"} shrink-0 ring-1 ring-gray-200`} textClassName={`${candidates ? "text-emerald-700" : "text-[#164FA3]"} text-[11px]`} />
+                    : <span className="w-[34px] shrink-0" />}
+                  <span className="min-w-0 leading-tight">
+                    {person && (
+                      <span className="block text-[13px] font-bold text-gray-900 truncate">
+                        {person.name}{more > 0 && <span className="ml-1 text-[10px] font-semibold text-emerald-700">+{more}</span>}
+                      </span>
+                    )}
+                    <span className={`block truncate ${person ? "text-[11px] text-gray-500" : "text-[12px] text-gray-700"}`}>{r.assembly}</span>
+                  </span>
                 </span>
-                <span className="w-[90px] sm:w-[120px] shrink-0 text-[11px] font-medium text-gray-700 truncate">{r.assembly}</span>
-                <span className="flex-1 min-w-0 flex items-center gap-1.5">
-                  <span className="h-[16px] rounded-r" style={{ width: `${(r.value / max) * 82}%`, minWidth: r.value ? 3 : 0, background: color }} />
-                  <span className="text-[11px] font-semibold text-gray-700 shrink-0">{Number(r.value).toLocaleString("en-IN")}</span>
+                <span className="flex-1 min-w-0 flex items-center gap-2">
+                  <span className="h-[18px] rounded-md" style={{ width: `${(r.value / max) * 85}%`, minWidth: r.value ? 4 : 0, background: color }} />
+                  <span className="text-[13px] font-bold text-gray-900 shrink-0 tabular-nums">{Number(r.value).toLocaleString("en-IN")}</span>
                 </span>
               </div>
             );
