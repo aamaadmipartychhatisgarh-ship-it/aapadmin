@@ -1,0 +1,515 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
+  ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw,
+} from "lucide-react";
+import PageHeader from "@/components/PageHeader";
+import {
+  TEMPLATES, newDocument, normalizeDocument, broomLines, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
+} from "@/lib/letterTemplates";
+
+// ANNOUNCEMENT — edit a party-letterhead document (Announcement table, Letter, Appointment Letter, Notice, or a blank
+// letterhead for any other form) and export it as PDF. Left: every block's settings (switch blocks on/off, columns, rows,
+// signature, copy-to, letterhead). Right: a live A4 preview drawn from the SAME document object the PDF is built from —
+// table cells, title, subtitle, Ref. No. and Dated can be typed straight into the preview.
+const BLUE = "#0B3A9A";
+const inpBase = "h-9 px-2.5 rounded-lg border border-gray-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#164FA3]/30";
+const inp = "w-full h-9 px-2.5 rounded-lg border border-gray-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#164FA3]/30";
+const area = "w-full px-2.5 py-2 rounded-lg border border-gray-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#164FA3]/30";
+
+function readImage(file, maxKb = 800) {
+  return new Promise((resolve, reject) => {
+    if (!file) return resolve("");
+    if (!/^image\/(png|jpe?g)$/i.test(file.type)) return reject(new Error("Please choose a PNG or JPG image."));
+    if (file.size > maxKb * 1024) return reject(new Error(`Image is too large (max ${maxKb} KB).`));
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ""));
+    r.onerror = () => reject(new Error("Could not read the image."));
+    r.readAsDataURL(file);
+  });
+}
+
+function Section({ title, open, onToggle, children, right }) {
+  return (
+    <div className="border border-gray-100 rounded-xl bg-white">
+      <button type="button" onClick={onToggle} className="w-full flex items-center gap-2 px-3 py-2.5 text-sm font-semibold text-gray-800">
+        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<span>{title}</span>
+        <span className="ml-auto" onClick={(e) => e.stopPropagation()}>{right}</span>
+      </button>
+      {open && <div className="px-3 pb-3 space-y-2.5">{children}</div>}
+    </div>
+  );
+}
+function Toggle({ checked, onChange, label, testId }) {
+  return (
+    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 cursor-pointer select-none">
+      <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} className="accent-[#164FA3]" data-testid={testId} /> {label}
+    </label>
+  );
+}
+function Field({ label, children }) {
+  return <label className="block"><span className="text-[11px] font-semibold text-gray-500">{label}</span><div className="mt-0.5">{children}</div></label>;
+}
+
+// Inline-editable text in the preview (looks like print, edits like an input).
+function Inline({ value, onChange, className = "", style, placeholder = "", testId }) {
+  return <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} data-testid={testId}
+    className={`bg-transparent outline-none focus:bg-yellow-50/70 rounded-sm ${className}`} style={style} />;
+}
+
+function Broom() {
+  return (
+    <svg width="70" height="21" viewBox="0 0 100 30">
+      {broomLines().map(([x1, y1, x2, y2], i) => <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#111" strokeWidth={i === 0 ? 2.4 : 0.8} />)}
+    </svg>
+  );
+}
+
+// A4 page preview (PDF points = CSS px, then scaled to the available width).
+function Preview({ doc, set, setCell }) {
+  const wrapRef = useRef(null);
+  const pageRef = useRef(null);
+  const [scale, setScale] = useState(1);
+  const [height, setHeight] = useState(PAGE_H);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(() => setScale(Math.min(1.35, el.clientWidth / PAGE_W)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => { if (pageRef.current) setHeight(Math.max(PAGE_H, pageRef.current.scrollHeight)); });
+  const lh = doc.letterhead;
+  const cols = doc.columns;
+  const totalW = (doc.serial ? 0.9 : 0) + cols.reduce((s, c) => s + c.width, 0) || 1;
+  const pct = (w) => `${(w / totalW) * 100}%`;
+  const sig = doc.signature_align === "right" ? "items-end" : "items-start";
+  const copy = doc.copy_to.filter((x) => x.trim());
+  return (
+    <div ref={wrapRef} className="w-full">
+      <div style={{ height: height * scale }} className="relative">
+        <div ref={pageRef} data-testid="letter-preview"
+          style={{ width: PAGE_W, minHeight: PAGE_H, transform: `scale(${scale})`, transformOrigin: "top left", fontFamily: "'LetterDeva', 'Noto Sans Devanagari', sans-serif", color: "#111" }}
+          className="absolute top-0 left-0 bg-white shadow-lg ring-1 ring-gray-200 overflow-hidden">
+          <svg width={PAGE_W} height={PAGE_H} viewBox={`0 0 ${PAGE_W} ${PAGE_H}`} className="absolute inset-0 pointer-events-none">
+            <path d={GREY_ARC} fill="#E6E7EA" /><path d={SWOOSH_ORANGE} fill="#FF7A00" /><path d={SWOOSH_GREEN} fill="#139A2E" />
+            <line x1="18" y1="788" x2={PAGE_W - 18} y2="788" stroke="#1F2A44" strokeWidth="1.2" />
+          </svg>
+          <div className="absolute" style={{ top: 8, left: 20, width: 400 }}>
+            <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.25 }}>{lh.party_name}</div>
+            {lh.address && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.address}</div>}
+            {lh.contact && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.contact}</div>}
+          </div>
+          <div className="absolute flex flex-col items-end" style={{ top: 14, right: 16, width: 110 }}>
+            {lh.symbol_img ? <img src={lh.symbol_img} alt="" style={{ width: 70, height: 26, objectFit: "contain" }} /> : <Broom />}
+            {lh.symbol_label && <div style={{ fontSize: 6, marginTop: 3 }}>{lh.symbol_label}</div>}
+          </div>
+          <div className="absolute text-center" style={{ top: 794, left: 20, width: PAGE_W - 40, fontSize: 7.5, color: "#333" }}>
+            {lh.footer1 && <div>{lh.footer1}</div>}{lh.footer2 && <div style={{ marginTop: 2 }}>{lh.footer2}</div>}
+          </div>
+
+          <div className="relative" style={{ padding: "122px 38px 66px" }}>
+            {doc.show_ref && (
+              <div className="flex justify-between items-end" style={{ marginTop: 6, fontSize: 10.5 }}>
+                <span className="flex items-end"><b>Ref. No. :&nbsp;</b><Inline value={doc.ref_no} onChange={(v) => set({ ref_no: v })} className="border-b border-black" style={{ width: 120, fontSize: 10 }} testId="pv-ref" /></span>
+                <span className="flex items-end"><b>Dated :&nbsp;</b><Inline value={doc.dated} onChange={(v) => set({ dated: v })} className="border-b border-black" style={{ width: 120, fontSize: 10 }} testId="pv-dated" /></span>
+              </div>
+            )}
+            {doc.title !== "" && (
+              <div className="flex items-center justify-center" style={{ marginTop: 14 }}>
+                <span style={{ width: 90, height: 1.2, background: BLUE }} />
+                <span style={{ background: BLUE, borderRadius: 5, padding: "2px 14px", margin: "0 6px" }}>
+                  <Inline value={doc.title} onChange={(v) => set({ title: v })} className="text-white text-center font-bold" style={{ fontSize: 17, width: Math.max(60, doc.title.length * 13) }} testId="pv-title" />
+                </span>
+                <span style={{ width: 90, height: 1.2, background: BLUE }} />
+              </div>
+            )}
+            {doc.subtitle !== "" && <Inline value={doc.subtitle} onChange={(v) => set({ subtitle: v })} className="block w-full text-center font-bold" style={{ fontSize: 12, marginTop: 8 }} testId="pv-subtitle" />}
+            {doc.show_to && doc.to && <div style={{ fontSize: 10.5, marginTop: 14, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{doc.to}</div>}
+            {doc.show_subject && doc.subject && <div style={{ fontSize: 10.5, marginTop: 10, fontWeight: 700 }}>विषय : {doc.subject}</div>}
+            {doc.show_body && doc.body && <div style={{ fontSize: 10.5, marginTop: 12, lineHeight: 1.6, whiteSpace: "pre-wrap", textAlign: "justify" }}>{doc.body}</div>}
+            {doc.show_table && cols.length > 0 && (
+              <table style={{ marginTop: 14, width: "calc(100% - 16px)", marginLeft: 8, borderCollapse: "collapse", fontSize: 9.5 }} data-testid="pv-table">
+                <thead>
+                  <tr style={{ background: BLUE, color: "#fff" }}>
+                    {doc.serial && <th style={{ width: pct(0.9), border: "0.8px solid #111", padding: "3px 4px" }}>{doc.serial_label}</th>}
+                    {cols.map((c, i) => <th key={i} style={{ width: pct(c.width), border: "0.8px solid #111", padding: "3px 4px" }}>{c.label}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {doc.rows.map((r, ri) => (
+                    <tr key={ri} style={{ height: 18 }}>
+                      {doc.serial && <td style={{ border: "0.8px solid #111", textAlign: "center", fontWeight: 700 }}>{ri + 1}</td>}
+                      {cols.map((c, ci) => (
+                        <td key={ci} style={{ border: "0.8px solid #111", padding: 0 }}>
+                          <Inline value={r[ci] || ""} onChange={(v) => setCell(ri, ci, v)} className="w-full px-1" style={{ fontSize: 9.5, height: 17 }} testId={`pv-cell-${ri}-${ci}`} />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {doc.show_signature && (
+              <div className={`flex flex-col ${sig}`} style={{ marginTop: 40 }}>
+                <div className="flex flex-col items-center" style={{ width: 150 }}>
+                  {doc.signature_img ? <img src={doc.signature_img} alt="Signature" style={{ width: 120, height: 42, objectFit: "contain" }} />
+                    : <div style={{ width: 100, height: 42, background: "#e5e7eb" }} title="Upload a signature in the Signature section" />}
+                  {doc.signatory_name && <div style={{ fontSize: 9.5, fontWeight: 700, marginTop: 4, textAlign: "center" }}>{doc.signatory_name}</div>}
+                  {doc.signatory_designation && <div style={{ fontSize: 9.5, fontWeight: 700, textAlign: "center" }}>{doc.signatory_designation}</div>}
+                </div>
+              </div>
+            )}
+            {doc.show_copy_to && copy.length > 0 && (
+              <div style={{ marginTop: 18 }}>
+                <div style={{ fontSize: 10, fontWeight: 700 }}>{doc.copy_to_label}</div>
+                {copy.map((x, i) => <div key={i} style={{ fontSize: 9, marginTop: 1.5 }}>{i + 1}. {x}</div>)}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      {height > PAGE_H + 2 && <p className="text-[11px] text-amber-700 mt-1">The content is longer than one page — the PDF continues on the next page with the same letterhead (table header repeats).</p>}
+    </div>
+  );
+}
+
+// Pick contacts to fill table rows (name / designation / assembly go to the matching columns).
+function ContactPicker({ onClose, onAdd }) {
+  const [q, setQ] = useState("");
+  const [list, setList] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [sel, setSel] = useState(new Map());
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) { setList([]); return undefined; }
+    let alive = true;
+    const t = setTimeout(() => {
+      setLoading(true);
+      fetch(`/api/contacts?search=${encodeURIComponent(term)}&page=1&page_size=25`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : { contacts: [] }))
+        .then((d) => { if (alive) setList(d.contacts || []); })
+        .catch(() => { if (alive) setList([]); })
+        .finally(() => { if (alive) setLoading(false); });
+    }, 300);
+    return () => { alive = false; clearTimeout(t); };
+  }, [q]);
+  const toggle = (c) => setSel((m) => { const n = new Map(m); if (n.has(c.id)) n.delete(c.id); else n.set(c.id, c); return n; });
+  useEffect(() => { const k = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg flex flex-col" style={{ maxHeight: "90dvh" }} data-testid="letter-contact-picker">
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-100">
+          <Users size={16} className="text-[#164FA3]" /><span className="font-semibold text-sm">Add people from Contacts</span>
+          <button type="button" onClick={onClose} className="ml-auto text-gray-400 hover:text-gray-700" aria-label="Close"><X size={18} /></button>
+        </div>
+        <div className="p-3 border-b border-gray-100">
+          <div className="relative">
+            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or mobile (min 2 letters)" className={`${inp} pl-8`} data-testid="letter-contact-search" />
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto divide-y divide-gray-50">
+          {loading && <div className="p-4 text-center text-gray-400"><Loader2 size={18} className="animate-spin inline" /></div>}
+          {!loading && q.trim().length >= 2 && list.length === 0 && <div className="p-4 text-center text-sm text-gray-400">No contacts found.</div>}
+          {list.map((c) => (
+            <label key={c.id} className="flex items-center gap-3 px-4 py-2 cursor-pointer hover:bg-gray-50">
+              <input type="checkbox" checked={sel.has(c.id)} onChange={() => toggle(c)} className="accent-[#164FA3]" data-testid="letter-contact-option" />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-gray-900 truncate">{c.person_name || c.name || "—"}</span>
+                <span className="block text-[11px] text-gray-500 truncate">{[c.designation_name, c.assembly_name, c.phone_number || c.phone].filter(Boolean).join(" · ")}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 px-4 py-3 border-t border-gray-100">
+          <span className="text-xs text-gray-500">{sel.size} selected</span>
+          <button type="button" onClick={onClose} className="ml-auto h-9 px-3 rounded-lg border border-gray-200 text-sm">Cancel</button>
+          <button type="button" disabled={!sel.size} onClick={() => onAdd([...sel.values()])} data-testid="letter-contact-add"
+            className="h-9 px-3 rounded-lg bg-[#164FA3] text-white text-sm font-semibold disabled:opacity-40">Add {sel.size || ""} to table</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function LetterEditor() {
+  const [doc, setDoc] = useState(() => newDocument("announcement"));
+  const [docId, setDocId] = useState(null);
+  const [saved, setSaved] = useState([]);
+  const [defaultLh, setDefaultLh] = useState(DEFAULT_LETTERHEAD);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const [open, setOpen] = useState({ doc: true, table: true, text: false, sign: false, copy: false, lh: false });
+  const [picker, setPicker] = useState(false);
+  const tog = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }));
+
+  const set = (patch) => { setDoc((d) => ({ ...d, ...patch })); setDirty(true); };
+  const setLh = (patch) => { setDoc((d) => ({ ...d, letterhead: { ...d.letterhead, ...patch } })); setDirty(true); };
+  const setCell = (ri, ci, v) => { setDoc((d) => ({ ...d, rows: d.rows.map((r, i) => (i === ri ? r.map((x, j) => (j === ci ? v : x)) : r)) })); setDirty(true); };
+  const flash = (m) => { setMsg(m); setErr(""); setTimeout(() => setMsg(""), 3500); };
+
+  async function loadList() {
+    const r = await fetch("/api/letters", { cache: "no-store" }).catch(() => null);
+    if (r?.ok) setSaved((await r.json()).docs || []);
+  }
+  useEffect(() => {
+    loadList();
+    fetch("/api/letters/settings", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d?.letterhead) return;
+      setDefaultLh(d.letterhead);
+      setDoc((cur) => (dirty || docId ? cur : { ...cur, letterhead: { ...d.letterhead } }));
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const confirmDiscard = () => !dirty || window.confirm("You have unsaved changes. Discard them?");
+  function startTemplate(key) {
+    if (!confirmDiscard()) return;
+    setDoc(newDocument(key, defaultLh)); setDocId(null); setDirty(false); setErr("");
+  }
+  async function openDoc(id) {
+    if (!id || !confirmDiscard()) return;
+    setBusy("open");
+    try {
+      const r = await fetch(`/api/letters/${id}`, { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || "Could not open.");
+      setDoc(normalizeDocument(d.doc)); setDocId(d.id); setDirty(false); setErr("");
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  }
+  async function save(asNew = false) {
+    setBusy("save"); setErr("");
+    try {
+      const r = await fetch(docId && !asNew ? `/api/letters/${docId}` : "/api/letters", {
+        method: docId && !asNew ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doc }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.message || "Could not save.");
+      setDocId(d.id); setDirty(false); flash(asNew || !docId ? "Saved as a new document." : "Saved.");
+      loadList();
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  }
+  async function remove() {
+    if (!docId || !window.confirm("Delete this saved document? This cannot be undone.")) return;
+    setBusy("delete");
+    try {
+      const r = await fetch(`/api/letters/${docId}`, { method: "DELETE" });
+      if (!r.ok) throw new Error("Could not delete.");
+      setDocId(null); setDirty(true); flash("Deleted. The document is still open — save it again if needed."); loadList();
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  }
+  async function exportPdf() {
+    setBusy("pdf"); setErr("");
+    try {
+      const fname = `${(doc.title || doc.subject || "announcement").trim()}${doc.ref_no ? `-${doc.ref_no}` : ""}`;
+      const r = await fetch("/api/letters/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doc, filename: fname }) });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.message || "Could not create the PDF."); }
+      const blob = await r.blob();
+      const name = (r.headers.get("content-disposition") || "").match(/filename="?([^"]+)"?/i)?.[1] || "announcement.pdf";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  }
+  async function saveDefaultLetterhead() {
+    setBusy("lh");
+    try {
+      const r = await fetch("/api/letters/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ letterhead: doc.letterhead }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.message || "Could not save the letterhead.");
+      setDefaultLh(d.letterhead); flash("Default letterhead saved — new documents will use it.");
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  }
+  const upload = (apply, maxKb) => async (e) => {
+    const f = e.target.files?.[0]; e.target.value = "";
+    try { const url = await readImage(f, maxKb); if (url) apply(url); } catch (x) { setErr(x.message); }
+  };
+
+  // Table editing
+  const addColumn = () => set({ columns: [...doc.columns, { label: "New column", width: 2 }], rows: doc.rows.map((r) => [...r, ""]) });
+  const removeColumn = (i) => set({ columns: doc.columns.filter((_, j) => j !== i), rows: doc.rows.map((r) => r.filter((_, j) => j !== i)) });
+  const moveColumn = (i, dir) => {
+    const j = i + dir; if (j < 0 || j >= doc.columns.length) return;
+    const sw = (a) => { const b = [...a]; [b[i], b[j]] = [b[j], b[i]]; return b; };
+    set({ columns: sw(doc.columns), rows: doc.rows.map(sw) });
+  };
+  const setColumn = (i, patch) => set({ columns: doc.columns.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const setRowCount = (n) => {
+    const count = Math.max(0, Math.min(200, Number(n) || 0));
+    const rows = doc.rows.slice(0, count);
+    while (rows.length < count) rows.push(doc.columns.map(() => ""));
+    set({ rows });
+  };
+  const nonEmpty = (r) => r.some((x) => String(x).trim());
+  function addContacts(list) {
+    const find = (re) => doc.columns.findIndex((c) => re.test(c.label));
+    const iName = doc.columns.findIndex((c) => /नाम|name/i.test(c.label) && !/पद|designation|post/i.test(c.label));
+    const iDes = find(/पद|designation|post/i);
+    const iAsm = find(/विधान|assembly|vidhan/i);
+    const iPhone = find(/mobile|phone|मोबाइल/i);
+    const newRows = list.map((c) => doc.columns.map((_, i) => (
+      i === iName ? (c.person_name || c.name || "") : i === iDes ? (c.designation_name || "") : i === iAsm ? (c.assembly_name || "") : i === iPhone ? (c.phone_number || c.phone || "") : "")));
+    // Fill the first empty rows, then append.
+    const rows = doc.rows.map((r) => [...r]);
+    let k = 0;
+    for (let i = 0; i < rows.length && k < newRows.length; i++) if (!nonEmpty(rows[i])) rows[i] = newRows[k++];
+    while (k < newRows.length) rows.push(newRows[k++]);
+    set({ rows });
+    setPicker(false);
+    flash(`${list.length} added to the table.`);
+  }
+  const filledRows = useMemo(() => doc.rows.filter(nonEmpty).length, [doc.rows]);
+
+  return (
+    <div className="space-y-4">
+      <style>{`@font-face{font-family:'LetterDeva';src:url('/fonts/NotoSansDevanagari_400Regular.ttf') format('truetype');font-weight:400}
+@font-face{font-family:'LetterDeva';src:url('/fonts/NotoSansDevanagari_700Bold.ttf') format('truetype');font-weight:700}`}</style>
+      <PageHeader icon={Megaphone} title="Announcement" description="Edit announcements, letters and forms on the party letterhead and export them as PDF."
+        breadcrumb={[{ label: "Dashboard", href: "/dashboard" }, { label: "Announcement" }]} />
+
+      {/* Toolbar */}
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-3 flex flex-wrap items-center gap-2" data-testid="letter-toolbar">
+        <div className="flex items-center gap-1.5">
+          <CopyPlus size={15} className="text-[#164FA3]" />
+          <select value="" onChange={(e) => e.target.value && startTemplate(e.target.value)} className={`${inpBase} w-auto`} data-testid="letter-template" aria-label="New from template">
+            <option value="">New from template…</option>
+            {TEMPLATES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <FolderOpen size={15} className="text-[#164FA3]" />
+          <select value={docId || ""} onChange={(e) => openDoc(e.target.value)} className={`${inpBase} w-auto max-w-[260px]`} data-testid="letter-saved" aria-label="Open saved">
+            <option value="">{saved.length ? `Saved documents (${saved.length})…` : "No saved documents"}</option>
+            {saved.map((s) => <option key={s.id} value={s.id}>{s.title} · {String(s.updated_at || "").slice(0, 10)}</option>)}
+          </select>
+        </div>
+        <span className="text-xs text-gray-400">{docId ? `Editing saved #${docId}` : "New document"}{dirty ? " · unsaved changes" : ""}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {docId && <button type="button" onClick={remove} disabled={!!busy} className="h-9 px-3 rounded-lg border border-red-200 text-red-600 text-sm inline-flex items-center gap-1.5 hover:bg-red-50 disabled:opacity-50"><Trash2 size={14} /> Delete</button>}
+          {docId && <button type="button" onClick={() => save(true)} disabled={!!busy} className="h-9 px-3 rounded-lg border border-gray-200 text-sm inline-flex items-center gap-1.5 hover:bg-gray-50 disabled:opacity-50"><CopyPlus size={14} /> Save as new</button>}
+          <button type="button" onClick={() => save(false)} disabled={!!busy} data-testid="letter-save" className="h-9 px-3 rounded-lg border border-[#164FA3] text-[#164FA3] text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-blue-50 disabled:opacity-50">
+            {busy === "save" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save</button>
+          <button type="button" onClick={exportPdf} disabled={!!busy} data-testid="letter-pdf" className="h-9 px-4 rounded-lg bg-[#164FA3] text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[#123f86] disabled:opacity-50">
+            {busy === "pdf" ? <Loader2 size={14} className="animate-spin" /> : <FileDown size={14} />} {busy === "pdf" ? "Preparing…" : "Export PDF"}</button>
+        </div>
+      </div>
+      {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-3 py-2 text-sm" data-testid="letter-msg">{msg}</div>}
+      {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-3 py-2 text-sm">{err}</div>}
+
+      <div className="grid grid-cols-1 xl:grid-cols-[380px_1fr] gap-4 items-start">
+        {/* Settings */}
+        <div className="space-y-2.5 xl:sticky xl:top-4 xl:max-h-[calc(100dvh-2rem)] xl:overflow-y-auto pr-0.5">
+          <Section title="Heading" open={open.doc} onToggle={() => tog("doc")}>
+            <Toggle checked={doc.show_ref} onChange={(v) => set({ show_ref: v })} label="Show Ref. No. / Dated" />
+            {doc.show_ref && <div className="grid grid-cols-2 gap-2"><Field label="Ref. No."><input className={inp} value={doc.ref_no} onChange={(e) => set({ ref_no: e.target.value })} /></Field><Field label="Dated"><input className={inp} value={doc.dated} onChange={(e) => set({ dated: e.target.value })} /></Field></div>}
+            <Field label="Title (blue badge) — leave empty to hide"><input className={inp} value={doc.title} onChange={(e) => set({ title: e.target.value })} data-testid="letter-title" /></Field>
+            <Field label="Line under the title — leave empty to hide"><input className={inp} value={doc.subtitle} onChange={(e) => set({ subtitle: e.target.value })} /></Field>
+          </Section>
+
+          <Section title={`Table${doc.show_table ? ` · ${doc.columns.length} columns · ${doc.rows.length} rows (${filledRows} filled)` : " (off)"}`} open={open.table} onToggle={() => tog("table")}
+            right={<Toggle checked={doc.show_table} onChange={(v) => set({ show_table: v, columns: v && !doc.columns.length ? [{ label: "नाम", width: 3 }, { label: "पद नाम", width: 2 }] : doc.columns, rows: v && !doc.columns.length ? [["", ""], ["", ""], ["", ""]] : doc.rows })} label="Show" testId="letter-show-table" />}>
+            {doc.show_table && (<>
+              <div className="flex items-center gap-3">
+                <Toggle checked={doc.serial} onChange={(v) => set({ serial: v })} label="Serial no. column" />
+                {doc.serial && <input className={`${inpBase} h-8 flex-1 min-w-0`} value={doc.serial_label} onChange={(e) => set({ serial_label: e.target.value })} aria-label="Serial column heading" />}
+              </div>
+              <div className="space-y-1.5" data-testid="letter-columns">
+                {doc.columns.map((c, i) => (
+                  <div key={i} className="flex items-center gap-1.5">
+                    <input className={`${inpBase} h-8 flex-1 min-w-0`} value={c.label} onChange={(e) => setColumn(i, { label: e.target.value })} aria-label={`Column ${i + 1} heading`} data-testid={`letter-col-${i}`} />
+                    <select className={`${inpBase} h-8 w-[64px] shrink-0 px-1`} value={c.width} onChange={(e) => setColumn(i, { width: Number(e.target.value) })} title="Column width">
+                      {[1, 2, 3, 4, 5, 6].map((w) => <option key={w} value={w}>{w}×</option>)}
+                    </select>
+                    <button type="button" onClick={() => moveColumn(i, -1)} disabled={i === 0} className="text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move left"><ArrowUp size={14} /></button>
+                    <button type="button" onClick={() => moveColumn(i, 1)} disabled={i === doc.columns.length - 1} className="text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move right"><ArrowDown size={14} /></button>
+                    <button type="button" onClick={() => removeColumn(i)} className="text-red-400 hover:text-red-600" aria-label="Remove column"><Trash2 size={14} /></button>
+                  </div>
+                ))}
+                <button type="button" onClick={addColumn} className="text-xs font-semibold text-[#164FA3] inline-flex items-center gap-1" data-testid="letter-add-col"><Plus size={13} /> Add column</button>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs text-gray-500">Rows</span>
+                <button type="button" onClick={() => setRowCount(doc.rows.length - 1)} className="w-8 h-8 rounded-lg border border-gray-200 text-sm">−</button>
+                <input type="number" min={0} max={200} className={`${inpBase} h-8 w-16 text-center`} value={doc.rows.length} onChange={(e) => setRowCount(e.target.value)} data-testid="letter-rows" />
+                <button type="button" onClick={() => setRowCount(doc.rows.length + 1)} className="w-8 h-8 rounded-lg border border-gray-200 text-sm" data-testid="letter-add-row">+</button>
+                <button type="button" onClick={() => set({ rows: doc.rows.filter(nonEmpty) })} className="text-xs text-gray-500 hover:text-gray-800 inline-flex items-center gap-1" title="Remove empty rows"><RotateCcw size={12} /> Remove empty</button>
+              </div>
+              <button type="button" onClick={() => setPicker(true)} className="w-full h-9 rounded-lg bg-blue-50 text-[#164FA3] text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-blue-100" data-testid="letter-from-contacts">
+                <Users size={14} /> Add people from Contacts</button>
+              <p className="text-[11px] text-gray-400">Type in the table cells directly on the page preview →</p>
+            </>)}
+          </Section>
+
+          <Section title="Letter text (To · Subject · Body)" open={open.text} onToggle={() => tog("text")}>
+            <Toggle checked={doc.show_to} onChange={(v) => set({ show_to: v })} label="To (address block)" />
+            {doc.show_to && <textarea rows={3} className={area} value={doc.to} onChange={(e) => set({ to: e.target.value })} />}
+            <Toggle checked={doc.show_subject} onChange={(v) => set({ show_subject: v })} label="Subject (विषय)" />
+            {doc.show_subject && <input className={inp} value={doc.subject} onChange={(e) => set({ subject: e.target.value })} />}
+            <Toggle checked={doc.show_body} onChange={(v) => set({ show_body: v })} label="Body text" testId="letter-show-body" />
+            {doc.show_body && <textarea rows={8} className={area} value={doc.body} onChange={(e) => set({ body: e.target.value })} data-testid="letter-body" />}
+          </Section>
+
+          <Section title="Signature" open={open.sign} onToggle={() => tog("sign")} right={<Toggle checked={doc.show_signature} onChange={(v) => set({ show_signature: v })} label="Show" />}>
+            {doc.show_signature && (<>
+              <div className="flex items-center gap-2">
+                {doc.signature_img ? <img src={doc.signature_img} alt="" className="h-10 max-w-[120px] object-contain border border-gray-100 rounded" /> : <span className="text-xs text-gray-400">No signature image</span>}
+                <label className="ml-auto h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-gray-50">
+                  <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg" className="hidden" onChange={upload((u) => set({ signature_img: u }), 600)} data-testid="letter-sign-upload" />
+                </label>
+                {doc.signature_img && <button type="button" onClick={() => set({ signature_img: "" })} className="text-red-400 hover:text-red-600" aria-label="Remove signature"><Trash2 size={14} /></button>}
+              </div>
+              <Field label="Name"><input className={inp} value={doc.signatory_name} onChange={(e) => set({ signatory_name: e.target.value })} /></Field>
+              <Field label="Designation"><input className={inp} value={doc.signatory_designation} onChange={(e) => set({ signatory_designation: e.target.value })} /></Field>
+              <Field label="Position"><select className={inp} value={doc.signature_align} onChange={(e) => set({ signature_align: e.target.value })}><option value="left">Left</option><option value="right">Right</option></select></Field>
+            </>)}
+          </Section>
+
+          <Section title="Copy to" open={open.copy} onToggle={() => tog("copy")} right={<Toggle checked={doc.show_copy_to} onChange={(v) => set({ show_copy_to: v })} label="Show" />}>
+            {doc.show_copy_to && (<>
+              <input className={inp} value={doc.copy_to_label} onChange={(e) => set({ copy_to_label: e.target.value })} aria-label="Copy to heading" />
+              {doc.copy_to.map((x, i) => (
+                <div key={i} className="flex items-center gap-1.5">
+                  <span className="text-xs text-gray-400 w-4">{i + 1}.</span>
+                  <input className={`${inp} h-8`} value={x} onChange={(e) => set({ copy_to: doc.copy_to.map((y, j) => (j === i ? e.target.value : y)) })} />
+                  <button type="button" onClick={() => set({ copy_to: doc.copy_to.filter((_, j) => j !== i) })} className="text-red-400 hover:text-red-600" aria-label="Remove"><Trash2 size={14} /></button>
+                </div>
+              ))}
+              <button type="button" onClick={() => set({ copy_to: [...doc.copy_to, ""] })} className="text-xs font-semibold text-[#164FA3] inline-flex items-center gap-1"><Plus size={13} /> Add line</button>
+            </>)}
+          </Section>
+
+          <Section title="Letterhead" open={open.lh} onToggle={() => tog("lh")} right={<Settings2 size={14} className="text-gray-400" />}>
+            <Field label="Party name"><input className={inp} value={doc.letterhead.party_name} onChange={(e) => setLh({ party_name: e.target.value })} data-testid="letter-lh-name" /></Field>
+            <Field label="Address"><input className={inp} value={doc.letterhead.address} onChange={(e) => setLh({ address: e.target.value })} /></Field>
+            <Field label="Phone / Email line"><input className={inp} value={doc.letterhead.contact} onChange={(e) => setLh({ contact: e.target.value })} /></Field>
+            <Field label="Symbol caption"><input className={inp} value={doc.letterhead.symbol_label} onChange={(e) => setLh({ symbol_label: e.target.value })} /></Field>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-gray-500">Symbol image</span>
+              {doc.letterhead.symbol_img ? <img src={doc.letterhead.symbol_img} alt="" className="h-7 max-w-[90px] object-contain" /> : <span className="text-[11px] text-gray-400">built-in broom</span>}
+              <label className="ml-auto h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-gray-50">
+                <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg" className="hidden" onChange={upload((u) => setLh({ symbol_img: u }), 600)} />
+              </label>
+              {doc.letterhead.symbol_img && <button type="button" onClick={() => setLh({ symbol_img: "" })} className="text-red-400 hover:text-red-600" aria-label="Remove symbol"><Trash2 size={14} /></button>}
+            </div>
+            <Field label="Footer line 1"><input className={inp} value={doc.letterhead.footer1} onChange={(e) => setLh({ footer1: e.target.value })} /></Field>
+            <Field label="Footer line 2"><input className={inp} value={doc.letterhead.footer2} onChange={(e) => setLh({ footer2: e.target.value })} /></Field>
+            <button type="button" onClick={saveDefaultLetterhead} disabled={!!busy} className="w-full h-9 rounded-lg border border-gray-200 text-sm font-medium hover:bg-gray-50 disabled:opacity-50" data-testid="letter-lh-default">
+              {busy === "lh" ? <Loader2 size={14} className="animate-spin inline" /> : "Use this letterhead for all new documents"}</button>
+          </Section>
+        </div>
+
+        {/* Live preview */}
+        <div className="bg-gray-100 rounded-2xl p-3 sm:p-5 min-w-0">
+          <Preview doc={doc} set={set} setCell={setCell} />
+        </div>
+      </div>
+
+      {picker && <ContactPicker onClose={() => setPicker(false)} onAdd={addContacts} />}
+    </div>
+  );
+}

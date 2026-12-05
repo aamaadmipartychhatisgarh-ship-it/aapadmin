@@ -93,6 +93,9 @@ export const PAGES = [
     roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN, ROLES.SUPERVISOR] },
   { key: "la_comparison", label: "MLA Information · Results", href: "/dashboard/leader-assessment?tab=comparison", prefixes: [], tab: true, parent: "leader_assessment", icon: "BarChart3",
     roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN, ROLES.SUPERVISOR] },
+  // Announcement — announcements / letters / forms on the party letterhead, exported as PDF (lib/letterTemplates).
+  { key: "announcement_letters", label: "Announcement", href: "/dashboard/admin/announcement", prefixes: ["/dashboard/admin/announcement"], icon: "Megaphone",
+    roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN] },
   { key: "media", label: "Media", href: "/dashboard/media", prefixes: ["/dashboard/media"], icon: "Newspaper",
     roles: [...OVERSIGHT, ROLES.PRESS_MEDIA, ROLES.MEDIA_USER] },
   // Media sub-tabs (in-page tabs of /dashboard/media). `tab: true` + empty
