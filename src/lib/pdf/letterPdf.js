@@ -176,7 +176,11 @@ function Signatures({ doc }) {
     ...sigs.map((g, i) => {
       const slot = g.width ? { width: g.width } : L.arrange === "spread" ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { width: 150 };
       return h(View, { key: i, style: { ...slot, marginLeft: i ? L.gap : 0, alignItems: AI[g.align] || "center", position: "relative", left: g.dx, top: g.dy } },
-        isImg(g.img) ? h(Image, { src: g.img, style: { width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" } }) : h(View, { style: { height: L.img_h } }),
+        isImg(g.img) ? h(Image, { src: g.img, style: { width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" } })
+          // No image yet: the signature area prints too (box / line), so it can be signed by hand after printing.
+          : L.area === "box" ? h(View, { style: { width: "100%", maxWidth: 120, height: L.img_h, borderWidth: 0.8, borderColor: "#9ca3af", borderRadius: 3 } })
+            : L.area === "line" ? h(View, { style: { width: "100%", maxWidth: 120, height: L.img_h, borderBottomWidth: 0.8, borderColor: "#374151" } })
+              : h(View, { style: { height: L.img_h } }),
         g.name ? h(Text, { style: ts(st, { marginTop: 4, textAlign: g.align }) }, g.name) : null,
         g.designation ? h(Text, { style: ts(st, { textAlign: g.align }) }, g.designation) : null);
     }));

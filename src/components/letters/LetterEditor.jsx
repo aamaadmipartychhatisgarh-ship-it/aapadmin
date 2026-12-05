@@ -11,7 +11,7 @@ import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichTex
 import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
-  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, newTable, newTextBlock, TABLE_HEAD_BG,
+  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, newTable, newTextBlock, TABLE_HEAD_BG,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 
@@ -266,7 +266,7 @@ function ItemsLayer({ items, scale, selId, onSelect, onChange }) {
 }
 
 // One A4 page preview (PDF points = CSS px, scaled to the available width).
-function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPage, setCell, setBlock, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor, onBlock, selTableId, onSelectTable }) {
+function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, onSelect, setPage, setCell, setBlock, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor, onBlock, selTableId, onSelectTable }) {
   const isActive = (key, r, c) => !!active && active.page === index && active.key === key && (key !== "cell" || (active.r === r && active.c === c));
   const field = (key) => ({ active: isActive(key), onActivate: () => { onSelect(); setActive({ page: index, key }); }, onEditor });
   const pageRef = useRef(null);
@@ -403,7 +403,16 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
                       style={{ ...(g.width ? { width: g.width, flexShrink: 0 } : L.arrange === "spread" ? { flex: "1 1 0", minWidth: 0 } : { width: 150, flexShrink: 0 }),
                         marginLeft: i ? L.gap : 0, alignItems: AI[g.align], position: "relative", left: g.dx, top: g.dy }}>
                       {g.img ? <img src={g.img} alt="Signature" style={{ width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" }} />
-                        : <div style={{ width: "100%", maxWidth: 100, height: L.img_h, border: "1px dashed #cbd5e1", borderRadius: 3 }} title="Signature space — upload a signature in the Signatures section (this outline is not printed)" />}
+                        : (
+                          // The signature area — same as printed (box / line / space). Click it to add the signature image.
+                          <label key={L.area} className="cursor-pointer group/sig relative block" data-testid={`pv-sig-area-${i}`} onMouseDown={(e) => e.stopPropagation()}
+                            style={{ width: "100%", maxWidth: 120, height: L.img_h,
+                              ...(L.area === "box" ? { border: "0.8px solid #9ca3af", borderRadius: 3 } : L.area === "line" ? { borderBottom: "0.8px solid #374151" } : { outline: "1px dashed #e5e7eb" }) }}
+                            title="Signature area — click to add a signature image (printed as shown)">
+                            <span className="absolute inset-0 hidden group-hover/sig:flex items-center justify-center text-[8px] font-semibold text-[#164FA3] bg-blue-50/80">+ Add signature</span>
+                            <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={onSigUpload(i)} data-testid={`pv-sig-upload-${i}`} />
+                          </label>
+                        )}
                       {g.name && <div style={css(sig, { marginTop: 4, textAlign: g.align })}>{g.name}</div>}
                       {g.designation && <div style={css(sig, { textAlign: g.align })}>{g.designation}</div>}
                     </div>
@@ -1159,6 +1168,14 @@ export default function LetterEditor() {
                 <label className="block"><span className="text-[10px] font-semibold text-gray-500">Signature height (pt)</span>
                   <input type="number" min={20} max={120} className={`${inpBase} h-8 w-full px-1.5 text-xs`} value={doc.sig_layout.img_h} onChange={(e) => setSigLayout({ img_h: Number(e.target.value) || 42 })} /></label>
               </div>
+              <div className="flex items-center gap-1.5 text-xs flex-wrap">
+                <span className="text-gray-600 font-semibold">Signature area (no image yet)</span>
+                {SIG_AREAS.map((a) => (
+                  <button key={a.key} type="button" onClick={() => setSigLayout({ area: a.key })} aria-pressed={doc.sig_layout.area === a.key} data-testid={`sig-area-${a.key}`}
+                    className={`h-7 px-2.5 rounded-md border text-xs font-medium ${doc.sig_layout.area === a.key ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>{a.label}</button>
+                ))}
+                <span className="text-[10px] text-gray-400 w-full">Shown on the page and printed in the PDF, so it can be signed by hand. Click the area on the page to add a signature image.</span>
+              </div>
             </div>
             {doc.signatures.map((g, i) => (
               <div key={g.id} className="rounded-lg border border-gray-100 p-2 space-y-1.5" data-testid="sig-card">
@@ -1282,7 +1299,8 @@ export default function LetterEditor() {
               selTableId={i === pageIdx ? (tbl?.id || null) : null} onSelectTable={(t) => { setPi(i); setSelTable(t); }}
               cellSel={cellSel} onCell={(t, r, c, n, ext) => onCell(i, t, r, c, n, ext)}
               selItem={i === pageIdx ? selItem : null} onSelectItem={setSelItem} onItemChange={updateItemAt(i)}
-              active={active} setActive={(a) => { setActive(a); setSelItem(null); }} onEditor={setEditor} />
+              active={active} setActive={(a) => { setActive(a); setSelItem(null); }} onEditor={setEditor}
+              onSigUpload={(si) => upload(async (u) => setSig(si, { img: await cleanSignature(u), clean: true }), 1200)} />
           ))}
           <button type="button" onClick={() => addPage("text")} className="w-full h-12 rounded-xl border-2 border-dashed border-gray-300 text-gray-500 text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:border-[#164FA3] hover:text-[#164FA3]">
             <Plus size={16} /> Add page</button>
