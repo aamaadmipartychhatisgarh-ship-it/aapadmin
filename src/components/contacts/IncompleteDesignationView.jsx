@@ -6,6 +6,7 @@ import Avatar from "@/components/Avatar";
 import { MultiSelect } from "@/components/MultiSelect";
 import { wingShortLabel } from "@/lib/wingLabel";
 import { districtColor } from "@/lib/districtColor";
+import { AddContactModal } from "@/components/contacts/ContactsModule";
 
 // CONTACTS → INCOMPLETE DESIGNATION — Level & Designation-wise assignment.
 //
@@ -108,6 +109,17 @@ export default function IncompleteDesignationView() {
   // WHATSAPP (Block level): tick vacant posts, then the WhatsApp button on their Assembly heading sends the list to that
   // Assembly's Vidhan Sabha Prabhari. Key = "<block id>:<designation id>".
   const [waSel, setWaSel] = useState(() => new Set());
+  // "Blank" / "Not Assigned" → the Add Contact form, pre-filled with this vacant post's location + designation.
+  const [addFor, setAddFor] = useState(null);
+  const [addMsg, setAddMsg] = useState("");
+  const presetFor = (r) => ({
+    lok_sabha_id: r.lok_sabha_id ?? (level === "lok_sabha" ? r.location_id : null),
+    district_id: r.district_id ?? null,
+    assembly_id: r.assembly_id ?? null,
+    ward_id: level === "block" ? r.location_id : null,
+    designation_id: r.designation_id,
+    wing: r.designation_wing || "",
+  });
   useEffect(() => { setWaSel(new Set()); }, [level, designationId, wingF, locationId, status]);
   const rowKey = (r) => `${r.location_id}:${r.designation_id}`;
   const asmRows = new Map();   // assembly id → its rows (Block level)
@@ -233,6 +245,13 @@ export default function IncompleteDesignationView() {
       </div>
 
       {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-2.5 text-sm">{error}</div>}
+      {addMsg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-2.5 text-sm" data-testid="idv-add-msg">{addMsg}</div>}
+      {addFor && (
+        <AddContactModal addUrl="/api/contacts" preset={presetFor(addFor)}
+          notice={`Adding a contact for the vacant post: ${addFor.location_name} — ${addFor.designation_name}. Location and designation are filled in; check and save.`}
+          onClose={() => setAddFor(null)}
+          onSaved={() => { setAddMsg(`Contact added for ${addFor.location_name} — ${addFor.designation_name}.`); setAddFor(null); load(); setTimeout(() => setAddMsg(""), 6000); }} />
+      )}
 
       {/* A Block is chosen: its Assembly and that Assembly's Vidhan Sabha Prabhari are fetched automatically (no manual entry). */}
       {level === "block" && locationId && (() => {
@@ -371,13 +390,15 @@ export default function IncompleteDesignationView() {
                           ))}
                         </div>
                       ) : (
-                        <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full">Not Assigned</span>
+                        <button type="button" onClick={() => setAddFor(r)} title="Add a contact for this post" data-testid="idv-add-contact"
+                          className="text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2.5 py-1 rounded-full">Not Assigned · + Add</button>
                       )}
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       {r.filled
                         ? <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full text-xs font-semibold"><CheckCircle2 size={12} /> Filled</span>
-                        : <span className="inline-flex items-center gap-1 text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full text-xs font-semibold"><Circle size={12} /> Blank</span>}
+                        : <button type="button" onClick={() => setAddFor(r)} title="Add a contact for this vacant post" data-testid="idv-blank"
+                            className="inline-flex items-center gap-1 text-amber-700 bg-amber-50 hover:bg-amber-100 hover:ring-1 hover:ring-amber-300 px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer"><Circle size={12} /> Blank</button>}
                     </td>
                   </tr>
                   </Fragment>

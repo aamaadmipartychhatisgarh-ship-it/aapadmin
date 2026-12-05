@@ -2013,19 +2013,22 @@ function ChevronRightIcon() { return <svg width="16" height="16" viewBox="0 0 24
 // Exported so the Caller workspace reuses this EXACT form (same fields, validation
 // and payload) with addUrl pointed at the caller Add Contact endpoint (/api/contacts/pending — saved straight into the Contact List). `notice`
 // (optional) renders an info banner at the top of the form.
-export function AddContactModal({ addUrl, territory = null, territoryLabel = "", scopedDistricts = null, notice = "", onClose, onSaved }) {
+// `preset` (optional) pre-fills the form — e.g. Incomplete Designation → "Blank": { lok_sabha_id, district_id, assembly_id,
+// ward_id, designation_id, wing } of the vacant post, so only the person's own details need typing.
+export function AddContactModal({ addUrl, territory = null, territoryLabel = "", scopedDistricts = null, notice = "", onClose, onSaved, preset = null }) {
   const districtLocked = !!(territory && territory.district); // district/assembly anchor → fixed
   const zoneLevel = !!(territory && territory.level === "zone"); // may pick a district in-zone
   const [form, setForm] = useState({
-    person_name: "", phone_number: "", address: "", remarks: "", designation_rows: [{ designation_id: "", wing: "" }], photo_url: "",
+    person_name: "", phone_number: "", address: "", remarks: "",
+    designation_rows: [{ designation_id: preset?.designation_id ? String(preset.designation_id) : "", wing: preset?.wing || "" }], photo_url: "",
     qualification: "", education_level: "", vehicle: "",
     // Full location hierarchy. For a supervisor the levels their territory fixes
     // are pre-filled (and shown locked); the rest cascade from what's chosen.
-    zone_id: territory?.zone ? String(territory.zone.id) : "",
-    lok_sabha_id: territory?.lok_sabha ? String(territory.lok_sabha.id) : "",
-    district_id: territory?.district ? String(territory.district.id) : "",
-    assembly_id: territory?.assembly ? String(territory.assembly.id) : "",
-    ward_id: "",
+    zone_id: territory?.zone ? String(territory.zone.id) : (preset?.zone_id ? String(preset.zone_id) : ""),
+    lok_sabha_id: territory?.lok_sabha ? String(territory.lok_sabha.id) : (preset?.lok_sabha_id ? String(preset.lok_sabha_id) : ""),
+    district_id: territory?.district ? String(territory.district.id) : (preset?.district_id ? String(preset.district_id) : ""),
+    assembly_id: territory?.assembly ? String(territory.assembly.id) : (preset?.assembly_id ? String(preset.assembly_id) : ""),
+    ward_id: preset?.ward_id ? String(preset.ward_id) : "",
   });
   // Cascading option lists — every value comes from the location master data.
   const [zones, setZones] = useState([]);
