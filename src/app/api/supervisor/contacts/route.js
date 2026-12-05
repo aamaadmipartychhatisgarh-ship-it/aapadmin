@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -95,12 +96,8 @@ export async function GET(req) {
     if (addedDate.error) return NextResponse.json({ message: addedDate.error }, { status: 400 });
     where += addedDate.sql; params.push(...addedDate.params);
     // Address / Photo count-card filters (PROMPT 2) — mirror of the admin route.
-    if (searchParams.get("has_address") === "1") {
-      where += " AND c.address IS NOT NULL AND TRIM(c.address) <> ''";
-    }
-    if (searchParams.get("has_photo") === "1") {
-      where += " AND COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), '')) IS NOT NULL";
-    }
+    // Photo / Address checkboxes: =1 only WITH, =0 only WITHOUT (lib/contactMediaFilter; this list's plain photo test).
+    where += await mediaFilterSql({ hasAddress: searchParams.get("has_address"), hasPhoto: searchParams.get("has_photo") }, "c", { verified: false });
     if (duplicates === "1") {
       where += ` AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone_number, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', ''), 10) IN (
         SELECT p FROM (

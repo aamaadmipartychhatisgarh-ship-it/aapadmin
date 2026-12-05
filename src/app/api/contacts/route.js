@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
 import { getServerSession } from "next-auth/next";
 import { authOptions, isSupervisor } from "@/lib/auth";
@@ -25,18 +26,6 @@ import { callerZoneAccess, zoneContactClause } from "@/lib/callerZoneScope";
 import { ensureRfaSchema, RFA_STATUS_SQL, rfaStatusFilterClause } from "@/lib/rfa";
 
 // Cached feature-detect: does contacts.photo_verified exist yet? The Photo Update
-// Count reflects RETRIEVABLE photos (not just a populated field) once recovery has
-// verified them — but only where the column exists, so an un-migrated deployment
-// keeps the old reference-based count with no error.
-let photoVerifiedColPromise;
-async function hasPhotoVerifiedCol() {
-  if (!photoVerifiedColPromise) {
-    photoVerifiedColPromise = query("SHOW COLUMNS FROM contacts LIKE 'photo_verified'")
-      .then((r) => r.length > 0)
-      .catch(() => false);
-  }
-  return photoVerifiedColPromise;
-}
 
 // The contacts list (and its photos) must never be served from a cache: it is
 // per-user role/territory scoped and changes as contacts/photos are added, so a
@@ -171,20 +160,8 @@ export async function GET(req) {
     // blank after trimming. Photo = a non-empty resolved photo_url (the same
     // COALESCE(contact, linked-worker) the list displays), so it reflects the
     // true stored/displayed photo state — never a blank/placeholder.
-    if (searchParams.get("has_address") === "1") {
-      where += " AND c.address IS NOT NULL AND TRIM(c.address) <> ''";
-    }
-    if (searchParams.get("has_photo") === "1") {
-      // Count a photo only when it is actually retrievable. Once recovery has
-      // verified rows: photo_verified = 1 counts, 0 (file genuinely missing) does
-      // NOT, and rows not yet verified fall back to the reference test — so the
-      // count starts equal to the old value and becomes exact after recovery, never
-      // inflated by a dead reference (§5).
-      const refCond = "COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), '')) IS NOT NULL";
-      where += (await hasPhotoVerifiedCol())
-        ? ` AND (c.photo_verified = 1 OR (c.photo_verified IS NULL AND ${refCond}))`
-        : ` AND ${refCond}`;
-    }
+    // Photo / Address checkboxes: =1 only WITH, =0 only WITHOUT (lib/contactMediaFilter — same rule everywhere).
+    where += await mediaFilterSql({ hasAddress: searchParams.get("has_address"), hasPhoto: searchParams.get("has_photo") }, "c");
     // Duplicates: phone_number is UNIQUE, so duplicates are the same number saved
     // in different formats (+91/0 prefix, spaces). Match on the last 10 digits.
     if (duplicates === "1") {

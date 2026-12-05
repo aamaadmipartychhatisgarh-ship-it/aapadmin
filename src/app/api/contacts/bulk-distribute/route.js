@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isAdmin, normalizeRole, ROLES, scopeFilterSync } from "@/lib/permissions";
@@ -120,7 +121,10 @@ export async function POST(req) {
         where += " AND (c.person_name LIKE ? OR c.phone_number LIKE ?)";
         params.push(`%${body.search}%`, `%${body.search}%`);
       }
-      workerJoin = person.needsWorkerJoin ? "LEFT JOIN workers w ON w.id = c.worker_id" : "";
+      // Photo / Address checkboxes — same rule as the list, so distribution acts on the contacts the list shows.
+      const media = await mediaFilterSql({ hasAddress: body.has_address, hasPhoto: body.has_photo }, "c");
+      where += media;
+      workerJoin = person.needsWorkerJoin || media.includes("w.photo_url") ? "LEFT JOIN workers w ON w.id = c.worker_id" : "";
     }
     // Always applied, explicit selection or not: the calling engine must
     // NEVER assign a Wrong Number contact, `reassign=false` must never pull

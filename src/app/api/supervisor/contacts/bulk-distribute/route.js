@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isSupervisorRole, normalizeRole, ROLES } from "@/lib/permissions";
@@ -94,6 +95,8 @@ export async function POST(req) {
         where += " AND (c.person_name LIKE ? OR c.phone_number LIKE ?)";
         params.push(`%${body.search}%`, `%${body.search}%`);
       }
+      // Photo / Address checkboxes — same rule as the supervisor list.
+      where += await mediaFilterSql({ hasAddress: body.has_address, hasPhoto: body.has_photo }, "c", { verified: false });
       workerJoin = "LEFT JOIN workers w ON w.id = c.worker_id";
     }
     where += await notWrongNumberClause("c");
