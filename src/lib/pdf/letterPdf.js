@@ -3,7 +3,7 @@ import React from "react";
 import zlib from "zlib";
 import path from "path";
 import { existsSync } from "fs";
-import { isRichDoc, textToDoc } from "@/lib/richText";
+import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import {
   normalizeDocument, broomLines, blockStyle, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC,
@@ -264,16 +264,19 @@ function Items({ items }) {
 
 const JUSTIFY = { left: "flex-start", center: "center", right: "flex-end" };
 
-function TitleBadge({ text, st }) {
+// Title heading — its own background / text colour (doc.title_bg / title_color), independent of the table headings.
+function TitleBadge({ text, st, bg = BLUE, color = "#fff" }) {
   const lines = st.align === "center";
   return h(View, { style: { flexDirection: "row", alignItems: "center", justifyContent: JUSTIFY[st.align] || "center", marginTop: 14 } },
-    lines ? h(View, { style: { width: 90, height: 1.2, backgroundColor: BLUE } }) : null,
-    h(View, { style: { backgroundColor: BLUE, borderRadius: 5, paddingHorizontal: 14, paddingVertical: 2, marginHorizontal: lines ? 6 : 0 } },
-      h(Text, { style: ts(st, { color: "#fff" }) }, text)),
-    lines ? h(View, { style: { width: 90, height: 1.2, backgroundColor: BLUE } }) : null);
+    lines ? h(View, { style: { width: 90, height: 1.2, backgroundColor: bg } }) : null,
+    h(View, { style: { backgroundColor: bg, borderRadius: 5, paddingHorizontal: 14, paddingVertical: 2, marginHorizontal: lines ? 6 : 0 } },
+      h(Text, { style: ts(st, { color }) }, text)),
+    lines ? h(View, { style: { width: 90, height: 1.2, backgroundColor: bg } }) : null);
 }
 
-function Table({ doc, page }) {
+// One table of the page (a page can have several). Its heading uses the table's own colours; the heading repeats at the
+// top of every sheet this table continues onto (it is "fixed" inside the table's own box).
+function Table({ doc, table: page }) {
   const cols = page.columns;
   const serialW = 0.9;
   const hs = blockStyle(doc, "table_head"), cs = blockStyle(doc, "table");
@@ -287,9 +290,10 @@ function Table({ doc, page }) {
     isRichDoc(text) || (nowrap && text)
       ? h(View, null, ...richBlocks(isRichDoc(text) ? text : textToDoc(text), cs, { lineHeight: 1.3, avail: cellAvail(flex), nowrapAll: !!nowrap }))
       : h(Text, { style: textStyle }, text === "" || text == null ? "\u00A0" : text));
-  const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: BLUE, borderWidth: 0.8, borderColor: "#111" } },
-    page.serial ? box(serialW, cols.length === 0, "#fff", "s", page.serial_label, ts(hs, { color: "#fff", textAlign: "center" })) : null,
-    ...cols.map((c, i) => box(c.width, i === cols.length - 1, "#fff", i, c.label, ts(hs, { color: "#fff", textAlign: hs.align }))));
+  const hb = page.head_bg || BLUE, hc = page.head_color || "#fff";
+  const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: hb, borderWidth: 0.8, borderColor: "#111" } },
+    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, ts(hs, { color: hc, textAlign: "center" })) : null,
+    ...cols.map((c, i) => box(c.width, i === cols.length - 1, hc, i, c.label, ts(hs, { color: hc, textAlign: hs.align }))));
   // Merged cells span several columns (their width = the columns' widths added up); text wraps inside every cell.
   const rows = page.rows.map((r, ri) => h(View, { key: ri, wrap: false, style: { flexDirection: "row", borderLeftWidth: 0.8, borderRightWidth: 0.8, borderBottomWidth: 0.8, borderColor: "#111", minHeight: 18 } },
     page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), ts(cs, { textAlign: "center", fontWeight: 700 })) : null,
@@ -310,12 +314,14 @@ function PageContent({ doc, page }) {
   const cst = st("copy_to");
   return [
     page.show_ref ? h(View, { key: "ref", style: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 } }, field("Ref. No.", doc.ref_no, "flex-start"), field("Dated", doc.dated, "flex-end")) : null,
-    page.title ? h(TitleBadge, { key: "title", text: page.title, st: st("title") }) : null,
+    page.title ? h(TitleBadge, { key: "title", text: page.title, st: st("title"), bg: doc.title_bg, color: doc.title_color }) : null,
     page.subtitle ? h(Text, { key: "sub", style: ts(st("subtitle"), { textAlign: st("subtitle").align, marginTop: 8 }) }, page.subtitle) : null,
     page.show_to && page.to.trim() ? h(View, { key: "to", style: { marginTop: 14 } }, ...richBlocks(page.to_doc, st("to"), { lineHeight: 1.5 })) : null,
     page.show_subject && page.subject.trim() ? h(View, { key: "subj", style: { marginTop: 10 } }, ...richBlocks(page.subject_doc, st("subject"), { lineHeight: 1.4, prefix: "विषय : " })) : null,
-    page.show_body && page.body.trim() ? h(View, { key: "body", style: { marginTop: 12 } }, ...richBlocks(page.body_doc, body, { lineHeight: 1.6 })) : null,
-    page.show_table && page.columns.length ? h(Table, { key: "table", doc, page }) : null,
+    // Content blocks in order: text and tables, any number, exactly as arranged in the editor.
+    ...(page.flow || []).map((b, i) => (b.type === "table"
+      ? (b.columns.length ? h(Table, { key: `f${i}`, doc, table: b }) : null)
+      : docToText(b.doc).trim() ? h(View, { key: `f${i}`, style: { marginTop: 12 } }, ...richBlocks(b.doc, body, { lineHeight: 1.6 })) : null)),
     page.show_signature ? h(Signatures, { key: "sig", doc }) : null,
     page.show_copy_to && copy.length ? h(View, { key: "copy", wrap: false, style: { marginTop: 18 } },
       h(Text, { style: ts(cst, { fontSize: cst.size + 1, fontWeight: 700, textAlign: cst.align }) }, doc.copy_to_label),

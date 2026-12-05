@@ -6,7 +6,7 @@
 // Ref./Dated line, signature and copy-to. Every page is printed on the letterhead. The "templates" are ready-made starting
 // points; every block can be switched on/off and edited, so any other form can be built from the same editor.
 
-import { toDoc, docToText, isRichDoc, normalizeRichDoc } from "@/lib/richText";
+import { toDoc, docToText, isRichDoc, normalizeRichDoc, textToDoc } from "@/lib/richText";
 
 export const DEFAULT_LETTERHEAD = {
   party_name: "Aam Aadmi Party",
@@ -111,18 +111,32 @@ const today = () => {
 };
 
 // Keys that belong to a PAGE (everything else is document-wide).
-export const PAGE_KEYS = ["show_ref", "title", "subtitle", "show_to", "to", "show_subject", "subject", "show_body", "body",
-  "show_table", "serial", "serial_label", "columns", "rows", "merges", "show_signature", "show_copy_to", "items",
-  "to_doc", "subject_doc", "body_doc", "cell_bg", "cell_nowrap"];
+export const PAGE_KEYS = ["show_ref", "title", "subtitle", "show_to", "to", "show_subject", "subject", "show_signature",
+  "show_copy_to", "items", "to_doc", "subject_doc", "flow"];
+
+// CONTENT BLOCKS — after the heading (Ref., title, To, Subject) every page has a FLOW: text blocks and tables in any order
+// and any number (table, text, table, text…). Each table is independent: columns, rows, merges, cell colours, wrap,
+// heading colours.
+export const TABLE_HEAD_BG = "#0B3A9A";
+const bid = () => Math.random().toString(36).slice(2, 10);
+export const newTextBlock = (doc = null) => ({ id: bid(), type: "text", doc: doc || { type: "doc", content: [{ type: "paragraph" }] } });
+export const newTable = (over = {}) => {
+  const columns = over.columns || [{ label: "नाम", width: 3 }, { label: "पद नाम", width: 2 }, { label: "विधानसभा", width: 2 }];
+  const n = over.rowsCount || 5;
+  return {
+    id: bid(), type: "table", serial: true, serial_label: "क्रम संख्या", columns,
+    rows: Array.from({ length: n }, () => columns.map(() => "")), merges: [], cell_bg: {}, cell_nowrap: {},
+    head_bg: TABLE_HEAD_BG, head_color: "#ffffff",
+    ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== "rowsCount")),
+  };
+};
 
 export const blankPage = (over = {}) => ({
   show_ref: false, title: "", subtitle: "",
-  show_to: false, to: "", show_subject: false, subject: "", show_body: true, body: "",
-  show_table: false, serial: true, serial_label: "क्रम संख्या", columns: [], rows: [], merges: [],
+  show_to: false, to: "", show_subject: false, subject: "",
+  flow: [newTextBlock()],
   show_signature: false, show_copy_to: false,
   items: [],                    // photos / shapes placed anywhere on the page
-  cell_bg: {},                  // table cell background colours: { "row:col": "#rrggbb" }
-  cell_nowrap: {},              // table cells with Wrap text OFF (one line, shrunk to fit): { "row:col": true }
   ...over,
 });
 
@@ -144,9 +158,10 @@ const baseDoc = () => ({
   copy_to: ["Hon'ble National Convenor, Aam Aadmi Party.", "National Secretary, Aam Aadmi Party."],
   font: "noto",
   styles: {},
+  title_bg: TABLE_HEAD_BG,     // Title heading (blue badge) background
+  title_color: "#ffffff",      // and its text colour
 });
-const firstPage = (over) => blankPage({ show_ref: true, show_body: false, show_signature: true, show_copy_to: true, ...over });
-const emptyRows = (n, cols) => Array.from({ length: n }, () => Array.from({ length: cols }, () => ""));
+const firstPage = (over) => blankPage({ show_ref: true, show_signature: true, show_copy_to: true, ...over });
 
 export const TEMPLATES = [
   {
@@ -155,9 +170,7 @@ export const TEMPLATES = [
     make: () => ({ ...baseDoc(), pages: [firstPage({
       title: "घोषणा",
       subtitle: "आम आदमी पार्टी के निम्नलिखित पदाधिकारियों की घोषणा करती है",
-      show_table: true,
-      columns: [{ label: "नाम", width: 3 }, { label: "पद नाम", width: 2 }, { label: "विधानसभा", width: 2 }],
-      rows: emptyRows(10, 3),
+      flow: [newTable({ rowsCount: 10 })],
     })] }),
   },
   {
@@ -166,7 +179,7 @@ export const TEMPLATES = [
     make: () => ({ ...baseDoc(), pages: [firstPage({
       show_to: true, to: "प्रति,\nश्रीमान ________\n________",
       show_subject: true, subject: "",
-      show_body: true, body: "महोदय,\n\n",
+      flow: [newTextBlock(textToDoc("महोदय,\n\n"))],
     })] }),
   },
   {
@@ -175,16 +188,15 @@ export const TEMPLATES = [
     make: () => ({ ...baseDoc(), pages: [firstPage({
       title: "नियुक्ति पत्र",
       show_to: true, to: "प्रति,\nश्री/श्रीमती ________\n________ विधानसभा",
-      show_body: true,
-      body: "आम आदमी पार्टी आपको ________ विधानसभा के ________ पद पर तत्काल प्रभाव से नियुक्त करती है।\n\nहमें विश्वास है कि आप पार्टी की नीतियों एवं सिद्धांतों के अनुरूप संगठन को मजबूत करने में अपना पूर्ण योगदान देंगे।\n\nशुभकामनाओं सहित,",
+      flow: [newTextBlock(textToDoc("आम आदमी पार्टी आपको ________ विधानसभा के ________ पद पर तत्काल प्रभाव से नियुक्त करती है।\n\nहमें विश्वास है कि आप पार्टी की नीतियों एवं सिद्धांतों के अनुरूप संगठन को मजबूत करने में अपना पूर्ण योगदान देंगे।\n\nशुभकामनाओं सहित,"))],
     })] }),
   },
   {
     key: "notice",
     label: "Notice (सूचना)",
     make: () => ({ ...baseDoc(), pages: [firstPage({
-      title: "सूचना", show_body: true,
-      body: "सभी पदाधिकारियों एवं कार्यकर्ताओं को सूचित किया जाता है कि ________\n\n",
+      title: "सूचना",
+      flow: [newTextBlock(textToDoc("सभी पदाधिकारियों एवं कार्यकर्ताओं को सूचित किया जाता है कि ________\n\n"))],
     })] }),
   },
   {
@@ -199,39 +211,63 @@ export function newDocument(templateKey = "announcement", letterhead = null) {
   return normalizeDocument({ template: t.key, letterhead: normalizeLetterhead(letterhead), ...t.make() });
 }
 
+const cellMap = (obj, nRows, nCols, ok) => {
+  const out = {};
+  if (obj && typeof obj === "object") {
+    for (const [k, v] of Object.entries(obj)) {
+      const m = /^(\d+):(\d+)$/.exec(k);
+      if (m && Number(m[1]) < nRows && Number(m[2]) < nCols && ok(v)) out[k] = v === true ? true : String(v).toLowerCase();
+    }
+  }
+  return out;
+};
+export function normalizeTable(t) {
+  const columns = Array.isArray(t?.columns) ? t.columns.slice(0, 20).map((c) => ({ label: String(c?.label ?? ""), width: Math.max(1, Math.min(10, Number(c?.width) || 1)) })) : [];
+  const rows = (Array.isArray(t?.rows) ? t.rows.slice(0, 300) : []).map((r) => columns.map((_, i) => {
+    const v = Array.isArray(r) ? r[i] : "";
+    return isRichDoc(v) ? normalizeRichDoc(v, FONT_FAMILY_KEYS) : String(v ?? "");   // plain text, or a rich doc once formatted
+  }));
+  return {
+    id: String(t?.id || bid()).slice(0, 20), type: "table",
+    serial: t?.serial !== false, serial_label: String(t?.serial_label ?? "क्रम संख्या"),
+    columns, rows,
+    merges: normalizeMerges(t?.merges, rows.length, columns.length),
+    cell_bg: cellMap(t?.cell_bg, rows.length, columns.length, isHexColor),
+    cell_nowrap: cellMap(t?.cell_nowrap, rows.length, columns.length, (v) => v === true),
+    head_bg: isHexColor(t?.head_bg) ? t.head_bg.toLowerCase() : TABLE_HEAD_BG.toLowerCase(),
+    head_color: isHexColor(t?.head_color) ? t.head_color.toLowerCase() : "#ffffff",
+  };
+}
+function normalizeBlock(b) {
+  if (b?.type === "table") return normalizeTable(b);
+  if (b?.type === "text") return { id: String(b.id || bid()).slice(0, 20), type: "text", doc: toDoc(b.doc, FONT_FAMILY_KEYS) };
+  return null;
+}
+
 function normalizePage(src) {
   const p = blankPage();
   for (const k of PAGE_KEYS) if (src && k in src) p[k] = src[k];
-  p.columns = Array.isArray(p.columns) ? p.columns.map((c) => ({ label: String(c?.label ?? ""), width: Math.max(1, Math.min(10, Number(c?.width) || 1)) })) : [];
-  p.rows = Array.isArray(p.rows) ? p.rows.map((r) => p.columns.map((_, i) => ((Array.isArray(r) ? r[i] : "") ?? ""))) : [];
-  for (const k of ["title", "subtitle", "to", "subject", "body", "serial_label"]) p[k] = String(p[k] ?? "");
-  for (const k of ["show_ref", "show_to", "show_subject", "show_body", "show_table", "serial", "show_signature", "show_copy_to"]) p[k] = !!p[k];
-  // Rich text (To / Subject / Body): stored as rich docs; plain text from older saves is converted. The plain strings are
-  // kept in step (used for the saved-list title and search).
-  for (const k of ["to", "subject", "body"]) {
+  for (const k of ["title", "subtitle", "to", "subject"]) p[k] = String(p[k] ?? "");
+  for (const k of ["show_ref", "show_to", "show_subject", "show_signature", "show_copy_to"]) p[k] = !!p[k];
+  // Rich text (To / Subject): stored as rich docs; plain text from older saves is converted. The plain strings are kept in
+  // step (used for the saved-list title and search).
+  for (const k of ["to", "subject"]) {
     const d = src && isRichDoc(src[`${k}_doc`]) ? normalizeRichDoc(src[`${k}_doc`], FONT_FAMILY_KEYS) : toDoc(p[k], FONT_FAMILY_KEYS);
     p[`${k}_doc`] = d;
     p[k] = docToText(d);
   }
-  // Table cells: plain text, or a rich doc once a cell has been formatted.
-  p.rows = p.rows.map((r) => r.map((v) => (isRichDoc(v) ? normalizeRichDoc(v, FONT_FAMILY_KEYS) : String(v ?? ""))));
-  const bg = {};
-  if (src?.cell_bg && typeof src.cell_bg === "object") {
-    for (const [k, v] of Object.entries(src.cell_bg)) {
-      const m = /^(\d+):(\d+)$/.exec(k);
-      if (m && Number(m[1]) < p.rows.length && Number(m[2]) < p.columns.length && isHexColor(v)) bg[k] = v.toLowerCase();
+  // Content blocks. Documents from before multiple tables had ONE body text and ONE table (body above the table).
+  if (Array.isArray(src?.flow)) {
+    p.flow = src.flow.slice(0, 40).map(normalizeBlock).filter(Boolean);
+  } else {
+    const flow = [];
+    const hadBody = src?.show_body !== undefined ? !!src.show_body : true;
+    if (hadBody) flow.push(newTextBlock(src && isRichDoc(src.body_doc) ? normalizeRichDoc(src.body_doc, FONT_FAMILY_KEYS) : textToDoc(src?.body ?? "")));
+    if (src?.show_table && Array.isArray(src.columns) && src.columns.length) {
+      flow.push(normalizeTable({ serial: src.serial, serial_label: src.serial_label, columns: src.columns, rows: src.rows, merges: src.merges, cell_bg: src.cell_bg, cell_nowrap: src.cell_nowrap }));
     }
+    p.flow = flow;
   }
-  p.cell_bg = bg;
-  const nw = {};
-  if (src?.cell_nowrap && typeof src.cell_nowrap === "object") {
-    for (const [k, v] of Object.entries(src.cell_nowrap)) {
-      const m = /^(\d+):(\d+)$/.exec(k);
-      if (m && v === true && Number(m[1]) < p.rows.length && Number(m[2]) < p.columns.length) nw[k] = true;
-    }
-  }
-  p.cell_nowrap = nw;
-  p.merges = normalizeMerges(p.merges, p.rows.length, p.columns.length);
   p.items = Array.isArray(p.items) ? p.items.slice(0, 60).map(normalizeItem).filter(Boolean) : [];
   return p;
 }
@@ -334,6 +370,8 @@ export function normalizeDocument(d) {
   };
   out.signature_img = ""; out.signatory_name = ""; out.signatory_designation = "";
   out.font = FONTS.some((f) => f.key === out.font) ? out.font : "noto";
+  out.title_bg = isHexColor(out.title_bg) ? out.title_bg.toLowerCase() : TABLE_HEAD_BG.toLowerCase();
+  out.title_color = isHexColor(out.title_color) ? out.title_color.toLowerCase() : "#ffffff";
   const styles = {};
   const srcStyles = src.styles && typeof src.styles === "object" ? src.styles : {};
   for (const k of Object.keys(DEFAULT_STYLES)) {

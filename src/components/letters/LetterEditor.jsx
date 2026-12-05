@@ -11,7 +11,7 @@ import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichTex
 import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
-  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature,
+  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, newTable, newTextBlock, TABLE_HEAD_BG,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 
@@ -217,7 +217,7 @@ function ItemsLayer({ items, scale, selId, onSelect, onChange }) {
 }
 
 // One A4 page preview (PDF points = CSS px, scaled to the available width).
-function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPage, setCell, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor }) {
+function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPage, setCell, setBlock, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor, onBlock, selTableId, onSelectTable }) {
   const isActive = (key, r, c) => !!active && active.page === index && active.key === key && (key !== "cell" || (active.r === r && active.c === c));
   const field = (key) => ({ active: isActive(key), onActivate: () => { onSelect(); setActive({ page: index, key }); }, onEditor });
   const pageRef = useRef(null);
@@ -227,9 +227,6 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
   const hm = headerMetrics(lh);
   const st = (k) => blockStyle(doc, k);
   const base = fontFamilyName(doc.font);
-  const cols = page.columns;
-  const totalW = (page.serial ? 0.9 : 0) + cols.reduce((s, c) => s + c.width, 0) || 1;
-  const pct = (w) => `${(w / totalW) * 100}%`;
   const copy = doc.copy_to.filter((x) => x.trim());
   const title = st("title"), sub = st("subtitle"), to = st("to"), subj = st("subject"), body = st("body"), th = st("table_head"), td = st("table"), sig = st("signature"), cp = st("copy_to");
   const titleJustify = { left: "flex-start", center: "center", right: "flex-end" }[title.align] || "center";
@@ -255,11 +252,11 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
             )}
             {page.title !== "" && (
               <div className="flex items-center" style={{ marginTop: 14, justifyContent: titleJustify }}>
-                {title.align === "center" && <span style={{ width: 90, height: 1.2, background: BLUE }} />}
-                <span style={{ background: BLUE, borderRadius: 5, padding: "2px 14px", margin: title.align === "center" ? "0 6px" : 0 }}>
-                  <Inline value={page.title} onChange={(v) => setPage({ title: v })} className="text-white text-center" style={css(title, { width: Math.max(60, page.title.length * title.size * 0.75) })} testId={`pv-title-${index}`} />
+                {title.align === "center" && <span style={{ width: 90, height: 1.2, background: doc.title_bg }} />}
+                <span style={{ background: doc.title_bg, borderRadius: 5, padding: "2px 14px", margin: title.align === "center" ? "0 6px" : 0 }} data-testid={`pv-title-badge-${index}`}>
+                  <Inline value={page.title} onChange={(v) => setPage({ title: v })} className="text-center" style={css(title, { width: Math.max(60, page.title.length * title.size * 0.75), color: doc.title_color })} testId={`pv-title-${index}`} />
                 </span>
-                {title.align === "center" && <span style={{ width: 90, height: 1.2, background: BLUE }} />}
+                {title.align === "center" && <span style={{ width: 90, height: 1.2, background: doc.title_bg }} />}
               </div>
             )}
             {page.subtitle !== "" && <Inline value={page.subtitle} onChange={(v) => setPage({ subtitle: v })} className="block w-full" style={css(sub, { marginTop: 8, textAlign: sub.align })} testId={`pv-subtitle-${index}`} />}
@@ -267,37 +264,84 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
               testId={`pv-to-${index}`} emptyHint="Click here to write the address (To)…" placeholder="To…" />}
             {page.show_subject && <RichField {...field("subject")} doc={page.subject_doc} onChange={(d) => setPage({ subject_doc: d })} style={css(subj, { marginTop: 10 })} align={subj.align} lineHeight={1.4}
               prefix="विषय : " testId={`pv-subject-${index}`} emptyHint="Click here to write the subject…" placeholder="Subject…" />}
-            {page.show_body && <RichField {...field("body")} doc={page.body_doc} onChange={(d) => setPage({ body_doc: d })} style={css(body, { marginTop: 12 })} align={body.align} lineHeight={1.6}
-              testId={`pv-body-${index}`} emptyHint="Click here to write the letter text…" placeholder="Write here…" />}
-            {page.show_table && cols.length > 0 && (
-              <table style={{ marginTop: 14, width: "calc(100% - 16px)", marginLeft: 8, borderCollapse: "collapse", tableLayout: "fixed" }} data-testid={`pv-table-${index}`}>
-                <thead>
-                  <tr style={{ background: BLUE, color: "#fff" }}>
-                    {page.serial && <th style={css(th, { width: pct(0.9), border: "0.8px solid #111", padding: "3px 4px", textAlign: "center" })}>{page.serial_label}</th>}
-                    {cols.map((c, i) => <th key={i} style={css(th, { width: pct(c.width), border: "0.8px solid #111", padding: "3px 4px", textAlign: th.align })}>{c.label}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {page.rows.map((r, ri) => (
-                    <tr key={ri} style={{ height: 18 }}>
-                      {page.serial && <td style={css(td, { border: "0.8px solid #111", textAlign: "center", fontWeight: 700 })}>{ri + 1}</td>}
-                      {rowCells(page.merges, ri, cols.length).map(({ c, n }) => {
-                        const inSel = cellSel && cellSel.page === index && cellSel.r === ri && c >= cellSel.c1 && c + n - 1 <= cellSel.c2;
-                        return (
-                          <td key={c} colSpan={n} data-testid={`pv-td-${index}-${ri}-${c}`} data-span={n}
-                            onMouseDown={(e) => onCell(ri, c, n, e.shiftKey)}
-                            style={{ border: "0.8px solid #111", padding: 0, verticalAlign: "top", background: page.cell_bg[`${ri}:${c}`] || undefined, boxShadow: inSel ? "inset 0 0 0 2px rgba(22,79,163,0.55)" : undefined }}>
-                            <RichField active={isActive("cell", ri, c)} onActivate={() => { onSelect(); setActive({ page: index, key: "cell", r: ri, c }); }} onEditor={onEditor}
-                              doc={r[c] || ""} onChange={(d) => setCell(ri, c, d)} style={css(td, { padding: "2px 4px", minHeight: td.size + 8 })} align={td.align} lineHeight={1.3}
-                              nowrapAll={!!page.cell_nowrap[`${ri}:${c}`]}
-                              testId={`pv-cell-${index}-${ri}-${c}`} />
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            {/* Content blocks — text and tables in order (any number of each). */}
+            {(() => {
+              let tNo = 0, xNo = 0;
+              return page.flow.map((b, k) => {
+                const isTable = b.type === "table";
+                const no = isTable ? tNo++ : xNo++;
+                const blockSel = isTable ? selTableId === b.id && selected : !!active && active.page === index && active.key === "flow" && active.t === b.id;
+                const controls = (
+                  <div className="absolute -top-3 right-0 z-20 hidden group-hover:flex items-center gap-0.5 bg-white border border-gray-200 rounded-md shadow-sm px-0.5 text-[10px] font-semibold text-gray-600"
+                    style={blockSel ? { display: "flex" } : undefined} onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }} data-testid={`pv-block-controls-${index}-${k}`}>
+                    <span className="px-1 text-gray-400">{isTable ? `Table ${no + 1}` : `Text ${no + 1}`}</span>
+                    <button type="button" title="Move up" disabled={k === 0} onClick={() => onBlock("up", b.id)} className="px-1 hover:text-[#164FA3] disabled:opacity-30">↑</button>
+                    <button type="button" title="Move down" disabled={k === page.flow.length - 1} onClick={() => onBlock("down", b.id)} className="px-1 hover:text-[#164FA3] disabled:opacity-30">↓</button>
+                    <button type="button" title="Add text below" onClick={() => onBlock("addText", b.id)} className="px-1 hover:text-[#164FA3]" data-testid={`pv-add-text-${index}-${k}`}>+ Text</button>
+                    <button type="button" title="Add table below" onClick={() => onBlock("addTable", b.id)} className="px-1 hover:text-[#164FA3]" data-testid={`pv-add-table-${index}-${k}`}>+ Table</button>
+                    <button type="button" title="Delete this block" onClick={() => onBlock("delete", b.id)} className="px-1 text-red-500 hover:text-red-700" data-testid={`pv-del-block-${index}-${k}`}>✕</button>
+                  </div>
+                );
+                if (!isTable) {
+                  const tid = no === 0 ? `pv-body-${index}` : `pv-text-${index}-${no}`;
+                  return (
+                    <div key={b.id} className="relative group" style={{ marginTop: 12 }} data-testid={`pv-block-${index}-${k}`} data-type="text">
+                      {controls}
+                      <RichField active={!!active && active.page === index && active.key === "flow" && active.t === b.id}
+                        onActivate={() => { onSelect(); setActive({ page: index, key: "flow", t: b.id }); }} onEditor={onEditor}
+                        doc={b.doc} onChange={(d) => setBlock(b.id, { doc: d })} style={css(body)} align={body.align} lineHeight={1.6}
+                        testId={tid} emptyHint="Click here to write text…" placeholder="Write here…" />
+                    </div>
+                  );
+                }
+                const cols = b.columns;
+                const totalW = (b.serial ? 0.9 : 0) + cols.reduce((sum, c) => sum + c.width, 0) || 1;
+                const pct = (w) => `${(w / totalW) * 100}%`;
+                const sfx = no === 0 ? "" : `t${no}-`;
+                return (
+                  <div key={b.id} className="relative group" style={{ marginTop: 14 }} data-testid={`pv-block-${index}-${k}`} data-type="table"
+                    onMouseDown={() => onSelectTable(b.id)}>
+                    {controls}
+                    {cols.length === 0 ? <div className="text-[10px] text-gray-400 border border-dashed border-gray-300 p-2 text-center">Empty table — add columns in the Table section</div> : (
+                    <table style={{ width: "calc(100% - 16px)", marginLeft: 8, borderCollapse: "collapse", tableLayout: "fixed", outline: blockSel ? "2px solid rgba(22,79,163,0.35)" : "none", outlineOffset: 2 }}
+                      data-testid={no === 0 ? `pv-table-${index}` : `pv-table-${index}-t${no}`}>
+                      <thead>
+                        <tr style={{ background: b.head_bg, color: b.head_color }} data-testid={`pv-thead-${index}-${no}`}>
+                          {b.serial && <th style={css(th, { width: pct(0.9), border: "0.8px solid #111", padding: "3px 4px", textAlign: "center", color: b.head_color })}>{b.serial_label}</th>}
+                          {cols.map((c, i) => <th key={i} style={css(th, { width: pct(c.width), border: "0.8px solid #111", padding: "3px 4px", textAlign: th.align, color: b.head_color })}>{c.label}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {b.rows.map((r, ri) => (
+                          <tr key={ri} style={{ height: 18 }}>
+                            {b.serial && <td style={css(td, { border: "0.8px solid #111", textAlign: "center", fontWeight: 700 })}>{ri + 1}</td>}
+                            {rowCells(b.merges, ri, cols.length).map(({ c, n }) => {
+                              const inSel = cellSel && cellSel.page === index && cellSel.t === b.id && cellSel.r === ri && c >= cellSel.c1 && c + n - 1 <= cellSel.c2;
+                              const act = !!active && active.page === index && active.key === "cell" && active.t === b.id && active.r === ri && active.c === c;
+                              return (
+                                <td key={c} colSpan={n} data-testid={`pv-td-${index}-${sfx}${ri}-${c}`} data-span={n}
+                                  onMouseDown={(e) => onCell(b.id, ri, c, n, e.shiftKey)}
+                                  style={{ border: "0.8px solid #111", padding: 0, verticalAlign: "top", background: b.cell_bg[`${ri}:${c}`] || undefined, boxShadow: inSel ? "inset 0 0 0 2px rgba(22,79,163,0.55)" : undefined }}>
+                                  <RichField active={act} onActivate={() => { onSelect(); setActive({ page: index, key: "cell", t: b.id, r: ri, c }); }} onEditor={onEditor}
+                                    doc={r[c] || ""} onChange={(d) => setCell(b.id, ri, c, d)} style={css(td, { padding: "2px 4px", minHeight: td.size + 8 })} align={td.align} lineHeight={1.3}
+                                    nowrapAll={!!b.cell_nowrap[`${ri}:${c}`]}
+                                    testId={`pv-cell-${index}-${sfx}${ri}-${c}`} />
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>)}
+                  </div>
+                );
+              });
+            })()}
+            {page.flow.length === 0 && (
+              <div className="mt-4 flex gap-2 justify-center" onMouseDown={(e) => e.stopPropagation()}>
+                <button type="button" onClick={() => onBlock("addText", null)} className="h-8 px-3 rounded-md border border-dashed border-gray-300 text-xs text-gray-500 hover:text-[#164FA3]">+ Add text</button>
+                <button type="button" onClick={() => onBlock("addTable", null)} className="h-8 px-3 rounded-md border border-dashed border-gray-300 text-xs text-gray-500 hover:text-[#164FA3]">+ Add table</button>
+              </div>
             )}
             {page.show_signature && doc.signatures.length > 0 && (() => {
               const L = doc.sig_layout;
@@ -433,6 +477,7 @@ export default function LetterEditor() {
   const [err, setErr] = useState("");
   const [open, setOpen] = useState({ pages: true, doc: true, table: true, text: false, items: false, style: false, sign: false, copy: false, lh: false });
   const [picker, setPicker] = useState(false);
+  const [selTable, setSelTable] = useState(null);   // selected table (id) — the Table section edits it
   const [cellSel, setCellSel] = useState(null);     // { page, r, c1, c2 } — table cells chosen for merging
   const [selItem, setSelItem] = useState(null);     // selected photo / shape id
   const [ready, setReady] = useState(null);         // last exported PDF: { url, name, kb } — Download / Open buttons
@@ -455,7 +500,9 @@ export default function LetterEditor() {
   const set = (patch) => { setDoc((d) => ({ ...d, ...patch })); setDirty(true); };
   const setPageAt = (i, patch) => { setDoc((d) => ({ ...d, pages: d.pages.map((p, j) => (j === i ? { ...p, ...patch } : p)) })); setDirty(true); };
   const setPage = (patch) => setPageAt(pageIdx, patch);
-  const setCellAt = (i, ri, ci, v) => { setDoc((d) => ({ ...d, pages: d.pages.map((p, j) => (j === i ? { ...p, rows: p.rows.map((r, k) => (k === ri ? r.map((x, l) => (l === ci ? v : x)) : r)) } : p)) })); setDirty(true); };
+  // Content blocks (text / tables) of a page, by block id.
+  const setBlockAt = (i, id, patch) => { setDoc((d) => ({ ...d, pages: d.pages.map((p, j) => (j === i ? { ...p, flow: p.flow.map((b) => (b.id === id ? { ...b, ...patch } : b)) } : p)) })); setDirty(true); };
+  const setCellAt = (i, t, ri, ci, v) => { setDoc((d) => ({ ...d, pages: d.pages.map((p, j) => (j === i ? { ...p, flow: p.flow.map((b) => (b.id === t ? { ...b, rows: b.rows.map((r, k) => (k === ri ? r.map((x, l) => (l === ci ? v : x)) : r)) } : b)) } : p)) })); setDirty(true); };
   const setLh = (patch) => { setDoc((d) => ({ ...d, letterhead: { ...d.letterhead, ...patch } })); setDirty(true); };
   const setStyle = (key, patch) => { setDoc((d) => ({ ...d, styles: { ...d.styles, [key]: { ...(d.styles[key] || {}), ...patch } } })); setDirty(true); };
   const flash = (m) => { setMsg(m); setErr(""); setTimeout(() => setMsg(""), 3500); };
@@ -558,9 +605,8 @@ export default function LetterEditor() {
   // Pages
   function addPage(kind) {
     const np = kind === "table"
-      ? blankPage({ show_body: false, show_table: true, columns: page.columns.length ? page.columns.map((c) => ({ ...c })) : [{ label: "नाम", width: 3 }, { label: "पद नाम", width: 2 }], serial: page.serial, serial_label: page.serial_label })
+      ? blankPage({ flow: [newTable({ rowsCount: 10, ...(T.columns.length ? { columns: T.columns.map((c) => ({ ...c })), serial: T.serial, serial_label: T.serial_label, head_bg: T.head_bg, head_color: T.head_color } : {}) })] })
       : blankPage();
-    if (np.show_table) np.rows = Array.from({ length: 10 }, () => np.columns.map(() => ""));
     setDoc((d) => ({ ...d, pages: [...d.pages.slice(0, pageIdx + 1), np, ...d.pages.slice(pageIdx + 1)] }));
     setPi(pageIdx + 1); setDirty(true);
     flash(`Page ${pageIdx + 2} added.`);
@@ -582,58 +628,85 @@ export default function LetterEditor() {
     setPi(j); setDirty(true);
   }
 
-  // Table editing (selected page)
-  const addColumn = () => setPage({ columns: [...page.columns, { label: "New column", width: 2 }], rows: page.rows.map((r) => [...r, ""]) });
+  // Table editing — the SELECTED table of the selected page (a page can have several tables).
+  const tables = page.flow.filter((b) => b.type === "table");
+  const tbl = tables.find((t) => t.id === selTable) || tables[0] || null;
+  const T = tbl || { columns: [], rows: [], merges: [], cell_bg: {}, cell_nowrap: {}, serial: true, serial_label: "क्रम संख्या", head_bg: TABLE_HEAD_BG, head_color: "#ffffff" };
+  const setTable = (patch) => { if (tbl) setBlockAt(pageIdx, tbl.id, patch); };
+  // Add / move / delete content blocks (text, tables) on a page — from the page preview or the Content section.
+  function blockAction(pageI, action, id) {
+    const pg = doc.pages[pageI]; if (!pg) return;
+    const flow = [...pg.flow];
+    const at = id ? flow.findIndex((b) => b.id === id) : flow.length - 1;
+    if (action === "up" || action === "down") {
+      const j = at + (action === "up" ? -1 : 1);
+      if (at < 0 || j < 0 || j >= flow.length) return;
+      [flow[at], flow[j]] = [flow[j], flow[at]];
+    } else if (action === "delete") {
+      const b = flow[at]; if (!b) return;
+      const hasContent = b.type === "table" ? b.rows.some((r) => r.some((x) => docToText(x).trim())) : !!docToText(b.doc).trim();
+      if (hasContent && !window.confirm(`Delete this ${b.type === "table" ? "table" : "text block"} and its content?`)) return;
+      flow.splice(at, 1);
+    } else if (action === "addText" || action === "addTable") {
+      const nb = action === "addText" ? newTextBlock() : newTable({ rowsCount: 5, head_bg: T.head_bg, head_color: T.head_color });
+      flow.splice(at + 1, 0, nb);
+      if (nb.type === "table") { setSelTable(nb.id); setOpen((o) => ({ ...o, table: true })); }
+      else setActive({ page: pageI, key: "flow", t: nb.id });
+    }
+    setPageAt(pageI, { flow }); setPi(pageI);
+  }
+  const addColumn = () => setTable({ columns: [...T.columns, { label: "New column", width: 2 }], rows: T.rows.map((r) => [...r, ""]) });
   const removeColumn = (i) => {
-    const merges = page.merges.map((m) => (i < m.c ? { ...m, c: m.c - 1 } : i < m.c + m.n ? { ...m, n: m.n - 1 } : m));
-    const columns = page.columns.filter((_, j) => j !== i);
-    setPage({ columns, rows: page.rows.map((r) => r.filter((_, j) => j !== i)), merges: normalizeMerges(merges, page.rows.length, columns.length) });
+    const merges = T.merges.map((m) => (i < m.c ? { ...m, c: m.c - 1 } : i < m.c + m.n ? { ...m, n: m.n - 1 } : m));
+    const columns = T.columns.filter((_, j) => j !== i);
+    setTable({ columns, rows: T.rows.map((r) => r.filter((_, j) => j !== i)), merges: normalizeMerges(merges, T.rows.length, columns.length) });
   };
   const moveColumn = (i, dir) => {
-    const j = i + dir; if (j < 0 || j >= page.columns.length) return;
+    const j = i + dir; if (j < 0 || j >= T.columns.length) return;
     const sw = (a) => { const b = [...a]; [b[i], b[j]] = [b[j], b[i]]; return b; };
     const touches = (m) => (i >= m.c && i < m.c + m.n) || (j >= m.c && j < m.c + m.n);
-    setPage({ columns: sw(page.columns), rows: page.rows.map(sw), merges: page.merges.filter((m) => !touches(m)) });
+    setTable({ columns: sw(T.columns), rows: T.rows.map(sw), merges: T.merges.filter((m) => !touches(m)) });
   };
   // Merge: click a cell, Shift+click another cell in the same row (or pick Row / From / To below).
-  const onCell = (pageI, r, c, n, extend) => {
-    setCellSel((cur) => (extend && cur && cur.page === pageI && cur.r === r
+  const onCell = (pageI, t, r, c, n, extend) => {
+    setSelTable(t);
+    setCellSel((cur) => (extend && cur && cur.page === pageI && cur.t === t && cur.r === r
       ? { ...cur, c1: Math.min(cur.c1, c), c2: Math.max(cur.c2, c + n - 1) }
-      : { page: pageI, r, c1: c, c2: c + n - 1 }));
+      : { page: pageI, t, r, c1: c, c2: c + n - 1 }));
   };
-  const sel = cellSel && cellSel.page === pageIdx && cellSel.r < page.rows.length ? cellSel : null;
+  const sel = tbl && cellSel && cellSel.page === pageIdx && cellSel.t === tbl.id && cellSel.r < T.rows.length ? cellSel : null;
   function mergeCells(r, c1, c2) {
     if (c2 <= c1) { setErr("Choose at least two cells in the same row to merge."); return; }
-    const keep = page.merges.filter((m) => m.r !== r || m.c + m.n - 1 < c1 || m.c > c2);
-    const lo = Math.min(c1, ...page.merges.filter((m) => m.r === r && !keep.includes(m)).map((m) => m.c));
-    const hi = Math.max(c2, ...page.merges.filter((m) => m.r === r && !keep.includes(m)).map((m) => m.c + m.n - 1));
-    const rows = page.rows.map((row, i) => {
+    const keep = T.merges.filter((m) => m.r !== r || m.c + m.n - 1 < c1 || m.c > c2);
+    const lo = Math.min(c1, ...T.merges.filter((m) => m.r === r && !keep.includes(m)).map((m) => m.c));
+    const hi = Math.max(c2, ...T.merges.filter((m) => m.r === r && !keep.includes(m)).map((m) => m.c + m.n - 1));
+    const rows = T.rows.map((row, i) => {
       if (i !== r) return row;
       const text = row.slice(lo, hi + 1).map((x) => docToText(x).trim()).filter(Boolean).join(" ");
       return row.map((x, k) => (k === lo ? text : k > lo && k <= hi ? "" : x));
     });
-    setPage({ rows, merges: normalizeMerges([...keep, { r, c: lo, n: hi - lo + 1 }], rows.length, page.columns.length) });
-    setCellSel({ page: pageIdx, r, c1: lo, c2: hi });
+    setTable({ rows, merges: normalizeMerges([...keep, { r, c: lo, n: hi - lo + 1 }], rows.length, T.columns.length) });
+    setCellSel({ page: pageIdx, t: tbl.id, r, c1: lo, c2: hi });
     flash(`Merged row ${r + 1}, columns ${lo + 1}–${hi + 1}.`);
   }
   function unmergeCells(r, c1, c2) {
-    const merges = page.merges.filter((m) => m.r !== r || m.c + m.n - 1 < c1 || m.c > c2);
-    if (merges.length === page.merges.length) { setErr("No merged cells in that selection."); return; }
-    setPage({ merges }); flash("Cells unmerged.");
+    const merges = T.merges.filter((m) => m.r !== r || m.c + m.n - 1 < c1 || m.c > c2);
+    if (merges.length === T.merges.length) { setErr("No merged cells in that selection."); return; }
+    setTable({ merges }); flash("Cells unmerged.");
   }
-  const setColumn = (i, patch) => setPage({ columns: page.columns.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const setColumn = (i, patch) => setTable({ columns: T.columns.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const setRowCount = (n) => {
     const count = Math.max(0, Math.min(200, Number(n) || 0));
-    const rows = page.rows.slice(0, count);
-    while (rows.length < count) rows.push(page.columns.map(() => ""));
-    setPage({ rows, merges: normalizeMerges(page.merges, rows.length, page.columns.length) });
+    const rows = T.rows.slice(0, count);
+    while (rows.length < count) rows.push(T.columns.map(() => ""));
+    setTable({ rows, merges: normalizeMerges(T.merges, rows.length, T.columns.length) });
   };
   // Remove empty rows — merged cells move with their rows.
   function removeEmptyRows() {
     const map = []; const rows = [];
-    page.rows.forEach((r, i) => { if (nonEmpty(r)) { map[i] = rows.length; rows.push(r); } });
-    const merges = page.merges.filter((m) => map[m.r] != null).map((m) => ({ ...m, r: map[m.r] }));
-    setPage({ rows, merges: normalizeMerges(merges, rows.length, page.columns.length) });
+    T.rows.forEach((r, i) => { if (nonEmpty(r)) { map[i] = rows.length; rows.push(r); } });
+    const merges = T.merges.filter((m) => map[m.r] != null).map((m) => ({ ...m, r: map[m.r] }));
+    setTable({ rows, merges: normalizeMerges(merges, rows.length, T.columns.length) });
   }
 
   // Photos & shapes on the selected page
@@ -656,29 +729,30 @@ export default function LetterEditor() {
   const moveSig = (i, dir) => { const j = i + dir; if (j < 0 || j >= doc.signatures.length) return; const a = [...doc.signatures]; [a[i], a[j]] = [a[j], a[i]]; set({ signatures: a }); };
 
   // Cell colour → the cell being edited, or the cells picked for merging.
-  const cellTarget = active?.key === "cell" ? { page: active.page, r: active.r, c1: active.c, c2: active.c } : cellSel;
-  const cellTargetValid = cellTarget && doc.pages[cellTarget.page] && cellTarget.r < doc.pages[cellTarget.page].rows.length;
+  const cellTarget = active?.key === "cell" ? { page: active.page, t: active.t, r: active.r, c1: active.c, c2: active.c } : cellSel;
+  const targetTable = cellTarget ? (doc.pages[cellTarget.page]?.flow || []).find((b) => b.id === cellTarget.t && b.type === "table") : null;
+  const cellTargetValid = !!targetTable && cellTarget.r < targetTable.rows.length;
   function setCellBg(color) {
     if (!cellTargetValid) return;
-    const pg = doc.pages[cellTarget.page];
+    const pg = targetTable;
     const bg = { ...pg.cell_bg };
     for (const { c, n } of rowCells(pg.merges, cellTarget.r, pg.columns.length)) {
       if (c + n - 1 < cellTarget.c1 || c > cellTarget.c2) continue;
       if (color) bg[`${cellTarget.r}:${c}`] = color; else delete bg[`${cellTarget.r}:${c}`];
     }
-    setPageAt(cellTarget.page, { cell_bg: bg });
+    setBlockAt(cellTarget.page, targetTable.id, { cell_bg: bg });
   }
 
   // Wrap text for a cell (or the cells picked for merging) — off = one line, shrunk to fit the cell.
   function setCellNowrap(off) {
     if (!cellTargetValid) return;
-    const pg = doc.pages[cellTarget.page];
+    const pg = targetTable;
     const nw = { ...pg.cell_nowrap };
     for (const { c, n } of rowCells(pg.merges, cellTarget.r, pg.columns.length)) {
       if (c + n - 1 < cellTarget.c1 || c > cellTarget.c2) continue;
       if (off) nw[`${cellTarget.r}:${c}`] = true; else delete nw[`${cellTarget.r}:${c}`];
     }
-    setPageAt(cellTarget.page, { cell_nowrap: nw });
+    setBlockAt(cellTarget.page, targetTable.id, { cell_nowrap: nw });
   }
 
   // Print = the exported PDF, printed — so print and PDF are always identical.
@@ -701,22 +775,22 @@ export default function LetterEditor() {
   }
   const nonEmpty = (r) => r.some((x) => docToText(x).trim());
   function addContacts(list) {
-    const find = (re) => page.columns.findIndex((c) => re.test(c.label));
-    const iName = page.columns.findIndex((c) => /नाम|name/i.test(c.label) && !/पद|designation|post/i.test(c.label));
+    const find = (re) => T.columns.findIndex((c) => re.test(c.label));
+    const iName = T.columns.findIndex((c) => /नाम|name/i.test(c.label) && !/पद|designation|post/i.test(c.label));
     const iDes = find(/पद|designation|post/i);
     const iAsm = find(/विधान|assembly|vidhan/i);
     const iPhone = find(/mobile|phone|मोबाइल/i);
-    const newRows = list.map((c) => page.columns.map((_, i) => (
+    const newRows = list.map((c) => T.columns.map((_, i) => (
       i === iName ? (c.person_name || c.name || "") : i === iDes ? (c.designation_name || "") : i === iAsm ? (c.assembly_name || "") : i === iPhone ? (c.phone_number || c.phone || "") : "")));
-    const rows = page.rows.map((r) => [...r]);
+    const rows = T.rows.map((r) => [...r]);
     let k = 0;
     for (let i = 0; i < rows.length && k < newRows.length; i++) if (!nonEmpty(rows[i])) rows[i] = newRows[k++];
     while (k < newRows.length) rows.push(newRows[k++]);
-    setPage({ rows });
+    setTable({ rows });
     setPicker(false);
     flash(`${list.length} added to the table on page ${pageIdx + 1}.`);
   }
-  const filledRows = useMemo(() => page.rows.filter(nonEmpty).length, [page.rows]);
+  const filledRows = T.rows.filter(nonEmpty).length;
 
   return (
     <div className="space-y-4">
@@ -798,24 +872,69 @@ export default function LetterEditor() {
             {page.show_ref && <div className="grid grid-cols-2 gap-2"><Field label="Ref. No."><input className={inp} value={doc.ref_no} onChange={(e) => set({ ref_no: e.target.value })} /></Field><Field label="Dated"><input className={inp} value={doc.dated} onChange={(e) => set({ dated: e.target.value })} /></Field></div>}
             <Field label="Title (blue badge) — leave empty to hide"><input className={inp} value={page.title} onChange={(e) => setPage({ title: e.target.value })} data-testid="letter-title" /></Field>
             <Field label="Line under the title — leave empty to hide"><input className={inp} value={page.subtitle} onChange={(e) => setPage({ subtitle: e.target.value })} data-testid="letter-subtitle" /></Field>
+            <div className="flex items-center gap-3 text-xs flex-wrap" data-testid="title-colours">
+              <span className="font-semibold text-gray-600">Title heading colour</span>
+              <label className="inline-flex items-center gap-1.5"><input type="color" value={doc.title_bg} onChange={(e) => set({ title_bg: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="title-bg" /> Background</label>
+              <label className="inline-flex items-center gap-1.5"><input type="color" value={doc.title_color} onChange={(e) => set({ title_color: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="title-fg" /> Text</label>
+              <button type="button" onClick={() => set({ title_bg: TABLE_HEAD_BG.toLowerCase(), title_color: "#ffffff" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Default</button>
+            </div>
           </Section>
 
-          <Section title={`Table · Page ${pageIdx + 1}${page.show_table ? ` · ${page.columns.length} cols · ${page.rows.length} rows (${filledRows} filled)` : " (off)"}`} open={open.table} onToggle={() => tog("table")}
-            right={<Toggle checked={page.show_table} onChange={(v) => setPage({ show_table: v, columns: v && !page.columns.length ? [{ label: "नाम", width: 3 }, { label: "पद नाम", width: 2 }] : page.columns, rows: v && !page.columns.length ? [["", ""], ["", ""], ["", ""]] : page.rows })} label="Show" testId="letter-show-table" />}>
-            {page.show_table && (<>
+          <Section title={`Content · Page ${pageIdx + 1} · ${page.flow.length} block${page.flow.length === 1 ? "" : "s"}`} open={open.text} onToggle={() => tog("text")} testId="letter-text-section">
+            <Toggle checked={page.show_to} onChange={(v) => setPage({ show_to: v })} label="To (address block)" testId="letter-show-to" />
+            <Toggle checked={page.show_subject} onChange={(v) => setPage({ show_subject: v })} label="Subject (विषय)" testId="letter-show-subject" />
+            <div className="space-y-1" data-testid="letter-blocks">
+              {(() => { let tN = 0, xN = 0; return page.flow.map((b, k) => {
+                const label = b.type === "table" ? `Table ${++tN}` : `Text ${++xN}`;
+                const preview = b.type === "table" ? `${b.columns.length} cols · ${b.rows.length} rows` : (docToText(b.doc).trim().slice(0, 40) || "empty");
+                return (
+                  <div key={b.id} className="flex items-center gap-1.5 rounded-lg border border-gray-100 px-2 py-1 text-xs" data-testid="letter-block-row">
+                    <button type="button" onClick={() => (b.type === "table" ? setSelTable(b.id) : setActive({ page: pageIdx, key: "flow", t: b.id }))} className="font-semibold text-[#164FA3] shrink-0">{label}</button>
+                    <span className="text-gray-400 truncate flex-1 min-w-0">{preview}</span>
+                    <button type="button" onClick={() => blockAction(pageIdx, "up", b.id)} disabled={k === 0} className="text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move up"><ArrowUp size={13} /></button>
+                    <button type="button" onClick={() => blockAction(pageIdx, "down", b.id)} disabled={k === page.flow.length - 1} className="text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move down"><ArrowDown size={13} /></button>
+                    <button type="button" onClick={() => blockAction(pageIdx, "delete", b.id)} className="text-red-400 hover:text-red-600" aria-label="Delete"><Trash2 size={13} /></button>
+                  </div>
+                );
+              }); })()}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button type="button" onClick={() => blockAction(pageIdx, "addText", null)} className="h-8 rounded-lg bg-blue-50 text-[#164FA3] text-xs font-semibold inline-flex items-center justify-center gap-1 hover:bg-blue-100" data-testid="letter-add-text"><Plus size={13} /> Add text</button>
+              <button type="button" onClick={() => blockAction(pageIdx, "addTable", null)} className="h-8 rounded-lg bg-blue-50 text-[#164FA3] text-xs font-semibold inline-flex items-center justify-center gap-1 hover:bg-blue-100" data-testid="letter-add-table-2"><Plus size={13} /> Add table</button>
+            </div>
+            <p className="text-[11px] text-gray-500 bg-blue-50/60 rounded-lg px-2 py-1.5">Text and tables appear in this order on the page and in the PDF — add as many as you need, e.g. table → text → table. Hover a block on the page for ↑ ↓ + Text + Table ✕. Click any text or table cell to type; the formatting bar above the page formats the selection.</p>
+          </Section>
+
+          <Section title={`Tables · Page ${pageIdx + 1}${tbl ? ` · Table ${tables.indexOf(tbl) + 1} of ${tables.length} · ${T.columns.length} cols · ${T.rows.length} rows (${filledRows} filled)` : " · none"}`} open={open.table} onToggle={() => tog("table")} testId="letter-table-section">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {tables.map((t, i) => (
+                <button key={t.id} type="button" onClick={() => setSelTable(t.id)} data-testid={`table-tab-${i}`}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold border ${tbl && t.id === tbl.id ? "bg-[#164FA3] border-[#164FA3] text-white" : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50"}`}>Table {i + 1}</button>
+              ))}
+              <button type="button" onClick={() => blockAction(pageIdx, "addTable", null)} className="h-8 px-3 rounded-lg bg-blue-50 text-[#164FA3] text-xs font-semibold inline-flex items-center gap-1 hover:bg-blue-100" data-testid="letter-add-table">
+                <Plus size={13} /> Add table</button>
+            </div>
+            {!tbl && <p className="text-[11px] text-gray-500">No table on this page. “Add table” puts one at the end of the page; “+ Table” on any text block (hover it on the page) puts one right below that text.</p>}
+            {tbl && (<>
+              <div className="flex items-center gap-3 text-xs flex-wrap" data-testid="table-head-colours">
+                <span className="font-semibold text-gray-600">Table heading colour</span>
+                <label className="inline-flex items-center gap-1.5"><input type="color" value={T.head_bg} onChange={(e) => setTable({ head_bg: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="table-head-bg" /> Background</label>
+                <label className="inline-flex items-center gap-1.5"><input type="color" value={T.head_color} onChange={(e) => setTable({ head_color: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="table-head-fg" /> Text</label>
+                <button type="button" onClick={() => setTable({ head_bg: TABLE_HEAD_BG.toLowerCase(), head_color: "#ffffff" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Default</button>
+              </div>
               <div className="flex items-center gap-3">
-                <Toggle checked={page.serial} onChange={(v) => setPage({ serial: v })} label="Serial no. column" />
-                {page.serial && <input className={`${inpBase} h-8 flex-1 min-w-0`} value={page.serial_label} onChange={(e) => setPage({ serial_label: e.target.value })} aria-label="Serial column heading" />}
+                <Toggle checked={T.serial} onChange={(v) => setTable({ serial: v })} label="Serial no. column" />
+                {T.serial && <input className={`${inpBase} h-8 flex-1 min-w-0`} value={T.serial_label} onChange={(e) => setTable({ serial_label: e.target.value })} aria-label="Serial column heading" />}
               </div>
               <div className="space-y-1.5" data-testid="letter-columns">
-                {page.columns.map((c, i) => (
+                {T.columns.map((c, i) => (
                   <div key={i} className="flex items-center gap-1.5">
                     <input className={`${inpBase} h-8 flex-1 min-w-0`} value={c.label} onChange={(e) => setColumn(i, { label: e.target.value })} aria-label={`Column ${i + 1} heading`} data-testid={`letter-col-${i}`} />
                     <select className={`${inpBase} h-8 w-[64px] shrink-0 px-1`} value={c.width} onChange={(e) => setColumn(i, { width: Number(e.target.value) })} title="Column width">
                       {[1, 2, 3, 4, 5, 6].map((w) => <option key={w} value={w}>{w}×</option>)}
                     </select>
                     <button type="button" onClick={() => moveColumn(i, -1)} disabled={i === 0} className="text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move left"><ArrowUp size={14} /></button>
-                    <button type="button" onClick={() => moveColumn(i, 1)} disabled={i === page.columns.length - 1} className="text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move right"><ArrowDown size={14} /></button>
+                    <button type="button" onClick={() => moveColumn(i, 1)} disabled={i === T.columns.length - 1} className="text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move right"><ArrowDown size={14} /></button>
                     <button type="button" onClick={() => removeColumn(i)} className="text-red-400 hover:text-red-600" aria-label="Remove column"><Trash2 size={14} /></button>
                   </div>
                 ))}
@@ -823,9 +942,9 @@ export default function LetterEditor() {
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs text-gray-500">Rows</span>
-                <button type="button" onClick={() => setRowCount(page.rows.length - 1)} className="w-8 h-8 rounded-lg border border-gray-200 text-sm">−</button>
-                <input type="number" min={0} max={200} className={`${inpBase} h-8 w-16 text-center`} value={page.rows.length} onChange={(e) => setRowCount(e.target.value)} data-testid="letter-rows" />
-                <button type="button" onClick={() => setRowCount(page.rows.length + 1)} className="w-8 h-8 rounded-lg border border-gray-200 text-sm" data-testid="letter-add-row">+</button>
+                <button type="button" onClick={() => setRowCount(T.rows.length - 1)} className="w-8 h-8 rounded-lg border border-gray-200 text-sm">−</button>
+                <input type="number" min={0} max={200} className={`${inpBase} h-8 w-16 text-center`} value={T.rows.length} onChange={(e) => setRowCount(e.target.value)} data-testid="letter-rows" />
+                <button type="button" onClick={() => setRowCount(T.rows.length + 1)} className="w-8 h-8 rounded-lg border border-gray-200 text-sm" data-testid="letter-add-row">+</button>
                 <button type="button" onClick={removeEmptyRows} className="text-xs text-gray-500 hover:text-gray-800 inline-flex items-center gap-1" title="Remove empty rows"><RotateCcw size={12} /> Remove empty</button>
               </div>
               <div className="rounded-lg border border-gray-100 bg-gray-50/60 p-2 space-y-1.5" data-testid="letter-merge-panel">
@@ -834,25 +953,25 @@ export default function LetterEditor() {
                 <div className="flex items-center gap-1.5 text-xs">
                   <span className="text-gray-500">Row</span>
                   <select className={`${inpBase} h-8 w-[64px] px-1 text-xs`} value={sel ? sel.r : ""} data-testid="merge-row"
-                    onChange={(e) => setCellSel({ page: pageIdx, r: Number(e.target.value), c1: 0, c2: Math.max(0, page.columns.length - 1) })}>
+                    onChange={(e) => setCellSel({ page: pageIdx, t: tbl.id, r: Number(e.target.value), c1: 0, c2: Math.max(0, T.columns.length - 1) })}>
                     <option value="" disabled>–</option>
-                    {page.rows.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
+                    {T.rows.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
                   </select>
                   <span className="text-gray-500">col</span>
                   <select className={`${inpBase} h-8 w-[56px] px-1 text-xs`} value={sel ? sel.c1 : ""} disabled={!sel} data-testid="merge-from"
                     onChange={(e) => setCellSel({ ...sel, c1: Math.min(Number(e.target.value), sel.c2) })}>
-                    {page.columns.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
+                    {T.columns.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
                   </select>
                   <span className="text-gray-500">to</span>
                   <select className={`${inpBase} h-8 w-[56px] px-1 text-xs`} value={sel ? sel.c2 : ""} disabled={!sel} data-testid="merge-to"
                     onChange={(e) => setCellSel({ ...sel, c2: Math.max(Number(e.target.value), sel.c1) })}>
-                    {page.columns.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
+                    {T.columns.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
                   </select>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" disabled={!sel || sel.c2 <= sel.c1} onClick={() => mergeCells(sel.r, sel.c1, sel.c2)} data-testid="merge-btn"
                     className="h-8 px-2.5 rounded-lg bg-[#164FA3] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40"><TableCellsMerge size={13} /> Merge</button>
-                  <button type="button" disabled={!sel} onClick={() => mergeCells(sel.r, 0, page.columns.length - 1)} data-testid="merge-row-btn"
+                  <button type="button" disabled={!sel} onClick={() => mergeCells(sel.r, 0, T.columns.length - 1)} data-testid="merge-row-btn"
                     className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white text-xs font-medium disabled:opacity-40">Merge whole row</button>
                   <button type="button" disabled={!sel} onClick={() => unmergeCells(sel.r, sel.c1, sel.c2)} data-testid="unmerge-btn"
                     className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40"><TableCellsSplit size={13} /> Unmerge</button>
@@ -860,15 +979,11 @@ export default function LetterEditor() {
               </div>
               <button type="button" onClick={() => setPicker(true)} className="w-full h-9 rounded-lg bg-blue-50 text-[#164FA3] text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-blue-100" data-testid="letter-from-contacts">
                 <Users size={14} /> Add people from Contacts</button>
-              <p className="text-[11px] text-gray-400">Type in the table cells directly on the page preview →</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] text-gray-400">Type in the table cells directly on the page preview →</p>
+                <button type="button" onClick={() => blockAction(pageIdx, "delete", tbl.id)} className="h-8 px-2.5 rounded-lg border border-red-200 text-red-600 text-xs font-medium inline-flex items-center gap-1 hover:bg-red-50 shrink-0" data-testid="letter-del-table"><Trash2 size={13} /> Delete table</button>
+              </div>
             </>)}
-          </Section>
-
-          <Section title={`Letter text · Page ${pageIdx + 1}`} open={open.text} onToggle={() => tog("text")} testId="letter-text-section">
-            <Toggle checked={page.show_to} onChange={(v) => setPage({ show_to: v })} label="To (address block)" testId="letter-show-to" />
-            <Toggle checked={page.show_subject} onChange={(v) => setPage({ show_subject: v })} label="Subject (विषय)" testId="letter-show-subject" />
-            <Toggle checked={page.show_body} onChange={(v) => setPage({ show_body: v })} label="Body text" testId="letter-show-body" />
-            <p className="text-[11px] text-gray-500 bg-blue-50/60 rounded-lg px-2 py-1.5">Type straight on the page: click the To, Subject, Body text or any table cell, select words and use the formatting bar above the page (font, size, bold, italic, underline, sub/superscript, colour, bullets, numbering, alignment, line & paragraph spacing, cell colour).</p>
           </Section>
 
           <Section title={`Photos & shapes · Page ${pageIdx + 1}${page.items.length ? ` · ${page.items.length}` : ""}`} open={open.items} onToggle={() => tog("items")} testId="letter-items-section" right={<Shapes size={14} className="text-gray-400" />}>
@@ -1091,18 +1206,20 @@ export default function LetterEditor() {
         {/* Live preview — every page */}
         <div className="bg-gray-100 rounded-2xl p-3 sm:p-5 min-w-0">
           <div className="sticky top-0 z-30 -mx-3 sm:-mx-5 -mt-3 sm:-mt-5 mb-4 px-2 py-1.5 bg-white/95 backdrop-blur border-b border-gray-200 rounded-t-2xl shadow-sm">
-            <FormatToolbar editor={editor} baseSize={active ? blockStyle(doc, active.key === "cell" ? "table" : active.key).size : 10.5}
+            <FormatToolbar editor={editor} baseSize={active ? blockStyle(doc, active.key === "cell" ? "table" : active.key === "flow" ? "body" : active.key).size : 10.5}
               cell={cellTargetValid ? { r: cellTarget.r, c: cellTarget.c1 } : null}
-              cellBg={cellTargetValid ? doc.pages[cellTarget.page].cell_bg[`${cellTarget.r}:${cellTarget.c1}`] : null}
+              cellBg={cellTargetValid ? targetTable.cell_bg[`${cellTarget.r}:${cellTarget.c1}`] : null}
               onCellBg={setCellBg}
-              cellNowrap={cellTargetValid ? !!doc.pages[cellTarget.page].cell_nowrap[`${cellTarget.r}:${cellTarget.c1}`] : false} onCellNowrap={setCellNowrap}
+              cellNowrap={cellTargetValid ? !!targetTable.cell_nowrap[`${cellTarget.r}:${cellTarget.c1}`] : false} onCellNowrap={setCellNowrap}
               onMessage={(m) => flash(m)} />
           </div>
           <div className="space-y-6" ref={wrapRef}>
           {doc.pages.map((p, i) => (
             <PagePreview key={i} doc={doc} page={p} index={i} total={doc.pages.length} scale={scale} selected={i === pageIdx}
-              onSelect={() => setPi(i)} setPage={(patch) => setPageAt(i, patch)} setCell={(ri, ci, v) => setCellAt(i, ri, ci, v)} setDoc={set}
-              cellSel={cellSel} onCell={(r, c, n, ext) => onCell(i, r, c, n, ext)}
+              onSelect={() => setPi(i)} setPage={(patch) => setPageAt(i, patch)} setCell={(t, ri, ci, v) => setCellAt(i, t, ri, ci, v)} setDoc={set}
+              setBlock={(id, patch) => setBlockAt(i, id, patch)} onBlock={(action, id) => blockAction(i, action, id)}
+              selTableId={i === pageIdx ? (tbl?.id || null) : null} onSelectTable={(t) => { setPi(i); setSelTable(t); }}
+              cellSel={cellSel} onCell={(t, r, c, n, ext) => onCell(i, t, r, c, n, ext)}
               selItem={i === pageIdx ? selItem : null} onSelectItem={setSelItem} onItemChange={updateItemAt(i)}
               active={active} setActive={(a) => { setActive(a); setSelItem(null); }} onEditor={setEditor} />
           ))}
