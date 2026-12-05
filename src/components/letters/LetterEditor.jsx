@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
-  ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw,
+  ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw, FileUp,
 } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import {
@@ -316,6 +316,21 @@ export default function LetterEditor() {
       setTimeout(() => URL.revokeObjectURL(url), 4000);
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   }
+  // Upload a PDF exported from this page → reopen it fully editable (as a new, unsaved document).
+  async function importPdf(e) {
+    const f = e.target.files?.[0]; e.target.value = "";
+    if (!f) return;
+    if (!confirmDiscard()) return;
+    setBusy("import"); setErr("");
+    try {
+      const fd = new FormData(); fd.append("file", f);
+      const r = await fetch("/api/letters/import", { method: "POST", body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.message || "Could not open the PDF.");
+      setDoc(normalizeDocument(d.doc)); setDocId(null); setDirty(true);
+      flash(`Opened “${f.name}” for editing — make your changes, then Export PDF again (or Save to keep it).`);
+    } catch (x) { setErr(x.message); } finally { setBusy(""); }
+  }
   async function saveDefaultLetterhead() {
     setBusy("lh");
     try {
@@ -388,6 +403,11 @@ export default function LetterEditor() {
             {saved.map((s) => <option key={s.id} value={s.id}>{s.title} · {String(s.updated_at || "").slice(0, 10)}</option>)}
           </select>
         </div>
+        <label className={`h-9 px-3 rounded-lg border border-dashed border-[#164FA3] text-[#164FA3] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-blue-50 ${busy ? "opacity-50 pointer-events-none" : ""}`}
+          title="Open a PDF exported from this page to edit it again">
+          {busy === "import" ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />} Upload PDF to edit
+          <input type="file" accept="application/pdf,.pdf" className="hidden" onChange={importPdf} data-testid="letter-import" />
+        </label>
         <span className="text-xs text-gray-400">{docId ? `Editing saved #${docId}` : "New document"}{dirty ? " · unsaved changes" : ""}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {docId && <button type="button" onClick={remove} disabled={!!busy} className="h-9 px-3 rounded-lg border border-red-200 text-red-600 text-sm inline-flex items-center gap-1.5 hover:bg-red-50 disabled:opacity-50"><Trash2 size={14} /> Delete</button>}

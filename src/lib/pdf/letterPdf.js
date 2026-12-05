@@ -1,5 +1,6 @@
 import { renderToBuffer, Document, Page, View, Text, Image, Svg, Path, Line } from "@react-pdf/renderer";
 import React from "react";
+import zlib from "zlib";
 import { ensureFonts, FONT_FAMILY } from "@/lib/pdf/generatePdf";
 import { normalizeDocument, broomLines, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC } from "@/lib/letterTemplates";
 
@@ -54,6 +55,22 @@ function Table({ doc }) {
   return h(View, { style: { marginTop: 14, marginHorizontal: 8 } }, head, ...rows);
 }
 
+// EDITABLE PDF: the exported PDF carries the whole document (gzip + base64, behind the marker "AAPDOC1:") in its
+// Keywords field, so uploading that PDF back on the Announcement page reopens it fully editable. Plain viewers ignore it.
+export const EMBED_MARKER = "AAPDOC1:";
+export function embedPayload(doc) {
+  return EMBED_MARKER + zlib.gzipSync(Buffer.from(JSON.stringify({ v: 1, doc }), "utf8")).toString("base64");
+}
+// The document inside an uploaded PDF, or null when the PDF was not exported from this page (or was re-saved elsewhere).
+export function extractEmbeddedDoc(buffer) {
+  const m = Buffer.from(buffer).toString("latin1").match(/AAPDOC1:([A-Za-z0-9+/=]+)/);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(zlib.gunzipSync(Buffer.from(m[1], "base64")).toString("utf8"));
+    return parsed && typeof parsed.doc === "object" ? normalizeDocument(parsed.doc) : null;
+  } catch { return null; }
+}
+
 function LetterDocument({ doc }) {
   const lh = doc.letterhead;
   const font = ensureFonts() ? FONT_FAMILY : "Helvetica";
@@ -61,7 +78,7 @@ function LetterDocument({ doc }) {
     h(Text, { style: { fontSize: 10.5, fontWeight: 700 } }, `${label} : `),
     h(View, { style: { borderBottomWidth: 0.8, borderColor: "#111", minWidth: 110, paddingHorizontal: 2 } }, h(Text, { style: { fontSize: 10 } }, value || " ")));
   const sigAlign = doc.signature_align === "right" ? "flex-end" : "flex-start";
-  return h(Document, { title: String(doc.title || doc.subject || "Announcement"), author: lh.party_name },
+  return h(Document, { title: String(doc.title || doc.subject || "Announcement"), author: lh.party_name, creator: "AAP Admin · Announcement", keywords: embedPayload(doc) },
     h(Page, { size: "A4", style: { fontFamily: font, paddingTop: 122, paddingBottom: 66, paddingHorizontal: 38, color: "#111" } },
       h(Letterhead, { lh }),
       doc.show_ref ? h(View, { style: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 } }, field("Ref. No.", doc.ref_no, "flex-start"), field("Dated", doc.dated, "flex-end")) : null,
