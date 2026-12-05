@@ -2,6 +2,7 @@ import { query } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { userCanAccessPageKey } from "@/lib/pageAccess";
+import { docHeadline } from "@/lib/letterTemplates";
 
 // Announcement / letterhead documents (page "Announcement", key announcement_letters). Saved documents are kept as JSON so
 // any template / custom form can be stored without schema changes; the default letterhead (party name, address, footer,
@@ -43,7 +44,8 @@ export async function letterSession() {
 }
 
 export function docTitle(doc) {
-  const t = String(doc?.title || "").trim() || String(doc?.subject || "").trim() || "Untitled";
+  const t = docHeadline(doc) || "Untitled";
+  const n = doc?.pages?.length || 1;
   const ref = String(doc?.ref_no || "").trim();
-  return `${t}${ref ? ` (${ref})` : ""}`.slice(0, 250);
+  return `${t}${ref ? ` (${ref})` : ""}${n > 1 ? ` · ${n} pages` : ""}`.slice(0, 250);
 }
