@@ -105,6 +105,19 @@ export default function IncompleteDesignationView() {
   }, []);
 
   const rows = data.rows || [];
+  // WHATSAPP (Block level): tick vacant posts, then the WhatsApp button on their Assembly heading sends the list to that
+  // Assembly's Vidhan Sabha Prabhari. Key = "<block id>:<designation id>".
+  const [waSel, setWaSel] = useState(() => new Set());
+  useEffect(() => { setWaSel(new Set()); }, [level, designationId, wingF, locationId, status]);
+  const rowKey = (r) => `${r.location_id}:${r.designation_id}`;
+  const asmRows = new Map();   // assembly id → its rows (Block level)
+  if (level === "block") for (const r of rows) { const k = String(r.assembly_id ?? "x"); if (!asmRows.has(k)) asmRows.set(k, []); asmRows.get(k).push(r); }
+  const toggleRow = (r) => setWaSel((s0) => { const s1 = new Set(s0); const k = rowKey(r); if (s1.has(k)) s1.delete(k); else s1.add(k); return s1; });
+  const toggleAssembly = (asmId, on) => setWaSel((s0) => {
+    const s1 = new Set(s0);
+    for (const r of asmRows.get(String(asmId ?? "x")) || []) { if (r.filled) continue; if (on) s1.add(rowKey(r)); else s1.delete(rowKey(r)); }
+    return s1;
+  });
   const persons = data.persons || [];
   // District colour band: a subtle pastel background + darker left edge, one colour per
   // district (stable by district id). Rows with no district stay plain white.
@@ -328,10 +341,20 @@ export default function IncompleteDesignationView() {
                   <tr><td colSpan={4} className="px-4 py-10 text-center text-gray-400">No records match the current filters.</td></tr>
                 ) : rows.map((r, i) => (
                   <Fragment key={`${r.location_id}:${r.designation_id}`}>
-                  {headRowsFor(rows, i, (x) => groupHeads(level, x)).map((h) => <HeadRow key={h.key} h={h} colSpan={4} testId="idv-group-head" />)}
+                  {headRowsFor(rows, i, (x) => groupHeads(level, x)).map((h) => (
+                    <HeadRow key={h.key} h={h} colSpan={4} testId="idv-group-head"
+                      wa={h.showPrabhari ? { rows: asmRows.get(String(r.assembly_id ?? "x")) || [], selected: waSel, rowKey, assemblyName: r.assembly_name, onToggleAll: (on) => toggleAssembly(r.assembly_id, on) } : null} />
+                  ))}
                   <tr style={bandStyle(r.district_id)} className="hover:brightness-95">
                     <td className="px-4 py-2.5">
-                      <span className="inline-flex items-center gap-1.5 font-medium text-gray-900"><MapPin size={14} className="text-[#164FA3]" />{r.location_name}</span>
+                      <span className="inline-flex items-center gap-1.5 font-medium text-gray-900">
+                        {/* Block level: tick vacant posts to send to the Vidhan Sabha Prabhari on WhatsApp. */}
+                        {level === "block" && (
+                          <input type="checkbox" data-testid="idv-wa-row" disabled={r.filled} checked={!r.filled && waSel.has(rowKey(r))} onChange={() => toggleRow(r)}
+                            title={r.filled ? "Already filled" : "Include this vacant post in the WhatsApp message"} className="accent-[#25D366] w-4 h-4 mr-1 disabled:opacity-30" />
+                        )}
+                        <MapPin size={14} className="text-[#164FA3]" />{r.location_name}
+                      </span>
                     </td>
                     <td className="px-4 py-2.5 text-gray-700">{r.designation_name}</td>
                     <td className="px-4 py-2.5">
@@ -434,16 +457,44 @@ function headRowsFor(list, i, headsOf) {
   }
   return out;
 }
-function HeadRow({ h, colSpan, testId }) {
+function HeadRow({ h, colSpan, testId, wa = null }) {
+  // Assembly heading at Block level: counts + select-all + WhatsApp to the Vidhan Sabha Prabhari.
+  const vacant = wa ? wa.rows.filter((r) => !r.filled) : [];
+  const picked = wa ? vacant.filter((r) => wa.selected.has(wa.rowKey(r))) : [];
+  const members = wa ? wa.rows.reduce((n, r) => n + (r.people?.length || 0), 0) : 0;
+  const blocks = wa ? new Set(wa.rows.map((r) => r.location_id)).size : 0;
+  const allOn = vacant.length > 0 && picked.length === vacant.length;
+  const send = () => {
+    const list = picked.length ? picked : vacant;     // nothing ticked = every vacant post of this Assembly
+    const url = whatsappUrl(h.prabhari?.phone, vacancyMessage(list));
+    if (url) window.open(url, "_blank", "noopener,noreferrer");
+  };
   return (
     <tr className={HEAD_STYLE[h.depth] || HEAD_STYLE[3]} data-testid={testId}>
       <td colSpan={colSpan} className={`${HEAD_PAD[h.depth] || "pl-4"} pr-4 py-2`}>
+        {wa && (
+          <input type="checkbox" checked={allOn} disabled={!vacant.length} onChange={(e) => wa.onToggleAll(e.target.checked)} data-testid="idv-wa-all"
+            title="Select every vacant post of this Assembly" className="accent-[#25D366] w-4 h-4 mr-2 align-middle disabled:opacity-30" />
+        )}
         <span>{h.label}</span>
+        {wa && (
+          <span className="ml-2 normal-case font-normal text-[11px] text-gray-600" data-testid="idv-asm-counts">
+            ({blocks} block{blocks === 1 ? "" : "s"} · <strong className="text-emerald-700">{members}</strong> member{members === 1 ? "" : "s"} · <strong className="text-amber-700">{vacant.length}</strong> vacant{picked.length ? <> · <strong className="text-[#128C7E]">{picked.length}</strong> selected</> : null})
+          </span>
+        )}
         {h.showPrabhari && (
           <span className="ml-3 normal-case font-normal text-xs text-gray-600" data-testid="idv-asm-prabhari">
             Vidhan Sabha Prabhari: {h.prabhari ? <strong className="text-gray-800">{h.prabhari.name}</strong> : <em className="text-gray-400">Not assigned</em>}
             {h.prabhari?.phone ? <a href={`tel:${h.prabhari.phone}`} className="ml-1.5 inline-flex items-center gap-0.5 text-[#164FA3] hover:underline"><Phone size={10} />{h.prabhari.phone}</a> : null}
           </span>
+        )}
+        {wa && (
+          <button type="button" onClick={send} disabled={!h.prabhari?.phone || !vacant.length} data-testid="idv-wa-send"
+            title={!h.prabhari?.phone ? "No mobile number for the Vidhan Sabha Prabhari" : !vacant.length ? "No vacant posts in this Assembly"
+              : `Send ${picked.length || vacant.length} vacant post(s) to ${h.prabhari.name} on WhatsApp`}
+            className="float-right inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-[#25D366] text-white text-xs font-semibold normal-case shadow-sm hover:bg-[#1ebe5a] disabled:opacity-40 disabled:cursor-not-allowed">
+            <WhatsAppIcon size={15} /> {picked.length ? `Send ${picked.length}` : "Send all vacant"}
+          </button>
         )}
       </td>
     </tr>
@@ -463,4 +514,32 @@ function groupedLocationOptions(level, list) {
     groups[groups.length - 1].items.push(l);
   }
   return groups;
+}
+
+// WhatsApp message for the chosen vacant Block posts — the requested Hindi format, one "Block-Designation" line per post.
+function vacancyMessage(list) {
+  const lines = list.map((r, i) => `${i + 1}. ${r.location_name}-${r.designation_name}`);
+  return [
+    "नमस्कार सर/मैडम,",
+    "",
+    "निम्नलिखित पद वर्तमान में रिक्त हैं:",
+    "",
+    ...lines,
+    "",
+    "अतः अनुरोध है कि इन रिक्त पदों को जल्द से जल्द भरवाने की कृपा करें। कृपया इस कार्य को प्राथमिकता देते हुए आवश्यक कार्रवाई करने का कष्ट करें।",
+  ].join("\n");
+}
+// wa.me link to an Indian mobile (10 digits → 91XXXXXXXXXX) with the message pre-filled; null when the number isn't usable.
+function whatsappUrl(phone, text) {
+  const d = String(phone || "").replace(/\D/g, "");
+  const ten = d.length >= 10 ? d.slice(-10) : null;
+  if (!ten) return null;
+  return `https://wa.me/91${ten}?text=${encodeURIComponent(text)}`;
+}
+function WhatsAppIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z" />
+    </svg>
+  );
 }
