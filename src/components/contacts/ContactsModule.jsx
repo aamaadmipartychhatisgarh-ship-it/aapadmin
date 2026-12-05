@@ -972,8 +972,6 @@ export default function ContactsModule({ session, mode }) {
         })}
       </div>
 
-      {/* Vidhan Sabha highlights — Top 3 by Total Voters, Total Booths and Villages, live from the Polling Station Master. */}
-      <AssemblyHighlights />
 
       {/* Tool icons — Search & Filters and Distribute Contacts Across Callers open from these icons instead of always-visible
           sections. A dot on an icon means a search / filter is currently applied. */}
@@ -2527,44 +2525,3 @@ function GoToPage({ page, pageCount, onPage, disabled, placement = "up" }) {
 }
 
 
-// Three Contacts-dashboard cards from the Polling Station Master (read live on every load): Top 3 Vidhan Sabhas by Total Voters,
-// by Total Booths (the Vidhan Sabha's booth count — individual booths are never listed) and by number of Villages.
-function AssemblyHighlights() {
-  const [d, setD] = useState(null);
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/contacts/assembly-highlights", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (alive) setD(j || { voters: [], booths: [], villages: [] }); }).catch(() => alive && setD({ voters: [], booths: [], villages: [] }));
-    return () => { alive = false; };
-  }, []);
-  const cards = [
-    { key: "voters", title: "Highest Total Voters", unit: "voters", tint: "text-[#164FA3] bg-blue-50" },
-    { key: "booths", title: "Highest Total Booths", unit: "booths", tint: "text-emerald-700 bg-emerald-50" },
-    { key: "villages", title: "Highest Villages", unit: "villages", tint: "text-amber-700 bg-amber-50" },
-  ];
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="assembly-highlights">
-      {cards.map((c) => {
-        const list = d?.[c.key] || [];
-        return (
-          <div key={c.key} className="bg-white rounded-2xl border border-gray-200 shadow-sm px-4 py-3" data-testid={`ah-${c.key}`}>
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">{c.title} · Top 3 Vidhan Sabha</div>
-            {!d ? <div className="text-sm text-gray-400">…</div> : list.length === 0 ? (
-              <div className="text-xs text-gray-400">No data in the Polling Station Master yet.</div>
-            ) : (
-              <ol className="space-y-1.5">
-                {list.map((a, i) => (
-                  <li key={a.assembly_id} className="flex items-center gap-2 text-sm">
-                    <span className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${c.tint}`}>{i + 1}</span>
-                    <span className="flex-1 min-w-0 truncate font-semibold text-gray-800">{a.name}</span>
-                    <span className="tabular-nums text-gray-700 font-bold">{Number(a.value).toLocaleString("en-IN")}</span>
-                    <span className="text-[11px] text-gray-400">{Number(a.value) === 1 ? c.unit.replace(/s$/, "") : c.unit}</span>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
