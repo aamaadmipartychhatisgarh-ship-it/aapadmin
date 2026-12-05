@@ -7,7 +7,8 @@ import { hasWrongNumberColumn } from "@/lib/contactExtras";
 import { sourceSelectSql, wrongNumberSourceFilter } from "@/lib/contactSource";
 import { contactSourceLabel, SOURCE_NOT_AVAILABLE } from "@/lib/sourceLabel";
 import * as XLSX from "xlsx";
-import { renderToBuffer, Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { renderToBuffer } from "@/lib/pdf/render";
 import React from "react";
 import { PdfHeader, PDF_HEADER_HEIGHT } from "@/lib/pdf/commonHeader";
 

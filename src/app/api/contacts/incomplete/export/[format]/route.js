@@ -5,7 +5,8 @@ import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { fetchIncompleteDesignation, normalizeLevel, resolvePageWingFilter, LEVEL_LABEL } from "@/lib/incompleteDesignations";
 import * as XLSX from "xlsx";
-import { renderToBuffer, Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { renderToBuffer } from "@/lib/pdf/render";
 import { PdfHeader, PDF_HEADER_HEIGHT } from "@/lib/pdf/commonHeader";
 import React from "react";
 

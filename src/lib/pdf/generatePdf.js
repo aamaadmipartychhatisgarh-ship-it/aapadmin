@@ -1,4 +1,6 @@
-import { renderToBuffer, Document, Page, View, Text, Image, StyleSheet, Font } from "@react-pdf/renderer";
+import { ensureStdFonts } from "@/lib/pdf/stdFonts";
+import { Document, Page, View, Text, Image, StyleSheet, Font } from "@react-pdf/renderer";
+import { renderToBuffer } from "@/lib/pdf/render";
 import React from "react";
 import path from "path";
 import { existsSync } from "fs";
@@ -286,6 +288,7 @@ function CommonPdfDoc({ title, subtitle, sections, table, images, records, orien
 //     table?: { title?, columns:[{header,flex,align}], rows:[[...]|{...}], keys? },
 //     sections?: [{ title?, columns?, rows?, keys?, text? }] }
 export async function generateCommonPDF(payload = {}) {
+  await ensureStdFonts();
   const headerPhoto = await loadPdfHeaderPhoto();
   return renderToBuffer(
     React.createElement(CommonPdfDoc, {

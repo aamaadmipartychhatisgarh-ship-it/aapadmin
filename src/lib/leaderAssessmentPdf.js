@@ -1,4 +1,5 @@
-import { renderToBuffer, Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import { renderToBuffer } from "@/lib/pdf/render";
 import React from "react";
 import { photoToDataUri } from "@/lib/photoDataUri";
 import { MLA_COLUMNS, CANDIDATE_COLUMNS, PHOTO_KEY, pickCols } from "@/lib/leaderAssessmentColumns";

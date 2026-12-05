@@ -1,4 +1,6 @@
-import { renderToBuffer, Document, Page, View, Text, Image, Svg, Path, Line, Rect, Ellipse, Font } from "@react-pdf/renderer";
+import { ensureStdFonts } from "@/lib/pdf/stdFonts";
+import { Document, Page, View, Text, Image, Svg, Path, Line, Rect, Ellipse, Font } from "@react-pdf/renderer";
+import { renderToBuffer } from "@/lib/pdf/render";
 import React from "react";
 import zlib from "zlib";
 import path from "path";
@@ -363,6 +365,7 @@ function LetterDocument({ doc }) {
 }
 
 export async function buildLetterPdf(input) {
+  await ensureStdFonts();
   ensureLetterFonts();
   await loadFontkit();
   const doc = normalizeDocument(input);

@@ -1,6 +1,6 @@
 import { NextResponse as Response } from "next/server";
 import * as XLSX from "xlsx";
-import { renderToBuffer } from "@react-pdf/renderer";
+import { renderToBuffer } from "@/lib/pdf/render";
 import React from "react";
 import { getModule } from "@/lib/reports/registry";
 import { moduleMeta, runReport } from "@/lib/reports/engine";

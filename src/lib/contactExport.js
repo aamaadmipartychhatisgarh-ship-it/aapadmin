@@ -1,7 +1,8 @@
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import { vehicleLabel } from "@/lib/vehicleOptions";
 import ExcelJS from "exceljs";
-import { renderToBuffer, Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import { renderToBuffer } from "@/lib/pdf/render";
 import React from "react";
 import { query } from "@/lib/db";
 import { photosToDataUris } from "@/lib/photoDataUri";
