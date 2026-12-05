@@ -8,7 +8,8 @@ import { query, getPool } from "@/lib/db";
 import { ensureUserTeamMembers } from "@/lib/teamSchema";
 import { ensureTaskContactColumn } from "@/lib/taskSchema";
 import { notifyTaskCreated } from "@/lib/notify";
-import { subtasksByTask, hasSubtasksTable, hasTaskAssignedAt, hasTaskDurationColumns, hasTaskContactColumn } from "@/lib/tasks";
+import { subtasksByTask, hasSubtasksTable, hasTaskAssignedAt, hasTaskDurationColumns, hasTaskContactColumn,
+  ensureTaskVisibilityColumns, nowIst, toDateTime, notExpiredSql, startedSql, expiredSql } from "@/lib/tasks";
 import { addDays } from "@/lib/taskDuration";
 
 // The task list must ALWAYS reflect the latest data — never a cached response.
@@ -43,12 +44,16 @@ export async function GET(req) {
 
     const where = [];
     const params = [];
+    const hasWindow = await ensureTaskVisibilityColumns();
+    const now = nowIst();
+    let assigneeView = false;
     // Tasks pinned to a specific contact are visible to whoever is working that
     // contact (the telecaller sees them mid-call), regardless of assignee.
     if (contactId) {
       await ensureTaskContactColumn();
       where.push("t.contact_id = ?");
       params.push(contactId);
+      assigneeView = true;
     } else if (view === "mine" || !isOversight(session) || impersonating) {
       // Non-oversight users (and a Super Admin previewing a caller) only see
       // their own tasks — assigned directly or via a team they belong to.
@@ -56,6 +61,15 @@ export async function GET(req) {
       const meId = impersonating ? actingUserId : session.user.id;
       where.push("(t.assigned_to_user_id = ? OR t.assigned_to_team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = ?))");
       params.push(meId, meId);
+      assigneeView = true;
+    }
+    // Visibility window: an ended window removes the task from every list/count
+    // (admins can still review those under view=expired); a window that has not
+    // started yet hides the task from its assignees only.
+    if (hasWindow) {
+      if (view === "expired" && !assigneeView) { where.push(expiredSql("t")); params.push(now); }
+      else { where.push(notExpiredSql("t")); params.push(now); }
+      if (assigneeView) { where.push(startedSql("t")); params.push(now); }
     }
     // Status/overdue views for the Tasks page tabs. Overdue is DERIVED (deadline
     // past + not completed), never a stored status.
@@ -116,6 +130,14 @@ export async function GET(req) {
          SUM(deadline = CURDATE() AND status IN ('pending','in_progress')) AS due_today
        FROM tasks t ${whereSql}`, params
     ).then((r) => [r]);
+    // Expired-window count for the admin "Expired" tab (scope-aware, same filters minus the window).
+    if (hasWindow && !assigneeView && isOversight(session)) {
+      try {
+        const scope = scopeFilterSync(session.user, "t", { cols: ["district_id"] });
+        const [x] = await query(`SELECT COUNT(*) AS n FROM tasks t WHERE ${expiredSql("t")} ${scope.where || ""}`, [now, ...(scope.params || [])]);
+        counts.expired = Number(x?.n || 0);
+      } catch { counts.expired = 0; }
+    }
 
     // Attach each master task's checklist (one query, grouped) + progress, plus
     // a DERIVED overdue flag (deadline past & not completed) for the UI.
@@ -128,6 +150,10 @@ export async function GET(req) {
       const dl = t.deadline ? String(t.deadline).slice(0, 10) : null;
       t.is_overdue = !!(dl && dl < todayStr && t.status !== "completed" && t.status !== "cancelled");
       t.due_today = !!(dl && dl === todayStr && t.status !== "completed" && t.status !== "cancelled");
+      // Window state for the UI badge: scheduled (not shown to the assignee yet) / live / expired.
+      const vf = t.visible_from ? fmtDt(t.visible_from) : null, vu = t.visible_until ? fmtDt(t.visible_until) : null;
+      t.visible_from = vf; t.visible_until = vu;
+      t.window_state = vu && vu <= now ? "expired" : vf && vf > now ? "scheduled" : (vf || vu) ? "live" : null;
     }
 
     return NextResponse.json({ tasks, counts }, { headers: NO_STORE });
@@ -135,6 +161,15 @@ export async function GET(req) {
     console.error("tasks GET error:", err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });
   }
+}
+
+// DATETIME from mysql2 (Date or string) → "YYYY-MM-DD HH:MM:SS" wall-clock, exactly as stored.
+function fmtDt(v) {
+  if (v instanceof Date) {
+    const p = (n) => String(n).padStart(2, "0");
+    return `${v.getFullYear()}-${p(v.getMonth() + 1)}-${p(v.getDate())} ${p(v.getHours())}:${p(v.getMinutes())}:${p(v.getSeconds())}`;
+  }
+  return String(v).replace("T", " ").slice(0, 19);
 }
 
 // Build marker so the LIVE deploy can be identified from a task response header
@@ -173,6 +208,14 @@ export async function POST(req) {
     const stampAssigned = await hasTaskAssignedAt();
     const hasDuration = await hasTaskDurationColumns();
     const hasContactCol = await hasTaskContactColumn();
+    const hasWindow = await ensureTaskVisibilityColumns();
+
+    // Optional visibility window ("show in portal from … until …").
+    const visibleFrom = hasWindow ? toDateTime(d.visible_from) : null;
+    const visibleUntil = hasWindow ? toDateTime(d.visible_until) : null;
+    if (visibleFrom === undefined || visibleUntil === undefined) return bad("Invalid show-in-portal date/time.");
+    if (visibleFrom && visibleUntil && visibleUntil <= visibleFrom) return bad("The task must be shown until a time after it starts showing.");
+    if (visibleUntil && visibleUntil <= nowIst()) return bad("The show-until time is already over.");
 
     // Dates: start + duration → deadline; validate the derived range.
     const startDate = (hasDuration && d.start_date) ? String(d.start_date).slice(0, 10) : null;
@@ -211,13 +254,14 @@ export async function POST(req) {
       await conn.beginTransaction();
       for (const uid of targets) {
         const [res] = await conn.execute(
-          `INSERT INTO tasks (title, priority, status, deadline, assigned_to_user_id, assigned_to_team_id, district_id${hasContactCol ? ", contact_id" : ""}, created_by_user_id${stampAssigned ? ", assigned_at" : ""}${hasDuration ? ", start_date, duration_preset, duration_days" : ""})
-           VALUES (?, ?, 'pending', ?, ?, ?, ?${hasContactCol ? ", ?" : ""}, ?${stampAssigned ? ", NOW()" : ""}${hasDuration ? ", ?, ?, ?" : ""})`,
+          `INSERT INTO tasks (title, priority, status, deadline, assigned_to_user_id, assigned_to_team_id, district_id${hasContactCol ? ", contact_id" : ""}, created_by_user_id${stampAssigned ? ", assigned_at" : ""}${hasDuration ? ", start_date, duration_preset, duration_days" : ""}${hasWindow ? ", visible_from, visible_until" : ""})
+           VALUES (?, ?, 'pending', ?, ?, ?, ?${hasContactCol ? ", ?" : ""}, ?${stampAssigned ? ", NOW()" : ""}${hasDuration ? ", ?, ?, ?" : ""}${hasWindow ? ", ?, ?" : ""})`,
           [title, priority, deadline,
            uid || null, teamId, d.district_id || null,
            ...(hasContactCol ? [d.contact_id || null] : []),
            session.user.id,
-           ...(hasDuration ? [startDate, d.duration_preset || null, durationDays] : [])]
+           ...(hasDuration ? [startDate, d.duration_preset || null, durationDays] : []),
+           ...(hasWindow ? [visibleFrom, visibleUntil] : [])]
         );
         const taskId = res.insertId;
         created.push({ taskId, uid });

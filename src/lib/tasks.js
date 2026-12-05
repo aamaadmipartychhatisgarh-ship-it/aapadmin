@@ -95,3 +95,50 @@ export async function recomputeTaskStatus(taskId) {
   );
   return { status, total, done };
 }
+
+// ---------------------------------------------------------------------------
+// TASK VISIBILITY WINDOW — a task can be given a period during which it shows in
+// the portal (visible_from … visible_until). Before the window it is hidden from
+// the assignee (admins see it as "Scheduled"); once the window ends it disappears
+// from every task list, count and reminder automatically. Nothing is deleted —
+// the row stays in the DB, and admins can still open it under "Expired".
+// Both columns are optional: NULL = no limit on that side (old tasks unaffected).
+// Times are stored as IST wall-clock DATETIMEs and compared with the IST "now"
+// computed here, so the DB server's timezone never matters.
+// ---------------------------------------------------------------------------
+let visibilityPromise;
+export function ensureTaskVisibilityColumns() {
+  if (!visibilityPromise) {
+    visibilityPromise = (async () => {
+      const cols = await query(
+        `SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tasks' AND COLUMN_NAME IN ('visible_from','visible_until')`
+      );
+      const have = new Set(cols.map((r) => r.c));
+      const add = [];
+      if (!have.has("visible_from")) add.push("ADD COLUMN visible_from DATETIME NULL");
+      if (!have.has("visible_until")) add.push("ADD COLUMN visible_until DATETIME NULL, ADD INDEX idx_tasks_visible_until (visible_until)");
+      if (add.length) await query(`ALTER TABLE tasks ${add.join(", ")}`);
+      return true;
+    })().catch((e) => { console.error("[tasks] visibility columns:", e?.message || e); visibilityPromise = undefined; return false; });
+  }
+  return visibilityPromise;
+}
+
+// Current IST wall-clock time as "YYYY-MM-DD HH:MM:SS".
+export function nowIst() {
+  return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 19).replace("T", " ");
+}
+
+// Normalise a client value ("2026-12-05T18:30", "2026-12-05 18:30:00") to a DATETIME string, or null.
+export function toDateTime(v) {
+  if (v == null || v === "") return null;
+  const m = String(v).trim().match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return undefined; // invalid
+  return `${m[1]} ${m[2]}:${m[3]}:${m[4] || "00"}`;
+}
+
+// SQL fragments (no leading AND) for the window, bound to `now`.
+export const notExpiredSql = (a = "t") => `(${a}.visible_until IS NULL OR ${a}.visible_until > ?)`;
+export const startedSql = (a = "t") => `(${a}.visible_from IS NULL OR ${a}.visible_from <= ?)`;
+export const expiredSql = (a = "t") => `(${a}.visible_until IS NOT NULL AND ${a}.visible_until <= ?)`;

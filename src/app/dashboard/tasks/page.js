@@ -20,6 +20,33 @@ import { DURATION_PRESETS, DURATION_DAYS, addDays, daysBetween } from "@/lib/tas
 
 const SHOW_COMPLETED_KEY = "tasks_show_completed";
 
+// "Show in portal" window presets — how long a new task stays visible after it starts showing.
+const SHOW_PRESETS = [
+  { k: "always", l: "Always (no time limit)" },
+  { k: "1h", l: "1 Hour", h: 1 }, { k: "3h", l: "3 Hours", h: 3 }, { k: "6h", l: "6 Hours", h: 6 },
+  { k: "12h", l: "12 Hours", h: 12 }, { k: "1d", l: "1 Day", h: 24 }, { k: "2d", l: "2 Days", h: 48 },
+  { k: "3d", l: "3 Days", h: 72 }, { k: "1w", l: "1 Week", h: 168 },
+  { k: "end", l: "Until task end date" }, { k: "custom", l: "Custom date & time" },
+];
+// Wall-clock "YYYY-MM-DDTHH:MM" math (no timezone shifts — the values are India time as typed).
+const nowLocalInput = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16); // India time, whatever the device clock zone
+const addHoursLocal = (v, h) => { const d = new Date(`${v}:00Z`); if (isNaN(d)) return ""; d.setUTCHours(d.getUTCHours() + h); return d.toISOString().slice(0, 16); };
+const toInputDt = (v) => (v ? String(v).replace(" ", "T").slice(0, 16) : "");
+function fmtWindowDt(v) {
+  if (!v) return "";
+  const d = new Date(`${String(v).replace(" ", "T").slice(0, 16)}:00Z`);
+  if (isNaN(d)) return String(v);
+  return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" });
+}
+function WindowBadge({ t }) {
+  if (!t.window_state) return null;
+  const cls = t.window_state === "expired" ? "bg-gray-100 text-gray-500" : t.window_state === "scheduled" ? "bg-violet-100 text-violet-700" : "bg-teal-50 text-teal-700";
+  const txt = t.window_state === "expired" ? `Removed · ended ${fmtWindowDt(t.visible_until)}`
+    : t.window_state === "scheduled" ? `Shows from ${fmtWindowDt(t.visible_from)}${t.visible_until ? ` till ${fmtWindowDt(t.visible_until)}` : ""}`
+    : t.visible_until ? `Visible till ${fmtWindowDt(t.visible_until)}` : `Visible from ${fmtWindowDt(t.visible_from)}`;
+  return <div data-testid="task-window-badge" className={`inline-flex items-center gap-1 mt-1 whitespace-nowrap text-[11px] font-semibold px-2 py-0.5 rounded-full ${cls}`}><Clock size={11} />{txt}</div>;
+}
+
 function durationLabel(t) {
   if (!t.duration_preset && !t.duration_days) return "—";
   const preset = DURATION_PRESETS.find((p) => p.key === t.duration_preset);
@@ -179,10 +206,10 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
   const [expandedGroups, setExpandedGroups] = useState(() => new Set());
   const toggleGroup = (k) => setExpandedGroups((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
-  const views = canManage
-    ? [{ k: "all", l: "All" }, { k: "mine", l: "My Tasks" }, { k: "pending", l: "Pending" }, { k: "in_progress", l: "In Progress" }, { k: "completed", l: "Completed" }, { k: "overdue", l: "Overdue" }]
-    : [{ k: "mine", l: "My Tasks" }];
   const c = data.counts || {};
+  const views = canManage
+    ? [{ k: "all", l: "All" }, { k: "mine", l: "My Tasks" }, { k: "pending", l: "Pending" }, { k: "in_progress", l: "In Progress" }, { k: "completed", l: "Completed" }, { k: "overdue", l: "Overdue" }, { k: "expired", l: `Expired${c.expired ? ` (${c.expired})` : ""}` }]
+    : [{ k: "mine", l: "My Tasks" }];
   const today = new Date().toISOString().slice(0, 10);
   // Completed tasks are hidden by default (remembered per-browser); an
   // explicit "Completed" status filter always wins over the hide toggle.
@@ -222,6 +249,7 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
               <div className="min-w-0">
                 <div className="font-medium text-gray-900">{t.title}</div>
                 {t.district_name && <div className="text-xs text-gray-400">{t.district_name}</div>}
+                <WindowBadge t={t} />
                 {hasSubs && (
                   <div className="flex items-center gap-2 mt-1 max-w-[200px]">
                     <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden"><div className="h-full bg-emerald-500 rounded-full" style={{ width: `${pct}%` }} /></div>
@@ -573,6 +601,9 @@ function AddTaskModal({ onClose, onSaved, editing }) {
         title: editing.title || "",
         priority: editing.priority || "medium",
         start_date, duration_preset, duration_days,
+        show_mode: editing.visible_until ? "custom" : "always",
+        visible_from: toInputDt(editing.visible_from) || "",
+        visible_until: toInputDt(editing.visible_until) || "",
         // Multi-assign is an array of user-id strings. An existing task carries at
         // most one assignee, so edit seeds a single-element array.
         assigned_user_ids: editing.assigned_to_user_id ? [String(editing.assigned_to_user_id)] : [],
@@ -582,6 +613,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
     return {
       title: "", priority: "medium",
       start_date: todayStr, duration_preset: "one_week", duration_days: DURATION_DAYS.one_week,
+      show_mode: "always", visible_from: nowLocalInput(), visible_until: "",
       assigned_user_ids: [], assigned_to_team_id: "",
     };
   });
@@ -592,6 +624,14 @@ function AddTaskModal({ onClose, onSaved, editing }) {
     : DURATION_DAYS[form.duration_preset];
   const endDate = form.start_date && durationDaysNum != null && !isNaN(durationDaysNum)
     ? addDays(form.start_date, durationDaysNum) : null;
+
+  // Show-in-portal window → the visible_until actually sent.
+  const showPreset = SHOW_PRESETS.find((p) => p.k === form.show_mode);
+  const showFrom = form.visible_from || "";
+  const showUntil = form.show_mode === "always" ? ""
+    : form.show_mode === "custom" ? form.visible_until
+    : form.show_mode === "end" ? (endDate ? `${endDate}T23:59` : "")
+    : (showFrom ? addHoursLocal(showFrom, showPreset?.h || 0) : "");
 
   // Checklist builder — unlimited items. Existing items keep their id so their
   // completion state survives an edit; new rows have id null. Blank rows are
@@ -639,6 +679,11 @@ function AddTaskModal({ onClose, onSaved, editing }) {
       if (!Number.isFinite(dd) || dd < 1) e.duration = "Enter a valid duration (at least 1 day).";
     }
     if (endDate && form.start_date && endDate < form.start_date) e.duration = "End date cannot be before the start date.";
+    if (form.show_mode !== "always") {
+      if (!showUntil) e.window = form.show_mode === "custom" ? "Choose until when the task should show." : "Set the start date / duration first.";
+      else if (showFrom && showUntil <= showFrom) e.window = "Show-until must be after show-from.";
+      else if (showUntil <= nowLocalInput()) e.window = "This time is already over — choose a later time.";
+    }
     // An assignee is required: at least one user, or a whole team.
     if (form.assigned_user_ids.length === 0 && !form.assigned_to_team_id) {
       e.assignees = "Assign the task to at least one user or a team.";
@@ -674,6 +719,8 @@ function AddTaskModal({ onClose, onSaved, editing }) {
       deadline: endDate,
       assigned_to_team_id: form.assigned_to_team_id || "",
       subtasks: cleanSubs,
+      visible_from: form.show_mode === "always" && !editing ? "" : showFrom,
+      visible_until: showUntil,
     };
     // Create fans out to every selected user (server makes one task each).
     // Edit keeps a single assignee, so it sends the first selected id.
@@ -802,6 +849,42 @@ function AddTaskModal({ onClose, onSaved, editing }) {
             <div className="flex items-center justify-between text-xs">
               <span className="text-gray-400">{form.duration_preset === "custom" && endDate ? `Ends ${formatDate(endDate)}` : ""}</span>
               {fieldErr.duration && <span className="text-red-600">{fieldErr.duration}</span>}
+            </div>
+          </Section>
+
+          {/* Show in portal — the task is visible only during this period, then removed automatically. */}
+          <Section icon={Clock} title="Show in portal (time period)">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-xs text-gray-500">Show for</label>
+                <select data-testid="task-show-mode" className={`${inp} mt-1`} value={form.show_mode}
+                  onChange={(e) => setForm((f) => ({ ...f, show_mode: e.target.value, visible_from: f.visible_from || nowLocalInput() }))}>
+                  {SHOW_PRESETS.map((p) => <option key={p.k} value={p.k}>{p.l}</option>)}
+                </select>
+              </div>
+              {form.show_mode !== "always" && (
+                <div>
+                  <label className="text-xs text-gray-500">Show from</label>
+                  <input data-testid="task-show-from" type="datetime-local" className={`${inp} mt-1`} value={form.visible_from} onChange={(e) => setForm({ ...form, visible_from: e.target.value })} />
+                </div>
+              )}
+              {form.show_mode !== "always" && (
+                <div>
+                  <label className="text-xs text-gray-500">Show until</label>
+                  {form.show_mode === "custom" ? (
+                    <input data-testid="task-show-until" type="datetime-local" className={`${inp} mt-1 ${fieldErr.window ? errInp : ""}`} value={form.visible_until} onChange={(e) => setForm({ ...form, visible_until: e.target.value })} />
+                  ) : (
+                    <div className={`${inp} mt-1 bg-gray-50 text-gray-500 flex items-center`}>{showUntil ? fmtWindowDt(showUntil) : "—"}</div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-between text-xs gap-2">
+              <span className="text-gray-400">
+                {form.show_mode === "always" ? "The task stays in the portal until it is deleted."
+                  : showUntil ? `Shown to the assignee ${showFrom ? `from ${fmtWindowDt(showFrom)} ` : ""}until ${fmtWindowDt(showUntil)} — then removed from the portal automatically.` : ""}
+              </span>
+              {fieldErr.window && <span className="text-red-600">{fieldErr.window}</span>}
             </div>
           </Section>
 

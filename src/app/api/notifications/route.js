@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isOversight, scopeFilterSync } from "@/lib/permissions";
 import { query } from "@/lib/db";
+import { ensureTaskVisibilityColumns, nowIst, notExpiredSql } from "@/lib/tasks";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
 
 // Returns live, rule-derived alerts (computed on the fly) for oversight roles.
@@ -37,8 +38,8 @@ export async function GET() {
 
     // Pending/overdue tasks
     const [[tasks]] = await query(
-      `SELECT COUNT(*) AS n FROM tasks t WHERE status IN ('pending','in_progress') AND deadline < CURDATE() ${tScope.where}`,
-      tScope.params
+      `SELECT COUNT(*) AS n FROM tasks t WHERE status IN ('pending','in_progress') AND deadline < CURDATE()${(await ensureTaskVisibilityColumns()) ? ` AND ${notExpiredSql("t")}` : ""} ${tScope.where}`,
+      [...((await ensureTaskVisibilityColumns()) ? [nowIst()] : []), ...tScope.params]
     ).then((r) => [r]);
     if (tasks.n > 0) alerts.push({ type: "pending_task", severity: "critical", title: `${tasks.n} overdue tasks`, body: "Tasks past their deadline.", link: "/dashboard/tasks" });
 

@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { isOversight, isCaller } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { notifyTaskCreated } from "@/lib/notify";
-import { recomputeTaskStatus, hasSubtasksTable, hasTaskAssignedAt, hasTaskDurationColumns } from "@/lib/tasks";
+import { recomputeTaskStatus, hasSubtasksTable, hasTaskAssignedAt, hasTaskDurationColumns, ensureTaskVisibilityColumns, toDateTime } from "@/lib/tasks";
 import { addDays } from "@/lib/taskDuration";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
 
@@ -51,6 +51,14 @@ export async function PUT(req, { params }) {
     }
     const sets = [], vals = [];
     for (const f of fields) if (f in d) { sets.push(`${f} = ?`); vals.push(d[f] === "" ? null : d[f]); }
+    // Show-in-portal window (oversight only). Extending visible_until brings an expired task back.
+    if (isOversight(session) && ("visible_from" in d || "visible_until" in d) && (await ensureTaskVisibilityColumns())) {
+      const vf = toDateTime(d.visible_from), vu = toDateTime(d.visible_until);
+      if (vf === undefined || vu === undefined) return NextResponse.json({ message: "Invalid show-in-portal date/time." }, { status: 400 });
+      if (vf && vu && vu <= vf) return NextResponse.json({ message: "The task must be shown until a time after it starts showing." }, { status: 400 });
+      if ("visible_from" in d) { sets.push("visible_from = ?"); vals.push(vf); }
+      if ("visible_until" in d) { sets.push("visible_until = ?"); vals.push(vu); }
+    }
     if ("status" in d && d.status === "completed") sets.push("completed_at = NOW()");
     // Reassigning (changing the assignee/team) refreshes assigned_at to now, so
     // the list re-sorts the task to the top by latest assignment.

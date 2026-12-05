@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { query } from "@/lib/db";
+import { ensureTaskVisibilityColumns, nowIst, notExpiredSql, startedSql } from "@/lib/tasks";
 
 // Reminders sweep — meant to be hit by a scheduled cron (see below), but also
 // runnable manually by an admin. Creates in-app notifications for:
@@ -37,7 +38,10 @@ export async function GET(req) {
   try {
     if (!(await authorize(req))) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
 
-    // --- Task reminders ---
+    // --- Task reminders --- (never for a task whose show-in-portal window has ended or not started)
+    const win = await ensureTaskVisibilityColumns();
+    const winSql = win ? `AND ${notExpiredSql("t")} AND ${startedSql("t")}` : "";
+    const winNow = win ? [nowIst(), nowIst()] : [];
     const taskRes = await query(
       `INSERT INTO notifications (user_id, type, severity, title, body, link, is_read)
        SELECT t.assigned_to_user_id, 'task_due',
@@ -49,11 +53,13 @@ export async function GET(req) {
         WHERE t.status IN ('pending','in_progress')
           AND t.assigned_to_user_id IS NOT NULL
           AND t.deadline IS NOT NULL AND t.deadline <= ${IST_TODAY}
+          ${winSql}
           AND NOT EXISTS (
             SELECT 1 FROM notifications n
              WHERE n.user_id = t.assigned_to_user_id AND n.type = 'task_due'
                AND n.link = CONCAT('/dashboard/tasks?task=', t.id)
-               AND ${NOTIF_DAY} = ${IST_TODAY})`
+               AND ${NOTIF_DAY} = ${IST_TODAY})`,
+      winNow
     );
 
     // --- Follow-up reminders (skip wrong numbers) ---
