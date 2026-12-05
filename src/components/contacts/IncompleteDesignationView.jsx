@@ -122,6 +122,19 @@ export default function IncompleteDesignationView() {
   });
   useEffect(() => { setWaSel(new Set()); }, [level, designationId, wingF, locationId, status]);
   const rowKey = (r) => `${r.location_id}:${r.designation_id}`;
+  // Totals for every Lok Sabha / District / Assembly heading: assemblies, blocks (or posts' locations), members and vacant posts
+  // under it — computed from the same rows the table shows, so a heading always matches the rows beneath it.
+  const headStats = new Map();
+  for (const r of rows) {
+    for (const h of groupHeads(level, r)) {
+      if (!headStats.has(h.key)) headStats.set(h.key, { asm: new Set(), loc: new Set(), members: 0, vacant: 0 });
+      const st = headStats.get(h.key);
+      if (r.assembly_id != null) st.asm.add(String(r.assembly_id));
+      st.loc.add(String(r.location_id));
+      st.members += r.people?.length || 0;
+      if (!r.filled) st.vacant += 1;
+    }
+  }
   const asmRows = new Map();   // assembly id → its rows (Block level)
   if (level === "block") for (const r of rows) { const k = String(r.assembly_id ?? "x"); if (!asmRows.has(k)) asmRows.set(k, []); asmRows.get(k).push(r); }
   const toggleRow = (r) => setWaSel((s0) => { const s1 = new Set(s0); const k = rowKey(r); if (s1.has(k)) s1.delete(k); else s1.add(k); return s1; });
@@ -131,6 +144,9 @@ export default function IncompleteDesignationView() {
     return s1;
   });
   const persons = data.persons || [];
+  const memberStats = new Map();   // members view: heading → number of members under it
+  if (data.head_counts) for (const [k, n] of Object.entries(data.head_counts)) memberStats.set(k, n);   // all pages (server)
+  else for (const p of persons) for (const h of memberHeads(level, p)) memberStats.set(h.key, (memberStats.get(h.key) || 0) + 1);
   // District colour band: a subtle pastel background + darker left edge, one colour per
   // district (stable by district id). Rows with no district stay plain white.
   // Legend of the districts present in what is currently shown (only when more than one).
@@ -298,7 +314,7 @@ export default function IncompleteDesignationView() {
                   <tr><td colSpan={3} className="px-4 py-10 text-center text-gray-400">No assigned persons match the current filters.</td></tr>
                 ) : persons.map((p, i) => (
                   <Fragment key={`${p.contact_id}:${p.designation_id}:${p.location_id}:${i}`}>
-                  {headRowsFor(persons, i, (x) => memberHeads(level, x)).map((h) => <HeadRow key={h.key} h={h} colSpan={3} testId="idv-member-head" />)}
+                  {headRowsFor(persons, i, (x) => memberHeads(level, x)).map((h) => <HeadRow key={h.key} h={h} colSpan={3} testId="idv-member-head" memberCount={memberStats.get(h.key)} />)}
                   <tr style={bandStyle(p.district_id)} className="hover:brightness-95">
                     <td className="px-4 py-2.5">
                       <span className="inline-flex items-center gap-2">
@@ -361,7 +377,7 @@ export default function IncompleteDesignationView() {
                 ) : rows.map((r, i) => (
                   <Fragment key={`${r.location_id}:${r.designation_id}`}>
                   {headRowsFor(rows, i, (x) => groupHeads(level, x)).map((h) => (
-                    <HeadRow key={h.key} h={h} colSpan={4} testId="idv-group-head"
+                    <HeadRow key={h.key} h={h} colSpan={4} testId="idv-group-head" level={level} stats={h.showPrabhari ? null : headStats.get(h.key)}
                       wa={h.showPrabhari ? { rows: asmRows.get(String(r.assembly_id ?? "x")) || [], selected: waSel, rowKey, assemblyName: r.assembly_name, onToggleAll: (on) => toggleAssembly(r.assembly_id, on) } : null} />
                   ))}
                   <tr style={bandStyle(r.district_id)} className="hover:brightness-95">
@@ -478,7 +494,7 @@ function headRowsFor(list, i, headsOf) {
   }
   return out;
 }
-function HeadRow({ h, colSpan, testId, wa = null }) {
+function HeadRow({ h, colSpan, testId, wa = null, stats = null, level = "", memberCount = null }) {
   // Assembly heading at Block level: counts + select-all + WhatsApp to the Vidhan Sabha Prabhari.
   const vacant = wa ? wa.rows.filter((r) => !r.filled) : [];
   const picked = wa ? vacant.filter((r) => wa.selected.has(wa.rowKey(r))) : [];
@@ -498,6 +514,18 @@ function HeadRow({ h, colSpan, testId, wa = null }) {
             title="Select every vacant post of this Assembly" className="accent-[#25D366] w-4 h-4 mr-2 align-middle disabled:opacity-30" />
         )}
         <span>{h.label}</span>
+        {stats && (
+          <span className="ml-2 normal-case tracking-normal font-normal text-[11px] text-gray-600" data-testid="idv-head-counts">
+            ({level === "block" || level === "assembly" ? <><strong className="text-gray-800">{stats.asm.size}</strong> assembl{stats.asm.size === 1 ? "y" : "ies"} · </> : null}
+            {level === "block" ? <><strong className="text-gray-800">{stats.loc.size}</strong> block{stats.loc.size === 1 ? "" : "s"} · </> : level === "district" ? <><strong className="text-gray-800">{stats.loc.size}</strong> district{stats.loc.size === 1 ? "" : "s"} · </> : null}
+            <strong className="text-emerald-700">{stats.members}</strong> member{stats.members === 1 ? "" : "s"} · <strong className="text-amber-700">{stats.vacant}</strong> vacant)
+          </span>
+        )}
+        {memberCount != null && (
+          <span className="ml-2 normal-case tracking-normal font-normal text-[11px] text-gray-600" data-testid="idv-member-head-count">
+            (<strong className="text-emerald-700">{memberCount}</strong> member{memberCount === 1 ? "" : "s"})
+          </span>
+        )}
         {wa && (
           <span className="ml-2 normal-case font-normal text-[11px] text-gray-600" data-testid="idv-asm-counts">
             ({blocks} block{blocks === 1 ? "" : "s"} · <strong className="text-emerald-700">{members}</strong> member{members === 1 ? "" : "s"} · <strong className="text-amber-700">{vacant.length}</strong> vacant{picked.length ? <> · <strong className="text-[#128C7E]">{picked.length}</strong> selected</> : null})

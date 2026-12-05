@@ -492,6 +492,16 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
       all_locations: allLocations,
       persons: assignedPersons.slice(start, start + pageSize),
       persons_total: total,
+      // Members under each hierarchy heading over ALL pages (keys match the view's headings: ls:/d:/a:/b:/b:asm:).
+      head_counts: (() => {
+        const m = {};
+        const inc = (k) => { m[k] = (m[k] || 0) + 1; };
+        for (const p of assignedPersons) {
+          inc(`ls:${p.lok_sabha_id ?? "x"}`); inc(`d:${p.district_id ?? "x"}`); inc(`a:${p.assembly_id ?? "x"}`);
+          inc(p.block_id != null ? `b:${p.block_id}` : `b:asm:${p.assembly_id ?? "x"}`);
+        }
+        return m;
+      })(),
       pagination: { page: safePage, pageSize, total, totalPages },
       counts,
       capped: peopleRows.length >= MAX_PEOPLE,
