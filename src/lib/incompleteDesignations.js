@@ -7,6 +7,8 @@ import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
 import { wingsMapFor } from "@/lib/designationWings";
 import { ensureContactWingsSchema } from "@/lib/contactWings";
 import { fixedLevelDesignations } from "@/lib/vacancyDesignationList";
+import { loadLocationIndex, ancestryOf } from "@/lib/vacancyResponsibility";
+import { prabhariByAssembly } from "@/lib/assemblyPrabhari";
 
 // CONTACTS → INCOMPLETE DESIGNATION — shared data layer.
 //
@@ -179,6 +181,28 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     );
     allLocations = masterLocs.map((l) => ({ id: l.id, name: l.name }));
   }
+  // HIERARCHY (Lok Sabha → District → Assembly → Block) of every location, from the location master: each row carries its
+  // ancestors' ids + names, and locations are ordered by that chain (Lok Sabha by its master order, the rest A–Z) so the page
+  // can show District-level posts Lok Sabha → District, Assembly-level posts Lok Sabha → District → Assembly, and Block-level
+  // posts Lok Sabha → District → Assembly → Block.
+  const locIndex = level === "state" ? null : await loadLocationIndex();
+  const ancOf = new Map();
+  if (locIndex) {
+    for (const l of allLocations) {
+      const a = ancestryOf(locIndex, level, l.id);
+      a.lok_sabha_sort = a.lok_sabha_id != null ? (locIndex.get(a.lok_sabha_id)?.sort_order ?? null) : null;
+      ancOf.set(l.id, a);
+      Object.assign(l, a);
+    }
+    const key = (l) => [l.lok_sabha_id == null ? 1 : 0, l.lok_sabha_sort ?? 1e9, l.lok_sabha_name || "", l.district_name || "", l.assembly_name || "", l.block_name || "", l.name || ""];
+    allLocations.sort((x, y) => {
+      const a = key(x), b = key(y);
+      for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
+      return 0;
+    });
+  }
+  // Block level: each Block's Assembly and that Assembly's Vidhan Sabha Prabhari, fetched automatically (no manual entry).
+  const prabhariByAsm = level === "block" ? await prabhariByAssembly().catch(() => new Map()) : new Map();
   const locations = locationId != null ? allLocations.filter((l) => l.id === locationId) : allLocations;
 
   // District each location belongs to (display colour grouping only): a district is
@@ -343,6 +367,21 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     couldBeAt = (u, locId) => (u.exactLoc != null ? u.exactLoc === Number(locId) : base(u, locId));
   }
 
+  // Hierarchy fields of a location (+ the Block's Assembly Prabhari at Block level).
+  const hierFields = (locId) => {
+    const a = ancOf.get(locId);
+    if (!a) return {};
+    const out = {
+      lok_sabha_id: a.lok_sabha_id, lok_sabha_name: a.lok_sabha_name, lok_sabha_sort: a.lok_sabha_sort,
+      assembly_id: a.assembly_id, assembly_name: a.assembly_name, block_id: a.block_id, block_name: a.block_name,
+    };
+    if (level === "block" && a.assembly_id != null) {
+      const pr = prabhariByAsm.get(Number(a.assembly_id));
+      out.assembly_prabhari = pr ? { name: pr.name, phone: pr.phone || null, photo_url: pr.photo_url || null } : null;
+    }
+    return out;
+  };
+
   // Build one row per (location × level-designation). FILLED iff ≥1 person is
   // mapped to that exact location. An unfilled position is NEEDS REVIEW (not
   // vacant) when an unmapped holder of the same designation could belong to it.
@@ -356,6 +395,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
         location_name: loc.name,
         district_id: districtOf.get(loc.id)?.id ?? null,
         district_name: districtOf.get(loc.id)?.name ?? null,
+        ...hierFields(loc.id),
         designation_id: d.id,
         designation_name: d.name,
         designation_wing: d.wing || null,
@@ -393,15 +433,16 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
         location_name: row.location_name,
         district_id: row.district_id ?? null,
         district_name: row.district_name ?? null,
+        lok_sabha_id: row.lok_sabha_id ?? null, lok_sabha_name: row.lok_sabha_name ?? null, lok_sabha_sort: row.lok_sabha_sort ?? null,
+        assembly_id: row.assembly_id ?? null, assembly_name_h: row.assembly_name ?? null,
+        block_id: row.block_id ?? null, block_name: row.block_name ?? null,
+        level,
       });
     }
   }
-  // Stable order: person A→Z, then location, then designation.
-  assignedPersons.sort((a, b) =>
-    String(a.person_name || "").localeCompare(String(b.person_name || "")) ||
-    String(a.location_name || "").localeCompare(String(b.location_name || "")) ||
-    String(a.designation_name || "").localeCompare(String(b.designation_name || ""))
-  );
+  // Order: by the hierarchy (Lok Sabha → District → Assembly → Block), then person A→Z, then designation — so the list can be
+  // shown Vidhan Sabha-wise and then Block-wise.
+  sortPersonsByHierarchy(assignedPersons);
 
   // Counts over the current level + designation + location scope (independent of
   // the filled/blank filter, so the breakdown is always visible). assigned_persons
@@ -422,6 +463,22 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   // `persons_total` is the count over the complete dataset (matches the card), and
   // only the requested page slice is returned.
   if (view === "persons") {
+    if (opts._allPersons) return { persons: assignedPersons, all_locations: allLocations };
+    // MEMBERS — Vidhan Sabha-wise, then Block-wise: at Assembly or Block level the list holds BOTH the Assembly-level members
+    // and the Block-level members, grouped under their Assembly (assembly members first, then each Block). Skipped when a
+    // designation is chosen (a designation belongs to one level only).
+    if ((level === "assembly" || level === "block") && !designationId && !opts._noMerge) {
+      const otherLevel = level === "assembly" ? "block" : "assembly";
+      let asmId = null;   // the Assembly in focus when a location is chosen
+      if (locationId != null) asmId = level === "assembly" ? locationId : (ancOf.get(locationId)?.assembly_id ?? null);
+      const other = await fetchIncompleteDesignation(session, { level: otherLevel, view: "persons", _allPersons: true, _noMerge: true, wings: opts.wings });
+      let extra = other.persons;
+      const mine = [...assignedPersons];
+      // A chosen Assembly → its Blocks' members too; a chosen Block → its Assembly's members too.
+      if (asmId != null) extra = extra.filter((p) => Number(p.assembly_id) === Number(asmId));
+      assignedPersons.length = 0;
+      assignedPersons.push(...sortPersonsByHierarchy([...mine, ...extra]));
+    }
     const total = assignedPersons.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const safePage = Math.min(page, totalPages);
@@ -459,4 +516,21 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     unmapped_holders: unmapped.map(({ norm, raw, anchor, exactLoc, ...u }) => u),
     capped: peopleRows.length >= MAX_PEOPLE,
   };
+}
+
+// Members in hierarchy order: Lok Sabha (master order) → District → Assembly → (assembly members before block members) → Block →
+// person → designation.
+export function sortPersonsByHierarchy(list) {
+  const S = (v) => String(v || "");
+  return list.sort((a, b) =>
+    ((a.lok_sabha_id == null) - (b.lok_sabha_id == null)) ||
+    ((a.lok_sabha_sort ?? 1e9) - (b.lok_sabha_sort ?? 1e9)) ||
+    S(a.lok_sabha_name).localeCompare(S(b.lok_sabha_name)) ||
+    S(a.district_name).localeCompare(S(b.district_name)) ||
+    S(a.assembly_name_h).localeCompare(S(b.assembly_name_h)) ||
+    ((a.block_id != null) - (b.block_id != null)) ||
+    S(a.block_name).localeCompare(S(b.block_name)) ||
+    S(a.person_name).localeCompare(S(b.person_name)) ||
+    S(a.designation_name).localeCompare(S(b.designation_name))
+  );
 }

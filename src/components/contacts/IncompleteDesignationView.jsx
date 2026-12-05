@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Loader2, Network, MapPin, FileText, Download, CheckCircle2, Circle } from "lucide-react";
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { Loader2, Network, MapPin, FileText, Download, CheckCircle2, Circle, Phone } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { MultiSelect } from "@/components/MultiSelect";
 import { wingShortLabel } from "@/lib/wingLabel";
@@ -185,7 +185,9 @@ export default function IncompleteDesignationView() {
             <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">{levelLabel}</label>
             <select className={inp} value={locationId} onChange={(e) => setLocationId(e.target.value)}>
               <option value="">All {levelLabel.toLowerCase()}s</option>
-              {allLocations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              {groupedLocationOptions(level, allLocations).map((g, gi) => g.label
+                ? <optgroup key={`${gi}-${g.label}`} label={g.label}>{g.items.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</optgroup>
+                : g.items.map((l) => <option key={l.id} value={l.id}>{l.name}</option>))}
             </select>
           </div>
         )}
@@ -219,6 +221,21 @@ export default function IncompleteDesignationView() {
 
       {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-2.5 text-sm">{error}</div>}
 
+      {/* A Block is chosen: its Assembly and that Assembly's Vidhan Sabha Prabhari are fetched automatically (no manual entry). */}
+      {level === "block" && locationId && (() => {
+        const b = allLocations.find((l) => String(l.id) === String(locationId));
+        const pr = rows.find((r) => String(r.location_id) === String(locationId))?.assembly_prabhari;
+        if (!b) return null;
+        return (
+          <div className="bg-blue-50 border border-blue-100 rounded-xl px-4 py-3 text-sm flex flex-wrap gap-x-6 gap-y-1" data-testid="idv-block-info">
+            <span><span className="text-gray-500">Block:</span> <strong className="text-gray-900">{b.name}</strong></span>
+            <span><span className="text-gray-500">Assembly:</span> <strong className="text-gray-900" data-testid="idv-block-assembly">{b.assembly_name || "—"}</strong></span>
+            <span><span className="text-gray-500">Vidhan Sabha Prabhari:</span> <strong className="text-gray-900" data-testid="idv-block-prabhari">{pr?.name || "Not assigned"}</strong>{pr?.phone ? <span className="text-gray-600"> · {pr.phone}</span> : null}</span>
+            <span className="text-gray-500">{[b.district_name && `${b.district_name} District`, b.lok_sabha_name && `${b.lok_sabha_name} Lok Sabha`].filter(Boolean).join(" · ")}</span>
+          </div>
+        );
+      })()}
+
       {legend.length > 1 && (
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500" aria-label="District colour legend">
           <span className="font-semibold uppercase tracking-wide text-gray-400 mr-1">Districts</span>
@@ -248,7 +265,9 @@ export default function IncompleteDesignationView() {
                 ) : persons.length === 0 ? (
                   <tr><td colSpan={3} className="px-4 py-10 text-center text-gray-400">No assigned persons match the current filters.</td></tr>
                 ) : persons.map((p, i) => (
-                  <tr key={`${p.contact_id}:${p.designation_id}:${p.location_id}:${i}`} style={bandStyle(p.district_id)} className="hover:brightness-95">
+                  <Fragment key={`${p.contact_id}:${p.designation_id}:${p.location_id}:${i}`}>
+                  {headRowsFor(persons, i, (x) => memberHeads(level, x)).map((h) => <HeadRow key={h.key} h={h} colSpan={3} testId="idv-member-head" />)}
+                  <tr style={bandStyle(p.district_id)} className="hover:brightness-95">
                     <td className="px-4 py-2.5">
                       <span className="inline-flex items-center gap-2">
                         <Avatar name={p.person_name} src={p.photo_url} size={28} className="bg-[#164FA3]/10 border border-gray-200" textClassName="text-[#164FA3] text-[10px]" />
@@ -264,6 +283,7 @@ export default function IncompleteDesignationView() {
                       <span className="inline-flex items-center gap-1.5 text-gray-900"><MapPin size={14} className="text-[#164FA3]" />{p.location_name}</span>
                     </td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -306,8 +326,10 @@ export default function IncompleteDesignationView() {
               <tbody className="divide-y divide-gray-100">
                 {rows.length === 0 ? (
                   <tr><td colSpan={4} className="px-4 py-10 text-center text-gray-400">No records match the current filters.</td></tr>
-                ) : rows.map((r) => (
-                  <tr key={`${r.location_id}:${r.designation_id}`} style={bandStyle(r.district_id)} className="hover:brightness-95">
+                ) : rows.map((r, i) => (
+                  <Fragment key={`${r.location_id}:${r.designation_id}`}>
+                  {headRowsFor(rows, i, (x) => groupHeads(level, x)).map((h) => <HeadRow key={h.key} h={h} colSpan={4} testId="idv-group-head" />)}
+                  <tr style={bandStyle(r.district_id)} className="hover:brightness-95">
                     <td className="px-4 py-2.5">
                       <span className="inline-flex items-center gap-1.5 font-medium text-gray-900"><MapPin size={14} className="text-[#164FA3]" />{r.location_name}</span>
                     </td>
@@ -335,6 +357,7 @@ export default function IncompleteDesignationView() {
                         : <span className="inline-flex items-center gap-1 text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full text-xs font-semibold"><Circle size={12} /> Blank</span>}
                     </td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -365,4 +388,79 @@ function CountCard({ label, value, tone, hint, onClick, active }) {
       {hint ? <div className="text-[11px] font-medium opacity-60 mt-0.5">{hint}</div> : null}
     </button>
   );
+}
+
+// HIERARCHY GROUPING (Lok Sabha → District → Assembly → Block). The server orders rows by that chain; these helpers give the
+// headings a row sits under, and a heading row is drawn whenever one changes. District level: Lok Sabha; Assembly level:
+// Lok Sabha → District; Block level: Lok Sabha → District → Assembly (with its Vidhan Sabha Prabhari, fetched automatically).
+function groupHeads(level, r) {
+  const heads = [];
+  if (!["district", "assembly", "block"].includes(level)) return heads;
+  heads.push({ key: `ls:${r.lok_sabha_id ?? "x"}`, depth: 0, label: r.lok_sabha_name ? `${r.lok_sabha_name} Lok Sabha` : "Lok Sabha not set" });
+  if (level === "assembly" || level === "block") heads.push({ key: `d:${r.district_id ?? "x"}`, depth: 1, label: r.district_name ? `${r.district_name} District` : "District not set" });
+  if (level === "block") heads.push({ key: `a:${r.assembly_id ?? "x"}`, depth: 2, label: r.assembly_name ? `${r.assembly_name} Assembly` : "Assembly not set", prabhari: r.assembly_prabhari || null, showPrabhari: true });
+  return heads;
+}
+// Members list: Lok Sabha → District → Assembly → (All Assembly Members | <Block> Block Members). Levels above the Assembly
+// group Lok Sabha → District only.
+function memberHeads(level, p) {
+  const heads = [];
+  if (!["district", "assembly", "block"].includes(level)) return heads;
+  heads.push({ key: `ls:${p.lok_sabha_id ?? "x"}`, depth: 0, label: p.lok_sabha_name ? `${p.lok_sabha_name} Lok Sabha` : "Lok Sabha not set" });
+  heads.push({ key: `d:${p.district_id ?? "x"}`, depth: 1, label: p.district_name ? `${p.district_name} District` : "District not set" });
+  if (level === "assembly" || level === "block") {
+    heads.push({ key: `a:${p.assembly_id ?? "x"}`, depth: 2, label: p.assembly_name_h ? `${p.assembly_name_h} Assembly` : "Assembly not set" });
+    heads.push(p.block_id != null
+      ? { key: `b:${p.block_id}`, depth: 3, label: `${/\bblock\s*$/i.test(p.block_name || "") ? p.block_name : `${p.block_name} Block`} Members`, sub: true }
+      : { key: `b:asm:${p.assembly_id ?? "x"}`, depth: 3, label: "All Assembly Members", sub: true });
+  }
+  return heads;
+}
+const HEAD_STYLE = [
+  "bg-[#164FA3]/[0.08] text-[#164FA3] font-bold text-sm",
+  "bg-gray-50 text-gray-700 font-semibold text-xs uppercase tracking-wide",
+  "bg-amber-50/60 text-amber-900 font-semibold text-[13px]",
+  "bg-white text-gray-500 font-semibold text-[11px] uppercase tracking-wide",
+];
+const HEAD_PAD = ["pl-4", "pl-7", "pl-10", "pl-14"];
+// Heading rows to draw before row i (those whose key differs from the previous row's heading at that depth).
+function headRowsFor(list, i, headsOf) {
+  const cur = headsOf(list[i]);
+  const prev = i > 0 ? headsOf(list[i - 1]) : [];
+  const out = [];
+  let changed = false;
+  for (let k = 0; k < cur.length; k++) {
+    if (changed || !prev[k] || prev[k].key !== cur[k].key) { changed = true; out.push(cur[k]); }
+  }
+  return out;
+}
+function HeadRow({ h, colSpan, testId }) {
+  return (
+    <tr className={HEAD_STYLE[h.depth] || HEAD_STYLE[3]} data-testid={testId}>
+      <td colSpan={colSpan} className={`${HEAD_PAD[h.depth] || "pl-4"} pr-4 py-2`}>
+        <span>{h.label}</span>
+        {h.showPrabhari && (
+          <span className="ml-3 normal-case font-normal text-xs text-gray-600" data-testid="idv-asm-prabhari">
+            Vidhan Sabha Prabhari: {h.prabhari ? <strong className="text-gray-800">{h.prabhari.name}</strong> : <em className="text-gray-400">Not assigned</em>}
+            {h.prabhari?.phone ? <a href={`tel:${h.prabhari.phone}`} className="ml-1.5 inline-flex items-center gap-0.5 text-[#164FA3] hover:underline"><Phone size={10} />{h.prabhari.phone}</a> : null}
+          </span>
+        )}
+      </td>
+    </tr>
+  );
+}
+// Location dropdown grouped by the hierarchy: District level by Lok Sabha; Assembly by Lok Sabha › District; Block by
+// Lok Sabha › District › Assembly.
+function groupedLocationOptions(level, list) {
+  const label = (l) => level === "district" ? (l.lok_sabha_name ? `${l.lok_sabha_name} Lok Sabha` : "")
+    : level === "assembly" ? [l.lok_sabha_name && `${l.lok_sabha_name} LS`, l.district_name].filter(Boolean).join(" › ")
+    : level === "block" ? [l.lok_sabha_name && `${l.lok_sabha_name} LS`, l.district_name, l.assembly_name].filter(Boolean).join(" › ")
+    : "";
+  const groups = [];
+  for (const l of list) {
+    const g = label(l);
+    if (!groups.length || groups[groups.length - 1].label !== g) groups.push({ label: g, items: [] });
+    groups[groups.length - 1].items.push(l);
+  }
+  return groups;
 }
