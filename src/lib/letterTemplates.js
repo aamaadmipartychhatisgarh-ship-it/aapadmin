@@ -360,6 +360,7 @@ export function normalizeDocument(d) {
     width: Math.max(0, Math.min(500, Number(g?.width) || 0)),
     dx: Math.max(-200, Math.min(200, Number(g?.dx) || 0)),
     dy: Math.max(-200, Math.min(200, Number(g?.dy) || 0)),
+    clean: g?.clean === true,            // background already made transparent (see the editor's cleanSignature)
   }));
   const sl = src.sig_layout && typeof src.sig_layout === "object" ? src.sig_layout : (Array.isArray(src.signatures) ? {} : { arrange: out.signature_align });
   out.sig_layout = {

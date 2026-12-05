@@ -76,6 +76,55 @@ async function failText(r, what) {
   return `${what} (error ${r.status})${reason ? `: ${reason}` : ""}.${hint}`;
 }
 
+// SIGNATURE BACKGROUND REMOVAL — a photographed / scanned signature arrives on white, grey or yellowish paper, which
+// printed as a grey box on the letter. The paper colour is measured (the bright end of the picture), every pixel close
+// to it becomes fully transparent, the ink keeps its own colour (blue / black) with a soft edge, and the empty margins
+// are trimmed. Result: a transparent PNG with only the strokes. Runs automatically on upload and for signatures saved
+// before this existed.
+export function cleanSignature(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(src);
+    const img = new window.Image();
+    img.onload = () => {
+      try {
+        const k = Math.min(1, 900 / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        const x = c.getContext("2d", { willReadFrequently: true });
+        x.drawImage(img, 0, 0, w, h);
+        const d = x.getImageData(0, 0, w, h), a = d.data;
+        // Paper brightness = 80th percentile of the (opaque) pixels' brightness.
+        const hist = new Array(256).fill(0); let n = 0;
+        for (let i = 0; i < a.length; i += 4) { if (a[i + 3] < 128) continue; hist[Math.round(0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2])]++; n++; }
+        let acc = 0, paper = 255;
+        for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * 0.8) { paper = v; break; } }
+        const cut = paper - 28, full = Math.max(0, paper - 95);   // ≥ cut → transparent, ≤ full → fully opaque
+        let minX = w, minY = h, maxX = -1, maxY = -1;
+        for (let i = 0; i < a.length; i += 4) {
+          const lum = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
+          let alpha = lum >= cut ? 0 : lum <= full ? 255 : Math.round(((cut - lum) / (cut - full)) * 255);
+          alpha = Math.min(alpha, a[i + 3]);
+          a[i + 3] = alpha;
+          if (alpha > 0) {
+            // deepen faint ink a little so it prints crisply
+            const f = lum > 90 ? 0.75 : 1; a[i] *= f; a[i + 1] *= f; a[i + 2] *= f;
+          }
+          if (alpha > 40) { const p = i / 4, px = p % w, py = (p - px) / w; if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py; }
+        }
+        x.putImageData(d, 0, 0);
+        if (maxX < 0) return resolve(c.toDataURL("image/png"));           // nothing dark found — keep as is (transparent)
+        const pad = 4, cx = Math.max(0, minX - pad), cy = Math.max(0, minY - pad);
+        const cw = Math.min(w - cx, maxX - minX + 1 + pad * 2), ch = Math.min(h - cy, maxY - minY + 1 + pad * 2);
+        const o = document.createElement("canvas"); o.width = cw; o.height = ch;
+        o.getContext("2d").drawImage(c, cx, cy, cw, ch, 0, 0, cw, ch);
+        resolve(o.toDataURL("image/png"));
+      } catch { resolve(src); }
+    };
+    img.onerror = () => resolve(src);
+    img.src = src;
+  });
+}
+
 function Section({ title, open, onToggle, children, right, testId }) {
   return (
     <div className="border border-gray-100 rounded-xl bg-white" data-testid={testId}>
@@ -354,7 +403,7 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
                       style={{ ...(g.width ? { width: g.width, flexShrink: 0 } : L.arrange === "spread" ? { flex: "1 1 0", minWidth: 0 } : { width: 150, flexShrink: 0 }),
                         marginLeft: i ? L.gap : 0, alignItems: AI[g.align], position: "relative", left: g.dx, top: g.dy }}>
                       {g.img ? <img src={g.img} alt="Signature" style={{ width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" }} />
-                        : <div style={{ width: "100%", maxWidth: 100, height: L.img_h, background: "#e5e7eb" }} title="Upload this signature in the Signatures section" />}
+                        : <div style={{ width: "100%", maxWidth: 100, height: L.img_h, border: "1px dashed #cbd5e1", borderRadius: 3 }} title="Signature space — upload a signature in the Signatures section (this outline is not printed)" />}
                       {g.name && <div style={css(sig, { marginTop: 4, textAlign: g.align })}>{g.name}</div>}
                       {g.designation && <div style={css(sig, { textAlign: g.align })}>{g.designation}</div>}
                     </div>
@@ -507,6 +556,18 @@ export default function LetterEditor() {
   const setStyle = (key, patch) => { setDoc((d) => ({ ...d, styles: { ...d.styles, [key]: { ...(d.styles[key] || {}), ...patch } } })); setDirty(true); };
   const flash = (m) => { setMsg(m); setErr(""); setTimeout(() => setMsg(""), 3500); };
   const loadDoc = (d) => { setDoc(normalizeDocument(d)); setPi(0); };
+  // Signatures uploaded before background removal existed: clean them automatically (once) when the document is shown.
+  const cleaningRef = useRef(new Set());
+  useEffect(() => {
+    const todo = doc.signatures.filter((g) => g.img && !g.clean && !cleaningRef.current.has(g.id));
+    if (!todo.length) return;
+    todo.forEach((g) => cleaningRef.current.add(g.id));
+    (async () => {
+      const done = {};
+      for (const g of todo) done[g.id] = await cleanSignature(g.img);
+      setDoc((d0) => ({ ...d0, signatures: d0.signatures.map((g) => (done[g.id] ? { ...g, img: done[g.id], clean: true } : g)) }));
+    })();
+  }, [doc.signatures]);
 
   async function loadList() {
     const r = await fetch("/api/letters", { cache: "no-store" }).catch(() => null);
@@ -1110,7 +1171,7 @@ export default function LetterEditor() {
                 <div className="flex items-center gap-2">
                   {g.img ? <img src={g.img} alt="" className="h-9 max-w-[110px] object-contain border border-gray-100 rounded" /> : <span className="text-[11px] text-gray-400">No signature image</span>}
                   <label className="ml-auto h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-gray-50">
-                    <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={upload((u) => setSig(i, { img: u }), 700)} data-testid={i === 0 ? "letter-sign-upload" : `sig-upload-${i}`} />
+                    <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={upload(async (u) => setSig(i, { img: await cleanSignature(u), clean: true }), 1200)} data-testid={i === 0 ? "letter-sign-upload" : `sig-upload-${i}`} />
                   </label>
                   {g.img && <button type="button" onClick={() => setSig(i, { img: "" })} className="text-red-400 hover:text-red-600" aria-label="Remove image"><Trash2 size={13} /></button>}
                 </div>
