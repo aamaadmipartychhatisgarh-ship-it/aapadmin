@@ -4,7 +4,7 @@
 //
 // Document shape (a safe subset of TipTap's JSON):
 //   { type: "doc", content: [block…] }
-//   block  = paragraph { attrs: { textAlign, lineHeight, spaceBefore, spaceAfter }, content: [inline…] }
+//   block  = paragraph { attrs: { textAlign, lineHeight, spaceBefore, spaceAfter, nowrap }, content: [inline…] }
 //          | bulletList / orderedList { attrs: { start }, content: [listItem { content: [paragraph…] }] }
 //   inline = text { text, marks: [bold | italic | underline | subscript | superscript |
 //                                  textStyle { color, fontFamily, fontSize }] }
@@ -82,6 +82,7 @@ function cleanPara(b, fontKeys) {
   const lh = clampNum(a.lineHeight, 0.8, 4); if (lh) attrs.lineHeight = lh;
   const sb = clampNum(a.spaceBefore, 0, 72); if (sb) attrs.spaceBefore = sb;
   const sa = clampNum(a.spaceAfter, 0, 72); if (sa) attrs.spaceAfter = sa;
+  if (a.nowrap === true) attrs.nowrap = true;        // Wrap text OFF for this line: one line, shrunk to fit the width
   const content = cleanInline(b?.content, fontKeys);
   const p = { type: "paragraph" };
   if (Object.keys(attrs).length) p.attrs = attrs;

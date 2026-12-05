@@ -113,7 +113,7 @@ const today = () => {
 // Keys that belong to a PAGE (everything else is document-wide).
 export const PAGE_KEYS = ["show_ref", "title", "subtitle", "show_to", "to", "show_subject", "subject", "show_body", "body",
   "show_table", "serial", "serial_label", "columns", "rows", "merges", "show_signature", "show_copy_to", "items",
-  "to_doc", "subject_doc", "body_doc", "cell_bg"];
+  "to_doc", "subject_doc", "body_doc", "cell_bg", "cell_nowrap"];
 
 export const blankPage = (over = {}) => ({
   show_ref: false, title: "", subtitle: "",
@@ -122,6 +122,7 @@ export const blankPage = (over = {}) => ({
   show_signature: false, show_copy_to: false,
   items: [],                    // photos / shapes placed anywhere on the page
   cell_bg: {},                  // table cell background colours: { "row:col": "#rrggbb" }
+  cell_nowrap: {},              // table cells with Wrap text OFF (one line, shrunk to fit): { "row:col": true }
   ...over,
 });
 
@@ -222,6 +223,14 @@ function normalizePage(src) {
     }
   }
   p.cell_bg = bg;
+  const nw = {};
+  if (src?.cell_nowrap && typeof src.cell_nowrap === "object") {
+    for (const [k, v] of Object.entries(src.cell_nowrap)) {
+      const m = /^(\d+):(\d+)$/.exec(k);
+      if (m && v === true && Number(m[1]) < p.rows.length && Number(m[2]) < p.columns.length) nw[k] = true;
+    }
+  }
+  p.cell_nowrap = nw;
   p.merges = normalizeMerges(p.merges, p.rows.length, p.columns.length);
   p.items = Array.isArray(p.items) ? p.items.slice(0, 60).map(normalizeItem).filter(Boolean) : [];
   return p;

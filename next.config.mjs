@@ -13,7 +13,7 @@ const nextConfig = {
   // @react-pdf/renderer (Reports → Download PDF) ships fontkit/yoga internals
   // that break when Next's server compiler tries to bundle them — renderToBuffer
   // then hangs / 500s. Keep it external so it loads as a normal Node module.
-  serverExternalPackages: ["@react-pdf/renderer"],
+  serverExternalPackages: ["@react-pdf/renderer", "fontkit"],
   // Serve runtime-uploaded images (profile photos) through a dynamic route that
   // reads them off disk. `afterFiles` runs only when no static file matched, so
   // build-time assets are still served directly and post-deploy uploads fall

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useEditor, EditorContent, Extension } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { TextStyle, Color, FontFamily, FontSize } from "@tiptap/extension-text-style";
@@ -9,7 +9,7 @@ import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import {
   Bold, Italic, Underline, Subscript as SubIcon, Superscript as SupIcon, List, ListOrdered, AlignLeft, AlignCenter, AlignRight,
-  AlignJustify, Scissors, Copy, ClipboardPaste, AArrowUp, AArrowDown, Baseline, PaintBucket, RemoveFormatting,
+  AlignJustify, Scissors, Copy, ClipboardPaste, AArrowUp, AArrowDown, Baseline, PaintBucket, RemoveFormatting, WrapText,
 } from "lucide-react";
 import { FONTS, fontFamilyName, ITALIC_FAMILY } from "@/lib/letterTemplates";
 import { isRichDoc, textToDoc, docIsEmpty, LINE_HEIGHTS, PARA_SPACINGS } from "@/lib/richText";
@@ -28,6 +28,8 @@ const ParagraphFormat = Extension.create({
         lineHeight: { default: null, renderHTML: (a) => (a.lineHeight ? { style: `line-height: ${a.lineHeight}` } : {}) },
         spaceBefore: { default: null, renderHTML: (a) => (a.spaceBefore ? { style: `margin-top: ${a.spaceBefore}px` } : {}) },
         spaceAfter: { default: null, renderHTML: (a) => (a.spaceAfter ? { style: `margin-bottom: ${a.spaceAfter}px` } : {}) },
+        // Wrap text OFF for this line: stays on one line (shrunk to fit on the page and in the PDF).
+        nowrap: { default: null, renderHTML: (a) => (a.nowrap ? { style: "white-space: nowrap", "data-nowrap": "true" } : {}) },
       },
     }];
   },
@@ -45,7 +47,9 @@ const EXTENSIONS = [
 
 // Same look in edit and view mode: paragraphs without browser margins, italic in the italic family.
 export const RICH_CSS = `
-.lf-rich p{margin:0}
+.lf-rich p{margin:0;overflow-wrap:anywhere}
+.lf-rich p[data-nowrap],.lf-nowrap .ProseMirror p{white-space:nowrap;overflow-wrap:normal}
+.lf-nowrap .ProseMirror{overflow-x:auto}
 .lf-rich em{font-family:'${ITALIC_FAMILY}',sans-serif;font-style:normal}
 .lf-rich sub,.lf-rich sup{font-size:65%;line-height:0}
 .lf-rich ul,.lf-rich ol{margin:0;padding-left:16px}
@@ -79,8 +83,22 @@ function Runs({ nodes }) {
     return sub ? <sub key={i}>{el}</sub> : sup ? <sup key={i}>{el}</sup> : el;
   });
 }
+// A no-wrap line in view mode: one line, zoomed down just enough to fit its box (the PDF shrinks it the same way).
+function FitPara({ nowrap, style, children }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.zoom = "";
+    if (!nowrap) return;
+    const avail = el.clientWidth, need = el.scrollWidth;
+    if (need > avail + 0.5 && avail > 0) el.style.zoom = String(Math.max(0.2, (avail / need) * 0.99));
+  });
+  return <p ref={ref} data-nowrap={nowrap ? "true" : undefined} style={nowrap ? { ...style, whiteSpace: "nowrap", overflowWrap: "normal" } : style}>{children}</p>;
+}
+
 // Static drawing of a rich doc (mirrors the PDF renderer).
-export function RichView({ doc, align, lineHeight = 1.4, prefix }) {
+export function RichView({ doc, align, lineHeight = 1.4, prefix, nowrapAll = false }) {
   const top = isRichDoc(doc) ? doc.content : textToDoc(doc).content;
   const firstPara = top.findIndex((b) => b.type === "paragraph");   // the prefix (e.g. "विषय : ") goes before it
   const blocks = (list, depth) => (list || []).map((b, i) => {
@@ -88,9 +106,9 @@ export function RichView({ doc, align, lineHeight = 1.4, prefix }) {
       const a = b.attrs || {};
       const pre = depth === 0 && i === firstPara && prefix ? <b>{prefix}</b> : null;
       return (
-        <p key={i} style={{ margin: 0, textAlign: a.textAlign || align, lineHeight: a.lineHeight || lineHeight, marginTop: a.spaceBefore || 0, marginBottom: a.spaceAfter || 0, minHeight: "1em" }}>
+        <FitPara key={i} nowrap={!!(a.nowrap || nowrapAll)} style={{ margin: 0, textAlign: a.textAlign || align, lineHeight: a.lineHeight || lineHeight, marginTop: a.spaceBefore || 0, marginBottom: a.spaceAfter || 0, minHeight: "1em" }}>
           {pre}<Runs nodes={b.content} />{!b.content?.length && !pre ? " " : null}
-        </p>
+        </FitPara>
       );
     }
     const ordered = b.type === "orderedList", start = ordered ? (b.attrs?.start || 1) : 1;
@@ -124,10 +142,10 @@ function LiveEditor({ doc, onChange, onEditor, style, placeholder, testId }) {
 }
 
 // A rich text block on the page: static until clicked, then edited in place.
-export function RichField({ doc, onChange, active, onActivate, onEditor, style, align, lineHeight, prefix, placeholder, testId, emptyHint }) {
+export function RichField({ doc, onChange, active, onActivate, onEditor, style, align, lineHeight, prefix, placeholder, testId, emptyHint, nowrapAll = false }) {
   if (active) {
     return (
-      <div style={{ ...style, lineHeight }} className="ring-1 ring-[#164FA3]/50 rounded-sm bg-yellow-50/40">
+      <div style={{ ...style, lineHeight }} className={`ring-1 ring-[#164FA3]/50 rounded-sm bg-yellow-50/40 ${nowrapAll ? "lf-nowrap" : ""}`}>
         {prefix && <b style={{ float: "left", marginRight: 4 }}>{prefix}</b>}
         <style>{`.lf-rich .ProseMirror p{text-align:${align}}`}</style>
         <LiveEditor doc={doc} onChange={onChange} onEditor={onEditor} style={{ textAlign: align }} placeholder={placeholder} testId={`${testId}-editor`} />
@@ -139,7 +157,7 @@ export function RichField({ doc, onChange, active, onActivate, onEditor, style, 
     <div style={style} onMouseDown={(e) => { e.preventDefault(); onActivate(); }} data-testid={testId}
       className={`cursor-text rounded-sm hover:bg-yellow-50/60 ${empty && emptyHint ? "border border-dashed border-gray-300" : ""}`} title="Click to edit and format">
       {empty && emptyHint ? <span style={{ color: "#9ca3af", fontStyle: "italic", fontSize: 10 }}>{emptyHint}</span>
-        : <RichView doc={doc} align={align} lineHeight={lineHeight} prefix={prefix} />}
+        : <RichView doc={doc} align={align} lineHeight={lineHeight} prefix={prefix} nowrapAll={nowrapAll} />}
     </div>
   );
 }
@@ -158,7 +176,7 @@ function Btn({ on, title, onClick, disabled, children, testId }) {
 const Sep = () => <span className="w-px h-6 bg-gray-200 mx-0.5" />;
 const sel = "h-8 rounded-md border border-gray-200 bg-white text-xs px-1 disabled:opacity-40";
 
-export function FormatToolbar({ editor, baseSize, cell, cellBg, onCellBg, onMessage }) {
+export function FormatToolbar({ editor, baseSize, cell, cellBg, onCellBg, cellNowrap, onCellNowrap, onMessage }) {
   const [, force] = useReducer((x) => x + 1, 0);
   useEffect(() => {
     if (!editor) return undefined;
@@ -254,6 +272,15 @@ export function FormatToolbar({ editor, baseSize, cell, cellBg, onCellBg, onMess
           {PARA_SPACINGS.map((n) => <option key={n} value={String(n)}>{n}</option>)}
         </select>
       </label>
+      <Sep />
+      <Btn title={para.nowrap ? "Wrap text is OFF for this line (one line, shrunk to fit) — click to wrap" : "Wrap text is ON for this line — click to keep it on one line"}
+        on={!!ed && !para.nowrap} onClick={() => c().setParagraphFormat({ nowrap: para.nowrap ? null : true }).run()} disabled={dis} testId="fmt-wrap-line">
+        <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold"><WrapText size={14} /> Line</span>
+      </Btn>
+      <Btn title={!cell ? "Wrap text for a table cell — click a cell first" : cellNowrap ? "Wrap text is OFF for this cell (one line, shrunk to fit) — click to wrap" : "Wrap text is ON for this cell — click to keep it on one line"}
+        on={!!cell && !cellNowrap} onClick={() => onCellNowrap(!cellNowrap)} disabled={!cell} testId="fmt-wrap-cell">
+        <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold"><WrapText size={14} /> Cell</span>
+      </Btn>
       <Sep />
       <span className={`inline-flex items-center gap-0.5 ${cell ? "" : "opacity-40"}`} title={cell ? `Cell colour — row ${cell.r + 1}, column ${cell.c + 1}` : "Cell colour — click a table cell first"}>
         <Btn title="Cell colour" onClick={() => onCellBg(bg)} disabled={!cell} testId="fmt-cellbg">

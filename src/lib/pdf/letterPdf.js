@@ -3,7 +3,8 @@ import React from "react";
 import zlib from "zlib";
 import path from "path";
 import { existsSync } from "fs";
-import { isRichDoc } from "@/lib/richText";
+import * as fontkit from "fontkit";
+import { isRichDoc, textToDoc } from "@/lib/richText";
 import {
   normalizeDocument, broomLines, blockStyle, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC,
@@ -54,7 +55,7 @@ const rich = (text, st, extra) => h(Text, { style: ts(st, extra) },
 
 // ---- Rich text (TipTap JSON → PDF) — every run keeps its own bold / italic / underline / sub- & superscript / colour /
 // font / size; every paragraph its own alignment, line spacing and paragraph spacing; bullet and numbered lists.
-function runStyle(marks, st) {
+function runStyle(marks, st, scale = 1) {
   const out = {};
   let italic = false, shift = null;
   for (const m of marks || []) {
@@ -72,16 +73,63 @@ function runStyle(marks, st) {
   }
   if (italic) out.fontFamily = fam(ITALIC_FAMILY);
   if (shift) { out.verticalAlign = shift; out.fontSize = (out.fontSize || st.size) * 0.65; }
+  if (scale !== 1) out.fontSize = (out.fontSize || st.size) * scale;
   return out;
 }
-const inlineRuns = (nodes, st) => (nodes || []).map((n, i) => (n.type === "hardBreak" ? "\n" : h(Text, { key: i, style: runStyle(n.marks, st) }, n.text)));
-function richBlocks(doc, st, { lineHeight = 1.4, prefix = null } = {}) {
+const inlineRuns = (nodes, st, scale) => (nodes || []).map((n, i) => (n.type === "hardBreak" ? "\n" : h(Text, { key: i, style: runStyle(n.marks, st, scale) }, n.text)));
+
+// ---- Text measuring (Wrap text OFF) — the real font files, so a one-line paragraph is shrunk exactly enough to fit.
+const FONT_FILES = Object.fromEntries([
+  ...FONTS.map((f) => [fontFamilyName(f.key), { 400: f.regular, 700: f.bold }]),
+  [ITALIC_FAMILY, { 400: ITALIC_FONT.regular, 700: ITALIC_FONT.bold }],
+]);
+const fkOpen = fontkit.openSync || fontkit.default?.openSync;
+const fontCache = new Map();
+function measureFont(family, bold) {
+  const files = FONT_FILES[family] || FONT_FILES["LF-noto"];
+  const file = files[bold ? 700 : 400];
+  if (!fontCache.has(file)) {
+    try { fontCache.set(file, fkOpen(path.join(FONT_DIR, file))); } catch { fontCache.set(file, null); }
+  }
+  return fontCache.get(file);
+}
+function textWidth(text, family, bold, size) {
+  const f = measureFont(family, bold);
+  if (!f) return String(text).length * size * 0.55;
+  try { return (f.layout(String(text)).advanceWidth / f.unitsPerEm) * size; } catch { return String(text).length * size * 0.55; }
+}
+// Width of a paragraph's widest line at scale 1.
+function paraWidth(nodes, st, prefix) {
+  let line = 0, widest = 0;
+  if (prefix) line += textWidth(prefix, st.family, true, st.size);
+  for (const n of nodes || []) {
+    if (n.type === "hardBreak") { widest = Math.max(widest, line); line = 0; continue; }
+    const marks = n.marks || [];
+    const tsm = marks.find((m) => m.type === "textStyle")?.attrs || {};
+    const italic = marks.some((m) => m.type === "italic");
+    const shifted = marks.some((m) => m.type === "subscript" || m.type === "superscript");
+    const family = italic ? ITALIC_FAMILY : tsm.fontFamily || st.family;
+    const size = (Number.parseFloat(tsm.fontSize) || st.size) * (shifted ? 0.65 : 1);
+    line += textWidth(n.text, family, st.bold || marks.some((m) => m.type === "bold"), size);
+  }
+  return Math.max(widest, line);
+}
+
+// avail = width the text can use (points). nowrapAll = Wrap text OFF for every line (a table cell set to no-wrap).
+function richBlocks(doc, st, { lineHeight = 1.4, prefix = null, avail = 519, nowrapAll = false } = {}) {
   let first = true;
-  const para = (b, key) => {
+  const para = (b, key, width) => {
     const a = b.attrs || {};
-    const runs = inlineRuns(b.content, st);
-    if (first && prefix) runs.unshift(h(Text, { key: "pre", style: { fontWeight: 700 } }, prefix));
+    const pre = first && prefix ? prefix : null;
     first = false;
+    // Wrap text OFF: keep the line on one line and shrink it to the available width (never cut off / overflowing).
+    let scale = 1;
+    if (a.nowrap || nowrapAll) {
+      const need = paraWidth(b.content, st, pre);
+      if (need > width * 0.97) scale = Math.max(0.2, (width * 0.97) / need);
+    }
+    const runs = inlineRuns(b.content, st, scale);
+    if (pre) runs.unshift(h(Text, { key: "pre", style: { fontWeight: 700 } }, pre));
     // A bigger word in the paragraph must make its lines taller (the PDF engine sizes lines from the paragraph's own font
     // size only — a larger run would overflow into the next paragraph).
     let maxSize = st.size;
@@ -91,19 +139,20 @@ function richBlocks(doc, st, { lineHeight = 1.4, prefix = null } = {}) {
       if (fsMark && !shifted) maxSize = Math.max(maxSize, Number.parseFloat(fsMark.attrs.fontSize) || 0);
     }
     const lh = (a.lineHeight || lineHeight) * (maxSize / st.size);
-    return h(Text, { key, style: ts(st, { textAlign: a.textAlign || st.align, lineHeight: lh, marginTop: a.spaceBefore || 0, marginBottom: a.spaceAfter || 0 }) },
+    return h(Text, { key, style: ts(st, { fontSize: st.size * scale, textAlign: a.textAlign || st.align, lineHeight: lh, marginTop: a.spaceBefore || 0, marginBottom: a.spaceAfter || 0 }) },
       ...(runs.length ? runs : ["\u00A0"]));
   };
-  const blocks = (list, depth) => (list || []).map((b, i) => {
-    if (b.type === "paragraph") return para(b, i);
+  const blocks = (list, depth, width) => (list || []).map((b, i) => {
+    if (b.type === "paragraph") return para(b, i, width);
     const ordered = b.type === "orderedList";
     const start = ordered ? (b.attrs?.start || 1) : 1;
+    const indent = (depth ? 12 : 4) + (ordered ? 18 : 12);
     return h(View, { key: i, style: { marginLeft: depth ? 12 : 4 } },
       ...(b.content || []).map((li, j) => h(View, { key: j, wrap: false, style: { flexDirection: "row" } },
         h(Text, { style: ts(st, { width: ordered ? 18 : 12, lineHeight, fontWeight: 400 }) }, ordered ? `${start + j}.` : depth % 2 ? "◦" : "•"),
-        h(View, { style: { flexGrow: 1, flexShrink: 1, flexBasis: 0 } }, ...blocks(li.content, depth + 1)))));
+        h(View, { style: { flexGrow: 1, flexShrink: 1, flexBasis: 0 } }, ...blocks(li.content, depth + 1, width - indent)))));
   });
-  return blocks(doc?.content, 0);
+  return blocks(doc?.content, 0, avail);
 }
 
 // Signatures — up to 5 on ONE line, never split across sheets. Arrangement (spread evenly / left / centre / right),
@@ -221,8 +270,13 @@ function Table({ doc, page }) {
   const hs = blockStyle(doc, "table_head"), cs = blockStyle(doc, "table");
   // Each cell is a bordered View holding its Text: the border never depends on the text (an empty cell in some fonts
   // collapsed and lost its border when the border sat on the Text itself).
-  const box = (flex, last, color, key, text, textStyle, bg) => h(View, { key, style: { flex, borderRightWidth: last ? 0 : 0.8, borderColor: color, paddingVertical: 3, paddingHorizontal: 4, justifyContent: "center", ...(bg ? { backgroundColor: bg } : {}) } },
-    isRichDoc(text) ? h(View, null, ...richBlocks(text, cs, { lineHeight: 1.3 }))
+  // Cell text width = the table width × the cell's share of the columns, minus padding and border.
+  const tableW = PAGE_W - 2 * 38 - 16;
+  const totalFlex = (page.serial ? serialW : 0) + cols.reduce((a, x) => a + x.width, 0) || 1;
+  const cellAvail = (flex) => Math.max(10, (tableW * flex) / totalFlex - 9);
+  const box = (flex, last, color, key, text, textStyle, bg, nowrap) => h(View, { key, style: { flex, borderRightWidth: last ? 0 : 0.8, borderColor: color, paddingVertical: 3, paddingHorizontal: 4, justifyContent: "center", ...(bg ? { backgroundColor: bg } : {}) } },
+    isRichDoc(text) || (nowrap && text)
+      ? h(View, null, ...richBlocks(isRichDoc(text) ? text : textToDoc(text), cs, { lineHeight: 1.3, avail: cellAvail(flex), nowrapAll: !!nowrap }))
       : h(Text, { style: textStyle }, text === "" || text == null ? "\u00A0" : text));
   const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: BLUE, borderWidth: 0.8, borderColor: "#111" } },
     page.serial ? box(serialW, cols.length === 0, "#fff", "s", page.serial_label, ts(hs, { color: "#fff", textAlign: "center" })) : null,
@@ -232,7 +286,7 @@ function Table({ doc, page }) {
     page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), ts(cs, { textAlign: "center", fontWeight: 700 })) : null,
     ...rowCells(page.merges, ri, cols.length).map(({ c, n }) => {
       const w = cols.slice(c, c + n).reduce((a, x) => a + x.width, 0);
-      return box(w, c + n - 1 === cols.length - 1, "#111", c, r[c] || "", ts(cs, { textAlign: cs.align }), page.cell_bg[`${ri}:${c}`]);
+      return box(w, c + n - 1 === cols.length - 1, "#111", c, r[c] || "", ts(cs, { textAlign: cs.align }), page.cell_bg[`${ri}:${c}`], page.cell_nowrap[`${ri}:${c}`]);
     })));
   return h(View, { style: { marginTop: 14, marginHorizontal: 8 } }, head, ...rows);
 }

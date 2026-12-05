@@ -253,7 +253,7 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
             {page.show_body && <RichField {...field("body")} doc={page.body_doc} onChange={(d) => setPage({ body_doc: d })} style={css(body, { marginTop: 12 })} align={body.align} lineHeight={1.6}
               testId={`pv-body-${index}`} emptyHint="Click here to write the letter text…" placeholder="Write here…" />}
             {page.show_table && cols.length > 0 && (
-              <table style={{ marginTop: 14, width: "calc(100% - 16px)", marginLeft: 8, borderCollapse: "collapse" }} data-testid={`pv-table-${index}`}>
+              <table style={{ marginTop: 14, width: "calc(100% - 16px)", marginLeft: 8, borderCollapse: "collapse", tableLayout: "fixed" }} data-testid={`pv-table-${index}`}>
                 <thead>
                   <tr style={{ background: BLUE, color: "#fff" }}>
                     {page.serial && <th style={css(th, { width: pct(0.9), border: "0.8px solid #111", padding: "3px 4px", textAlign: "center" })}>{page.serial_label}</th>}
@@ -272,6 +272,7 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
                             style={{ border: "0.8px solid #111", padding: 0, verticalAlign: "top", background: page.cell_bg[`${ri}:${c}`] || undefined, boxShadow: inSel ? "inset 0 0 0 2px rgba(22,79,163,0.55)" : undefined }}>
                             <RichField active={isActive("cell", ri, c)} onActivate={() => { onSelect(); setActive({ page: index, key: "cell", r: ri, c }); }} onEditor={onEditor}
                               doc={r[c] || ""} onChange={(d) => setCell(ri, c, d)} style={css(td, { padding: "2px 4px", minHeight: td.size + 8 })} align={td.align} lineHeight={1.3}
+                              nowrapAll={!!page.cell_nowrap[`${ri}:${c}`]}
                               testId={`pv-cell-${index}-${ri}-${c}`} />
                           </td>
                         );
@@ -645,6 +646,18 @@ export default function LetterEditor() {
       if (color) bg[`${cellTarget.r}:${c}`] = color; else delete bg[`${cellTarget.r}:${c}`];
     }
     setPageAt(cellTarget.page, { cell_bg: bg });
+  }
+
+  // Wrap text for a cell (or the cells picked for merging) — off = one line, shrunk to fit the cell.
+  function setCellNowrap(off) {
+    if (!cellTargetValid) return;
+    const pg = doc.pages[cellTarget.page];
+    const nw = { ...pg.cell_nowrap };
+    for (const { c, n } of rowCells(pg.merges, cellTarget.r, pg.columns.length)) {
+      if (c + n - 1 < cellTarget.c1 || c > cellTarget.c2) continue;
+      if (off) nw[`${cellTarget.r}:${c}`] = true; else delete nw[`${cellTarget.r}:${c}`];
+    }
+    setPageAt(cellTarget.page, { cell_nowrap: nw });
   }
 
   // Print = the exported PDF, printed — so print and PDF are always identical.
@@ -1051,7 +1064,9 @@ export default function LetterEditor() {
             <FormatToolbar editor={editor} baseSize={active ? blockStyle(doc, active.key === "cell" ? "table" : active.key).size : 10.5}
               cell={cellTargetValid ? { r: cellTarget.r, c: cellTarget.c1 } : null}
               cellBg={cellTargetValid ? doc.pages[cellTarget.page].cell_bg[`${cellTarget.r}:${cellTarget.c1}`] : null}
-              onCellBg={setCellBg} onMessage={(m) => flash(m)} />
+              onCellBg={setCellBg}
+              cellNowrap={cellTargetValid ? !!doc.pages[cellTarget.page].cell_nowrap[`${cellTarget.r}:${cellTarget.c1}`] : false} onCellNowrap={setCellNowrap}
+              onMessage={(m) => flash(m)} />
           </div>
           <div className="space-y-6" ref={wrapRef}>
           {doc.pages.map((p, i) => (

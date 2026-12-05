@@ -1,6 +1,6 @@
 {
   "name": "tempapp",
-  "version": "0.1.671",
+  "version": "0.1.672",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -26,6 +26,7 @@
     "clsx": "^2.1.1",
     "dotenv": "^17.4.2",
     "exceljs": "^4.4.0",
+    "fontkit": "2.0.4",
     "lucide-react": "^1.16.0",
     "mysql2": "^3.22.3",
     "next": "16.2.6",
