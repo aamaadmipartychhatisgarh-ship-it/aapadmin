@@ -10,7 +10,7 @@ import PageHeader from "@/components/PageHeader";
 import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichText";
 import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
-  docHeadline, broomLines, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
+  docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
@@ -81,13 +81,6 @@ function Inline({ value, onChange, className = "", style, placeholder = "", test
     className={`bg-transparent outline-none focus:bg-yellow-50/70 rounded-sm ${className}`} style={style} />;
 }
 
-function Broom() {
-  return (
-    <svg width="70" height="21" viewBox="0 0 100 30">
-      {broomLines().map(([x1, y1, x2, y2], i) => <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#111" strokeWidth={i === 0 ? 2.4 : 0.8} />)}
-    </svg>
-  );
-}
 const css = (st, extra = {}) => ({ fontFamily: `'${st.family}', sans-serif`, fontSize: st.size, fontWeight: st.bold ? 700 : 400, ...extra });
 const Rich = ({ text }) => boldRuns(text).map((r, i) => (r.b ? <b key={i} style={{ fontWeight: 700 }}>{r.t}</b> : <Fragment key={i}>{r.t}</Fragment>));
 
@@ -98,7 +91,8 @@ function LetterheadPreview({ lh }) {
   const font = { fontFamily: "'LF-noto', sans-serif" };
   const symbol = (
     <div className="flex flex-col items-end">
-      {lh.symbol_img ? <img src={lh.symbol_img} alt="" style={{ width: 70, height: 26, objectFit: "contain" }} /> : <Broom />}
+      {lh.symbol_img ? <img src={lh.symbol_img} alt="" style={{ width: 70, height: 26, objectFit: "contain" }} />
+        : <img src="/letter/broom.png" alt="Broom" data-testid="pv-broom" style={{ width: 76, height: 24, objectFit: "contain" }} />}
       {lh.symbol_label && <div style={{ fontSize: 6, marginTop: 3 }}>{lh.symbol_label}</div>}
     </div>
   );
@@ -1045,7 +1039,7 @@ export default function LetterEditor() {
             <Field label="Symbol caption"><input className={inp} value={doc.letterhead.symbol_label} onChange={(e) => setLh({ symbol_label: e.target.value })} /></Field>
             <div className="flex items-center gap-2">
               <span className="text-xs text-gray-500">Symbol image</span>
-              {doc.letterhead.symbol_img ? <img src={doc.letterhead.symbol_img} alt="" className="h-7 max-w-[90px] object-contain" /> : <span className="text-[11px] text-gray-400">built-in broom</span>}
+              {doc.letterhead.symbol_img ? <img src={doc.letterhead.symbol_img} alt="" className="h-7 max-w-[90px] object-contain" /> : <img src="/letter/broom.png" alt="Broom" className="h-6 max-w-[90px] object-contain" title="Party broom symbol (default)" />}
               <label className="ml-auto h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-gray-50">
                 <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg" className="hidden" onChange={upload((u) => setLh({ symbol_img: u }), 600)} />
               </label>

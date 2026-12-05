@@ -20,6 +20,7 @@ const isImg = (s) => typeof s === "string" && /^data:image\/(png|jpe?g);base64,/
 
 // Register every bundled font family once (regular + bold). A missing file falls back to the default family.
 const FONT_DIR = path.join(process.cwd(), "public", "fonts");
+const BROOM_FILE = path.join(process.cwd(), "public", "letter", "broom.png");
 let fontsDone = false;
 const available = new Set();
 function ensureLetterFonts() {
@@ -177,7 +178,9 @@ function Symbol({ lh, base, align = "flex-end" }) {
   return h(View, { style: { alignItems: align } },
     isImg(lh.symbol_img)
       ? h(Image, { src: lh.symbol_img, style: { width: 70, height: 26, objectFit: "contain" } })
-      : h(Svg, { width: 70, height: 21, viewBox: "0 0 100 30" }, ...broomLines().map(([x1, y1, x2, y2], i) => h(Line, { key: i, x1, y1, x2, y2, stroke: "#111", strokeWidth: i === 0 ? 2.4 : 0.8 }))),
+      : existsSync(BROOM_FILE)
+        ? h(Image, { src: BROOM_FILE, style: { width: 76, height: 24, objectFit: "contain" } })   // the party's broom symbol (public/letter/broom.png)
+        : h(Svg, { width: 70, height: 21, viewBox: "0 0 100 30" }, ...broomLines().map(([x1, y1, x2, y2], i) => h(Line, { key: i, x1, y1, x2, y2, stroke: "#111", strokeWidth: i === 0 ? 2.4 : 0.8 }))),
     lh.symbol_label ? h(Text, { style: { fontFamily: base, fontSize: 6, color: "#222", marginTop: 3 } }, lh.symbol_label) : null);
 }
 
