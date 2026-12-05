@@ -19,7 +19,8 @@ export default function NotificationBell() {
   useEffect(() => {
     const load = () => fetch("/api/notifications").then((r) => r.json()).then((d) => setAlerts(d.alerts || [])).catch(() => {});
     load();
-    const id = setInterval(load, 60000);
+    // Refresh only while the tab is visible (background tabs don't poll).
+    const id = setInterval(() => { if (document.visibilityState === "visible") load(); }, 60000);
     return () => clearInterval(id);
   }, []);
 

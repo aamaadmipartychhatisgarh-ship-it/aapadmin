@@ -1,6 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
-import { mediaFilterSql } from "@/lib/contactMediaFilter";
+import { mediaFilterSql, photoSql } from "@/lib/contactMediaFilter";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -177,6 +177,25 @@ export async function GET(req) {
 
     const workerJoin = "LEFT JOIN workers w ON w.id = c.worker_id";
 
+    // ?counts=1 — every count card in ONE query (instead of one request per card): Pending / Assigned / Pool / Done over the
+    // current filters, plus Address / Photo (same rules as the checkboxes). Send it WITHOUT a status filter.
+    if (searchParams.get("counts") === "1") {
+      const ps = await photoSql("c", { verified: false });
+      const [cr] = await query(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(${statusWhere("pending")}), 0) AS pending,
+                COALESCE(SUM(${statusWhere("assigned")}), 0) AS assigned,
+                COALESCE(SUM(${statusWhere("pool")}), 0) AS pool,
+                COALESCE(SUM(${statusWhere("done")}), 0) AS done,
+                COALESCE(SUM(c.address IS NOT NULL AND TRIM(c.address) <> ''), 0) AS address,
+                COALESCE(SUM(IFNULL(${ps}, 0)), 0) AS photo
+           FROM contacts c ${workerJoin} ${where}`,
+        params
+      );
+      const n = (v) => Number(v || 0);
+      return NextResponse.json({ counts: { total: n(cr?.total), pending: n(cr?.pending), assigned: n(cr?.assigned), pool: n(cr?.pool), done: n(cr?.done), address: n(cr?.address), photo: n(cr?.photo) } },
+        { headers: { "Cache-Control": "no-store" } });
+    }
     const countRows = await query(`SELECT COUNT(*) AS total FROM contacts c ${workerJoin} ${where}`, params);
     const total = Number(countRows[0]?.total || 0);
 

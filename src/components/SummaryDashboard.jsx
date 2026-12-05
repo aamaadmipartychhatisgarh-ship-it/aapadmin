@@ -117,7 +117,7 @@ export default function SummaryDashboard({
     load();
     // Live auto-refresh only while viewing today's data (every 45s), so numbers
     // stay current without a manual refresh. Historical views are static.
-    const id = isToday ? setInterval(load, 45000) : null;
+    const id = isToday ? setInterval(() => { if (document.visibilityState === "visible") load(); }, 45000) : null;
     return () => { alive = false; if (id) clearInterval(id); };
   }, [range.from, range.to, isToday, summaryUrl]);
 

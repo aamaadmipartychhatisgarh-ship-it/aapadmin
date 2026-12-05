@@ -10,10 +10,13 @@ export default function Heartbeat() {
 
   useEffect(() => {
     if (status !== "authenticated") return;
-    const ping = () => fetch("/api/heartbeat", { method: "POST" }).catch(() => {});
+    // Only while the tab is actually open on screen — a background tab doesn't ping (fewer requests to the server); it pings
+    // again as soon as it is shown.
+    const ping = () => { if (document.visibilityState === "visible") fetch("/api/heartbeat", { method: "POST" }).catch(() => {}); };
     ping();
-    const id = setInterval(ping, 30000);
-    return () => clearInterval(id);
+    const id = setInterval(ping, 60000);
+    document.addEventListener("visibilitychange", ping);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", ping); };
   }, [status]);
 
   return null;

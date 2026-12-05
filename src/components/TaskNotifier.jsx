@@ -61,7 +61,8 @@ export default function TaskNotifier() {
     }
 
     poll();
-    const iv = setInterval(() => { if (!stopped) poll(); }, 20000);
+    // Poll only while the tab is visible (background tabs stay quiet), every 30 s.
+    const iv = setInterval(() => { if (!stopped && document.visibilityState === "visible") poll(); }, 30000);
     return () => { stopped = true; clearInterval(iv); };
   }, [status]);
 

@@ -274,7 +274,7 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Reload the page of results whenever a filter or the page number changes.
-  useEffect(() => { if (!scopeLoading) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, sortKey, sortDir]);
+  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, sortKey, sortDir]);
   // Any filter change (not a page change) jumps back to page 1 and drops any
   // bulk selection — a selection made under one filter view shouldn't silently
   // carry over and get acted on under a different one.
@@ -301,10 +301,9 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Assignment Summary counts — independent of the active status pill.
-  useEffect(() => { if (!scopeLoading) loadCounts(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, assignedTo]);
-  async function loadCounts() {
-    const seq = ++countSeq.current;
-    setCountsLoading(true);
+  useEffect(() => { if (!scopeLoading) loadCounts({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, assignedTo]);
+  const lastCountsKey = useRef({ key: "", at: 0 });
+  async function loadCounts({ dedupe = false } = {}) {
     const base = new URLSearchParams();
     if (zoneId) base.set("zone_id", zoneId);
     if (lokSabhaId) base.set("lok_sabha_id", lokSabhaId);
@@ -317,25 +316,20 @@ export default function ContactsModule({ session, mode }) {
     if (assignedTo.length) base.set("assigned_to", assignedTo.join(","));
     if (sourceF) base.set("source", sourceF);
     if (rfaF) base.set("rfa_status", rfaF);
-    base.set("page_size", "1");
-    const fetchCount = async (status) => {
-      const p = new URLSearchParams(base);
-      p.set("status", status);
-      const r = await fetch(`${cfg.listUrl}?${p}`, { cache: "no-store" });
-      return r.ok ? (await r.json()).total ?? 0 : 0;
-    };
-    // Address / Photo counts (PROMPT 2) — across the SAME scope, independent of
-    // the status pill: total contacts that have a real address / a stored photo.
-    const fetchFlag = async (flag) => {
-      const p = new URLSearchParams(base);
-      p.set(flag, "1");
-      const r = await fetch(`${cfg.listUrl}?${p}`, { cache: "no-store" });
-      return r.ok ? (await r.json()).total ?? 0 : 0;
-    };
-    const [pending, assigned, pool, done, address, photo] = await Promise.all([
-      fetchCount("pending"), fetchCount("assigned"), fetchCount("pool"), fetchCount("done"),
-      fetchFlag("has_address"), fetchFlag("has_photo"),
-    ]);
+    // ONE request for every count card (?counts=1), instead of six. Skipped when the same counts were just loaded.
+    base.set("counts", "1");
+    const key = base.toString();
+    // Effects can fire several times while the page settles (same filters): don't repeat an identical request.
+    if (dedupe && key === lastCountsKey.current.key && Date.now() - lastCountsKey.current.at < 3000) return;   // the same request is already loading / just loaded
+    lastCountsKey.current = { key, at: Date.now() };
+    const seq = ++countSeq.current;
+    setCountsLoading(true);
+    let c = null;
+    try {
+      const r = await fetch(`${cfg.listUrl}?${base}`, { cache: "no-store" });
+      c = r.ok ? (await r.json()).counts : null;
+    } catch (e) { c = null; }
+    const { pending = 0, assigned = 0, pool = 0, done = 0, address = 0, photo = 0 } = c || {};
     if (seq !== countSeq.current) return;
     setCounts({ pending, assigned, pool, done, address, photo });
     setCountsLoading(false);
@@ -732,7 +726,13 @@ export default function ContactsModule({ session, mode }) {
     return { contacts: d.contacts || [], total: d.total ?? (d.contacts || []).length };
   }
 
-  async function load() {
+  const lastLoadKey = useRef({ key: "", at: 0 });
+  async function load({ dedupe = false } = {}) {
+    // Filter effects can fire several times while the page settles with the SAME filters (array identities change, deep-link
+    // values arrive): an identical request made moments ago is not sent again. Explicit reloads (after a save) always run.
+    const key = buildParams(page).toString();
+    if (dedupe && key === lastLoadKey.current.key && Date.now() - lastLoadKey.current.at < 2000) return;
+    lastLoadKey.current = { key, at: Date.now() };
     // Several effects (filter change, URL deep-link, search debounce) can fire
     // loads near-simultaneously. Tag each request and only let the latest one
     // apply, so a slower earlier response can't clobber the current filter.
@@ -770,7 +770,7 @@ export default function ContactsModule({ session, mode }) {
   const editingHasNext = editingIndex != null && ((editingIndex < contacts.length - 1) || page * pageSize < total);
 
   useEffect(() => {
-    const t = setTimeout(load, 300);
+    const t = setTimeout(() => load({ dedupe: true }), 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
