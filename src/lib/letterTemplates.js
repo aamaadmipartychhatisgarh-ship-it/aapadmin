@@ -144,7 +144,7 @@ export const MAX_SIGNATURES = 5;
 export const newSignature = (over = {}) => ({ id: Math.random().toString(36).slice(2, 10), img: "", name: "", designation: "", align: "center", width: 0, dx: 0, dy: 0, ...over });
 // area = what shows (on the page AND in the PDF / print) where a signature has no image yet:
 // "box" a light bordered box to sign in by hand, "line" a signature line, "none" just space.
-export const DEFAULT_SIG_LAYOUT = { arrange: "left", gap: 24, margin_top: 40, img_h: 42, area: "box" };
+export const DEFAULT_SIG_LAYOUT = { arrange: "left", gap: 24, margin_top: 40, img_h: 42, area: "box", box_color: "#e5e7eb" };
 export const SIG_AREAS = [{ key: "box", label: "Box" }, { key: "line", label: "Line" }, { key: "none", label: "None" }];
 const baseDoc = () => ({
   ref_no: "",
@@ -372,6 +372,7 @@ export function normalizeDocument(d) {
     margin_top: Math.max(0, Math.min(300, Number(sl.margin_top ?? DEFAULT_SIG_LAYOUT.margin_top) || 0)),
     img_h: Math.max(20, Math.min(120, Number(sl.img_h ?? DEFAULT_SIG_LAYOUT.img_h) || DEFAULT_SIG_LAYOUT.img_h)),
     area: ["box", "line", "none"].includes(sl.area) ? sl.area : DEFAULT_SIG_LAYOUT.area,
+    box_color: isHexColor(sl.box_color) ? sl.box_color.toLowerCase() : DEFAULT_SIG_LAYOUT.box_color,   // fill of the signature box
   };
   out.signature_img = ""; out.signatory_name = ""; out.signatory_designation = "";
   out.font = FONTS.some((f) => f.key === out.font) ? out.font : "noto";

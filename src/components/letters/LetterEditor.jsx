@@ -407,7 +407,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                           // The signature area — same as printed (box / line / space). Click it to add the signature image.
                           <label key={L.area} className="cursor-pointer group/sig relative block" data-testid={`pv-sig-area-${i}`} onMouseDown={(e) => e.stopPropagation()}
                             style={{ width: "100%", maxWidth: 120, height: L.img_h,
-                              ...(L.area === "box" ? { border: "0.8px solid #9ca3af", borderRadius: 3 } : L.area === "line" ? { borderBottom: "0.8px solid #374151" } : { outline: "1px dashed #e5e7eb" }) }}
+                              ...(L.area === "box" ? { border: "0.8px solid #9ca3af", borderRadius: 3, background: L.box_color } : L.area === "line" ? { borderBottom: "0.8px solid #374151" } : { outline: "1px dashed #e5e7eb" }) }}
                             title="Signature area — click to add a signature image (printed as shown)">
                             <span className="absolute inset-0 hidden group-hover/sig:flex items-center justify-center text-[8px] font-semibold text-[#164FA3] bg-blue-50/80">+ Add signature</span>
                             <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={onSigUpload(i)} data-testid={`pv-sig-upload-${i}`} />
@@ -1174,6 +1174,12 @@ export default function LetterEditor() {
                   <button key={a.key} type="button" onClick={() => setSigLayout({ area: a.key })} aria-pressed={doc.sig_layout.area === a.key} data-testid={`sig-area-${a.key}`}
                     className={`h-7 px-2.5 rounded-md border text-xs font-medium ${doc.sig_layout.area === a.key ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>{a.label}</button>
                 ))}
+                {doc.sig_layout.area === "box" && (
+                  <label className="inline-flex items-center gap-1 ml-1 text-gray-600" title="Box colour">
+                    <input type="color" value={doc.sig_layout.box_color} onChange={(e) => setSigLayout({ box_color: e.target.value })} className="w-7 h-7 rounded border border-gray-200" data-testid="sig-box-color" /> Colour
+                    {doc.sig_layout.box_color !== "#e5e7eb" && <button type="button" onClick={() => setSigLayout({ box_color: "#e5e7eb" })} className="text-[10px] text-gray-500 hover:text-gray-800 ml-1">Grey</button>}
+                  </label>
+                )}
                 <span className="text-[10px] text-gray-400 w-full">Shown on the page and printed in the PDF, so it can be signed by hand. Click the area on the page to add a signature image.</span>
               </div>
             </div>
