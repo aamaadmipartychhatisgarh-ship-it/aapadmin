@@ -14,7 +14,35 @@ export const DEFAULT_LETTERHEAD = {
   symbol_img: "",              // optional uploaded image (data URL); empty = the built-in broom drawing
   footer1: "Phone : +91 9718500606 | Email : contact@aamaadmiparty.org",
   footer2: "www.aamaadmiparty.org | Facebook : AamAadmiParty | Twitter : @AamAadmiParty",
+  // Header design: classic (saffron + green swooshes) | centered | minimal | image (your own uploaded header) | none
+  // (plain page — for printing on pre-printed letterhead paper).
+  layout: "classic",
+  color_a: "#FF7A00",          // saffron
+  color_b: "#139A2E",          // green
+  show_arc: true,              // grey arc on the right
+  header_img: "",              // layout "image": full-width header picture (data URL)
+  header_img_h: 0,             // its height in points at full page width
+  show_footer: true,
+  footer_img: "",              // optional full-width footer picture instead of the two footer lines
+  footer_img_h: 0,
 };
+export const HEADER_LAYOUTS = [
+  { key: "classic", label: "Classic — saffron & green swoosh" },
+  { key: "centered", label: "Centered — name in the middle, straight bands" },
+  { key: "minimal", label: "Minimal — name with a thin line" },
+  { key: "image", label: "My own header image (upload)" },
+  { key: "none", label: "No header (pre-printed paper)" },
+];
+// Space the header and footer take on every sheet → where the page content starts / must stop.
+export function headerMetrics(lh) {
+  const L = lh?.layout || "classic";
+  const imgH = Math.max(0, Math.min(260, Number(lh?.header_img_h) || 0));
+  const top = L === "centered" ? 118 : L === "minimal" ? 96 : L === "image" ? (lh?.header_img ? imgH + 18 : 40) : L === "none" ? 40 : 122;
+  const fImgH = Math.max(0, Math.min(140, Number(lh?.footer_img_h) || 0));
+  const bottom = !lh?.show_footer ? 36 : lh?.footer_img ? fImgH + 16 : 66;
+  return { top, bottom, imgH, fImgH };
+}
+export const isHexColor = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
 
 // Fonts bundled in public/fonts — every one carries Hindi (Devanagari) + English and a real Bold. Same files are used by the
 // screen preview (@font-face) and the PDF, so what you see is what is exported.
@@ -78,13 +106,14 @@ const today = () => {
 
 // Keys that belong to a PAGE (everything else is document-wide).
 export const PAGE_KEYS = ["show_ref", "title", "subtitle", "show_to", "to", "show_subject", "subject", "show_body", "body",
-  "show_table", "serial", "serial_label", "columns", "rows", "show_signature", "show_copy_to"];
+  "show_table", "serial", "serial_label", "columns", "rows", "merges", "show_signature", "show_copy_to", "items"];
 
 export const blankPage = (over = {}) => ({
   show_ref: false, title: "", subtitle: "",
   show_to: false, to: "", show_subject: false, subject: "", show_body: true, body: "",
-  show_table: false, serial: true, serial_label: "क्रम संख्या", columns: [], rows: [],
+  show_table: false, serial: true, serial_label: "क्रम संख्या", columns: [], rows: [], merges: [],
   show_signature: false, show_copy_to: false,
+  items: [],                    // photos / shapes placed anywhere on the page
   ...over,
 });
 
@@ -151,7 +180,7 @@ export const TEMPLATES = [
 
 export function newDocument(templateKey = "announcement", letterhead = null) {
   const t = TEMPLATES.find((x) => x.key === templateKey) || TEMPLATES[0];
-  return normalizeDocument({ template: t.key, letterhead: { ...DEFAULT_LETTERHEAD, ...(letterhead || {}) }, ...t.make() });
+  return normalizeDocument({ template: t.key, letterhead: normalizeLetterhead(letterhead), ...t.make() });
 }
 
 function normalizePage(src) {
@@ -161,7 +190,71 @@ function normalizePage(src) {
   p.rows = Array.isArray(p.rows) ? p.rows.map((r) => p.columns.map((_, i) => String((Array.isArray(r) ? r[i] : "") ?? ""))) : [];
   for (const k of ["title", "subtitle", "to", "subject", "body", "serial_label"]) p[k] = String(p[k] ?? "");
   for (const k of ["show_ref", "show_to", "show_subject", "show_body", "show_table", "serial", "show_signature", "show_copy_to"]) p[k] = !!p[k];
+  p.merges = normalizeMerges(p.merges, p.rows.length, p.columns.length);
+  p.items = Array.isArray(p.items) ? p.items.slice(0, 60).map(normalizeItem).filter(Boolean) : [];
   return p;
+}
+
+// Merged table cells: { r: row, c: first column, n: how many columns } — horizontal merges, no overlaps.
+export function normalizeMerges(list, nRows, nCols) {
+  const out = [];
+  const taken = new Set();
+  for (const m of Array.isArray(list) ? list : []) {
+    const r = Math.trunc(Number(m?.r)), c = Math.trunc(Number(m?.c));
+    let n = Math.trunc(Number(m?.n));
+    if (!(r >= 0 && r < nRows && c >= 0 && c < nCols && n >= 2)) continue;
+    n = Math.min(n, nCols - c);
+    if (n < 2) continue;
+    let clash = false;
+    for (let k = c; k < c + n; k++) if (taken.has(`${r}:${k}`)) clash = true;
+    if (clash) continue;
+    for (let k = c; k < c + n; k++) taken.add(`${r}:${k}`);
+    out.push({ r, c, n });
+  }
+  return out.sort((a, b) => a.r - b.r || a.c - b.c);
+}
+// For one row: [{ c, n }] cells to draw (merged cells span n columns, the rest n = 1).
+export function rowCells(merges, r, nCols) {
+  const cells = [];
+  for (let c = 0; c < nCols;) {
+    const m = merges.find((x) => x.r === r && x.c === c);
+    const n = m ? m.n : 1;
+    cells.push({ c, n });
+    c += n;
+  }
+  return cells;
+}
+
+// Photos & shapes on a page — positioned in page points (A4 = 595 × 842).
+export const ITEM_TYPES = [
+  { key: "image", label: "Photo / image" },
+  { key: "rect", label: "Rectangle / box" },
+  { key: "ellipse", label: "Circle / oval" },
+  { key: "line", label: "Line" },
+];
+const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+const col = (v, d) => (v === "transparent" || isHexColor(v) ? v : d);
+export function normalizeItem(it) {
+  if (!it || typeof it !== "object" || !ITEM_TYPES.some((t) => t.key === it.type)) return null;
+  if (it.type === "image" && !/^data:image\/(png|jpe?g);base64,/i.test(String(it.src || ""))) return null;
+  return {
+    id: String(it.id || Math.random().toString(36).slice(2, 10)).slice(0, 20),
+    type: it.type,
+    x: num(it.x, 60, -200, 795), y: num(it.y, 200, -200, 1042),
+    w: num(it.w, 120, 4, 800), h: num(it.h, it.type === "line" ? 4 : 80, 2, 1100),
+    src: it.type === "image" ? String(it.src) : "",
+    fit: it.fit === "cover" ? "cover" : "contain",
+    fill: col(it.fill, it.type === "rect" || it.type === "ellipse" ? "transparent" : "transparent"),
+    stroke: col(it.stroke, "#0B3A9A"),
+    sw: num(it.sw, it.type === "image" ? 0 : 1.5, 0, 12),
+    radius: num(it.radius, 0, 0, 200),
+    opacity: num(it.opacity, 1, 0.05, 1),
+    text: it.type === "rect" || it.type === "ellipse" ? String(it.text || "") : "",
+    color: col(it.color, "#111111"),
+    size: num(it.size, 11, 6, 48),
+    bold: !!it.bold,
+    align: ["left", "center", "right"].includes(it.align) ? it.align : "center",
+  };
 }
 
 // Bring any stored / posted / uploaded document to the full current shape. Documents saved before pages existed (all
@@ -172,7 +265,7 @@ export function normalizeDocument(d) {
   const out = { ...base };
   for (const k of Object.keys(base)) if (k in src) out[k] = src[k];
   out.template = String(src.template || "custom").slice(0, 40);
-  out.letterhead = { ...DEFAULT_LETTERHEAD, ...(src.letterhead || {}) };
+  out.letterhead = normalizeLetterhead(src.letterhead);
   const pages = Array.isArray(src.pages) && src.pages.length ? src.pages : [src];
   out.pages = pages.slice(0, 50).map(normalizePage);
   out.copy_to = Array.isArray(out.copy_to) ? out.copy_to.map((x) => String(x ?? "")) : [];
@@ -193,6 +286,19 @@ export function normalizeDocument(d) {
   }
   out.styles = styles;
   return out;
+}
+
+export function normalizeLetterhead(lh) {
+  const o = { ...DEFAULT_LETTERHEAD, ...(lh && typeof lh === "object" ? lh : {}) };
+  for (const k of ["party_name", "address", "contact", "symbol_label", "footer1", "footer2", "symbol_img", "header_img", "footer_img"]) o[k] = String(o[k] ?? "");
+  if (!HEADER_LAYOUTS.some((x) => x.key === o.layout)) o.layout = "classic";
+  o.color_a = isHexColor(o.color_a) ? o.color_a : DEFAULT_LETTERHEAD.color_a;
+  o.color_b = isHexColor(o.color_b) ? o.color_b : DEFAULT_LETTERHEAD.color_b;
+  o.show_arc = o.show_arc !== false;
+  o.show_footer = o.show_footer !== false;
+  o.header_img_h = Math.max(0, Math.min(260, Number(o.header_img_h) || 0));
+  o.footer_img_h = Math.max(0, Math.min(140, Number(o.footer_img_h) || 0));
+  return o;
 }
 
 // Name shown in the saved list: first page's title / subject.

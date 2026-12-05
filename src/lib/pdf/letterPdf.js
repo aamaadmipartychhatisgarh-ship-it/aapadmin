@@ -1,10 +1,10 @@
-import { renderToBuffer, Document, Page, View, Text, Image, Svg, Path, Line, Font } from "@react-pdf/renderer";
+import { renderToBuffer, Document, Page, View, Text, Image, Svg, Path, Line, Rect, Ellipse, Font } from "@react-pdf/renderer";
 import React from "react";
 import zlib from "zlib";
 import path from "path";
 import { existsSync } from "fs";
 import {
-  normalizeDocument, broomLines, blockStyle, boldRuns, FONTS, fontFamilyName,
+  normalizeDocument, broomLines, blockStyle, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC,
 } from "@/lib/letterTemplates";
 
@@ -44,26 +44,84 @@ const ts = (st, extra = {}) => ({ fontFamily: fam(st.family), fontSize: st.size,
 const rich = (text, st, extra) => h(Text, { style: ts(st, extra) },
   ...boldRuns(text).map((r, i) => (r.b ? h(Text, { key: i, style: { fontWeight: 700 } }, r.t) : r.t)));
 
+function Symbol({ lh, base, align = "flex-end" }) {
+  return h(View, { style: { alignItems: align } },
+    isImg(lh.symbol_img)
+      ? h(Image, { src: lh.symbol_img, style: { width: 70, height: 26, objectFit: "contain" } })
+      : h(Svg, { width: 70, height: 21, viewBox: "0 0 100 30" }, ...broomLines().map(([x1, y1, x2, y2], i) => h(Line, { key: i, x1, y1, x2, y2, stroke: "#111", strokeWidth: i === 0 ? 2.4 : 0.8 }))),
+    lh.symbol_label ? h(Text, { style: { fontFamily: base, fontSize: 6, color: "#222", marginTop: 3 } }, lh.symbol_label) : null);
+}
+
+// The letterhead drawn on every sheet, in the chosen design.
 function Letterhead({ lh, base }) {
+  const L = lh.layout;
+  const m = headerMetrics(lh);
+  const t = (txt, style) => (txt ? h(Text, { style: { fontFamily: base, color: "#222", ...style } }, txt) : null);
+  const bg = [];
+  if (lh.show_arc && L !== "none") bg.push(h(Path, { key: "arc", d: GREY_ARC, fill: "#E6E7EA" }));
+  if (L === "classic") bg.push(h(Path, { key: "o", d: SWOOSH_ORANGE, fill: lh.color_a }), h(Path, { key: "g", d: SWOOSH_GREEN, fill: lh.color_b }));
+  if (L === "centered") bg.push(h(Rect, { key: "o", x: 0, y: 88, width: PAGE_W, height: 6, fill: lh.color_a }), h(Rect, { key: "g", x: 0, y: 96, width: PAGE_W, height: 6, fill: lh.color_b }));
+  if (L === "minimal") bg.push(h(Rect, { key: "o", x: 20, y: 70, width: PAGE_W - 40, height: 2.2, fill: lh.color_a }), h(Rect, { key: "g", x: 20, y: 74, width: PAGE_W - 40, height: 1, fill: lh.color_b }));
+  const footerY = PAGE_H - m.bottom + 6;
+  if (lh.show_footer && !lh.footer_img) bg.push(h(Line, { key: "fl", x1: 18, y1: footerY, x2: PAGE_W - 18, y2: footerY, strokeWidth: 1.2, stroke: "#1F2A44" }));
+  let head = null;
+  if (L === "classic") {
+    head = [
+      h(View, { key: "n", style: { position: "absolute", top: 8, left: 20, width: 400 } },
+        t(lh.party_name, { fontSize: 22, fontWeight: 700, color: "#111" }), t(lh.address, { fontSize: 7.5, marginTop: 1 }), t(lh.contact, { fontSize: 7.5, marginTop: 1 })),
+      h(View, { key: "s", style: { position: "absolute", top: 14, right: 16, width: 110 } }, h(Symbol, { lh, base })),
+    ];
+  } else if (L === "centered") {
+    head = [
+      h(View, { key: "n", style: { position: "absolute", top: 10, left: 90, width: PAGE_W - 180, alignItems: "center" } },
+        t(lh.party_name, { fontSize: 24, fontWeight: 700, color: "#111", textAlign: "center" }), t(lh.address, { fontSize: 7.5, marginTop: 2, textAlign: "center" }), t(lh.contact, { fontSize: 7.5, marginTop: 1, textAlign: "center" })),
+      h(View, { key: "s", style: { position: "absolute", top: 16, right: 16, width: 80 } }, h(Symbol, { lh, base })),
+    ];
+  } else if (L === "minimal") {
+    head = [
+      h(View, { key: "n", style: { position: "absolute", top: 10, left: 20, width: 420 } },
+        t(lh.party_name, { fontSize: 18, fontWeight: 700, color: "#111" }), t([lh.address, lh.contact].filter(Boolean).join("  ·  "), { fontSize: 7, marginTop: 2 })),
+      h(View, { key: "s", style: { position: "absolute", top: 10, right: 16, width: 110 } }, h(Symbol, { lh, base })),
+    ];
+  } else if (L === "image" && isImg(lh.header_img)) {
+    head = h(Image, { src: lh.header_img, style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: m.imgH, objectFit: "fill" } });
+  }
+  let foot = null;
+  if (lh.show_footer) {
+    foot = isImg(lh.footer_img)
+      ? h(Image, { src: lh.footer_img, style: { position: "absolute", top: PAGE_H - m.fImgH, left: 0, width: PAGE_W, height: m.fImgH, objectFit: "fill" } })
+      : h(View, { style: { position: "absolute", top: footerY + 6, left: 20, width: PAGE_W - 40, alignItems: "center" } },
+        t(lh.footer1, { fontSize: 7.5, color: "#333" }), t(lh.footer2, { fontSize: 7.5, color: "#333", marginTop: 2 }));
+  }
   return h(View, { fixed: true, style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: PAGE_H } },
-    h(Svg, { width: PAGE_W, height: PAGE_H, viewBox: `0 0 ${PAGE_W} ${PAGE_H}`, style: { position: "absolute", top: 0, left: 0 } },
-      h(Path, { d: GREY_ARC, fill: "#E6E7EA" }),
-      h(Path, { d: SWOOSH_ORANGE, fill: "#FF7A00" }),
-      h(Path, { d: SWOOSH_GREEN, fill: "#139A2E" }),
-      h(Line, { x1: 18, y1: 788, x2: PAGE_W - 18, y2: 788, strokeWidth: 1.2, stroke: "#1F2A44" })),
-    h(View, { style: { position: "absolute", top: 8, left: 20, width: 400 } },
-      h(Text, { style: { fontFamily: base, fontSize: 22, fontWeight: 700, color: "#111" } }, lh.party_name),
-      lh.address ? h(Text, { style: { fontFamily: base, fontSize: 7.5, color: "#222", marginTop: 1 } }, lh.address) : null,
-      lh.contact ? h(Text, { style: { fontFamily: base, fontSize: 7.5, color: "#222", marginTop: 1 } }, lh.contact) : null),
-    h(View, { style: { position: "absolute", top: 14, right: 16, width: 110, alignItems: "flex-end" } },
-      isImg(lh.symbol_img)
-        ? h(Image, { src: lh.symbol_img, style: { width: 70, height: 26, objectFit: "contain" } })
-        : h(Svg, { width: 70, height: 21, viewBox: "0 0 100 30" }, ...broomLines().map(([x1, y1, x2, y2], i) => h(Line, { key: i, x1, y1, x2, y2, stroke: "#111", strokeWidth: i === 0 ? 2.4 : 0.8 }))),
-      lh.symbol_label ? h(Text, { style: { fontFamily: base, fontSize: 6, color: "#222", marginTop: 3 } }, lh.symbol_label) : null),
-    h(View, { style: { position: "absolute", top: 794, left: 20, width: PAGE_W - 40, alignItems: "center" } },
-      lh.footer1 ? h(Text, { style: { fontFamily: base, fontSize: 7.5, color: "#333" } }, lh.footer1) : null,
-      lh.footer2 ? h(Text, { style: { fontFamily: base, fontSize: 7.5, color: "#333", marginTop: 2 } }, lh.footer2) : null),
-    h(Text, { style: { position: "absolute", top: 822, right: 22, fontFamily: base, fontSize: 6.5, color: "#888" }, render: ({ pageNumber, totalPages }) => (totalPages > 1 ? `Page ${pageNumber} / ${totalPages}` : "") }));
+    h(Svg, { width: PAGE_W, height: PAGE_H, viewBox: `0 0 ${PAGE_W} ${PAGE_H}`, style: { position: "absolute", top: 0, left: 0 } }, ...bg),
+    ...(Array.isArray(head) ? head : [head]), foot,
+    h(Text, { style: { position: "absolute", top: PAGE_H - 14, right: 22, fontFamily: base, fontSize: 6.5, color: "#888" }, render: ({ pageNumber, totalPages }) => (totalPages > 1 ? `Page ${pageNumber} / ${totalPages}` : "") }));
+}
+
+// Photos & shapes placed on a page (absolute, in page points).
+function Items({ items }) {
+  return items.map((it, i) => {
+    const pos = { position: "absolute", left: it.x, top: it.y, width: it.w, height: it.h, opacity: it.opacity };
+    // "No fill" = white at 0 opacity ("none" turned black inside the front layer).
+    const fillProps = it.fill === "transparent" ? { fill: "#FFFFFF", fillOpacity: 0 } : { fill: it.fill };
+    const strokeProps = it.sw ? { stroke: it.stroke, strokeWidth: it.sw } : { stroke: "#FFFFFF", strokeOpacity: 0, strokeWidth: 0 };
+    if (it.type === "image") {
+      return h(Image, { key: i, src: it.src, style: { ...pos, objectFit: it.fit, borderRadius: it.radius, borderWidth: it.sw, borderColor: it.stroke } });
+    }
+    if (it.type === "line") {
+      return h(Svg, { key: i, style: pos, width: it.w, height: it.h, viewBox: `0 0 ${it.w} ${it.h}` },
+        h(Line, { x1: 0, y1: it.h / 2, x2: it.w, y2: it.h / 2, stroke: it.stroke, strokeWidth: Math.max(0.5, it.sw) }));
+    }
+    const half = it.sw / 2;
+    const shape = it.type === "ellipse"
+      ? h(Ellipse, { cx: it.w / 2, cy: it.h / 2, rx: Math.max(1, it.w / 2 - half), ry: Math.max(1, it.h / 2 - half), ...fillProps, ...strokeProps })
+      : h(Rect, { x: half, y: half, width: Math.max(1, it.w - it.sw), height: Math.max(1, it.h - it.sw), rx: it.radius, ry: it.radius, ...fillProps, ...strokeProps });
+    return h(View, { key: i, style: pos },
+      h(Svg, { style: { position: "absolute", top: 0, left: 0 }, width: it.w, height: it.h, viewBox: `0 0 ${it.w} ${it.h}` }, shape),
+      it.text ? h(View, { style: { position: "absolute", top: 0, left: 0, width: it.w, height: it.h, justifyContent: "center", paddingHorizontal: 6 } },
+        h(Text, { style: { fontFamily: fam("LF-noto"), fontSize: it.size, fontWeight: it.bold ? 700 : 400, color: it.color, textAlign: it.align } }, it.text)) : null);
+  });
 }
 
 const JUSTIFY = { left: "flex-start", center: "center", right: "flex-end" };
@@ -88,9 +146,13 @@ function Table({ doc, page }) {
   const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: BLUE, borderWidth: 0.8, borderColor: "#111" } },
     page.serial ? box(serialW, cols.length === 0, "#fff", "s", page.serial_label, ts(hs, { color: "#fff", textAlign: "center" })) : null,
     ...cols.map((c, i) => box(c.width, i === cols.length - 1, "#fff", i, c.label, ts(hs, { color: "#fff", textAlign: hs.align }))));
+  // Merged cells span several columns (their width = the columns' widths added up); text wraps inside every cell.
   const rows = page.rows.map((r, ri) => h(View, { key: ri, wrap: false, style: { flexDirection: "row", borderLeftWidth: 0.8, borderRightWidth: 0.8, borderBottomWidth: 0.8, borderColor: "#111", minHeight: 18 } },
     page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), ts(cs, { textAlign: "center", fontWeight: 700 })) : null,
-    ...cols.map((c, i) => box(c.width, i === cols.length - 1, "#111", i, r[i] || "", ts(cs, { textAlign: cs.align })))));
+    ...rowCells(page.merges, ri, cols.length).map(({ c, n }) => {
+      const w = cols.slice(c, c + n).reduce((a, x) => a + x.width, 0);
+      return box(w, c + n - 1 === cols.length - 1, "#111", c, r[c] || "", ts(cs, { textAlign: cs.align }));
+    })));
   return h(View, { style: { marginTop: 14, marginHorizontal: 8 } }, head, ...rows);
 }
 
@@ -142,9 +204,17 @@ function LetterDocument({ doc }) {
   const base = fam(fontFamilyName(doc.font));
   const first = doc.pages[0] || {};
   return h(Document, { title: String(first.title || first.subject || "Announcement"), author: doc.letterhead.party_name, creator: "AAP Admin · Announcement", keywords: embedPayload(doc) },
-    ...doc.pages.map((page, i) => h(Page, { key: i, size: "A4", style: { fontFamily: base, paddingTop: 122, paddingBottom: 66, paddingHorizontal: 38, color: "#111" } },
-      h(Letterhead, { lh: doc.letterhead, base: fam("LF-noto") }),   // letterhead = fixed branding, always the default font
-      ...PageContent({ doc, page }).filter(Boolean))));
+    ...doc.pages.map((page, i) => {
+      const m = headerMetrics(doc.letterhead);
+      return h(Page, { key: i, size: "A4", style: { fontFamily: base, paddingTop: m.top, paddingBottom: m.bottom, paddingHorizontal: 38, color: "#111" } },
+        h(Letterhead, { lh: doc.letterhead, base: fam("LF-noto") }),   // letterhead = fixed branding, always the default font
+        ...PageContent({ doc, page }).filter(Boolean),
+        // Photos & shapes IN FRONT of the text (as in the editor), on the first sheet of this page only — a fixed layer
+        // drawn last, rendering its items just on sub-page 1 (an absolute element after long content would land on the
+        // last sheet instead).
+        page.items.length ? h(View, { fixed: true, style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: PAGE_H },
+          render: ({ subPageNumber }) => (subPageNumber === 1 ? h(View, { style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: PAGE_H } }, ...Items({ items: page.items })) : null) }) : null);
+    }));
 }
 
 export async function buildLetterPdf(input) {

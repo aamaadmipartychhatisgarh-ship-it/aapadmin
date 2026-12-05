@@ -1,15 +1,16 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
   ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw, FileUp, Bold, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Type, Files, Copy,
+  Type, Files, Copy, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop,
 } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, broomLines, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
+  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges,
 } from "@/lib/letterTemplates";
 
 // ANNOUNCEMENT — edit a party-letterhead document (Announcement table, Letter, Appointment Letter, Notice, or a blank
@@ -25,15 +26,28 @@ const ALIGN_ICON = { left: AlignLeft, center: AlignCenter, right: AlignRight, ju
 const FONT_FACES = FONTS.map((f) => `@font-face{font-family:'${fontFamilyName(f.key)}';src:url('/fonts/${f.regular}') format('truetype');font-weight:400;font-display:swap}
 @font-face{font-family:'${fontFamilyName(f.key)}';src:url('/fonts/${f.bold}') format('truetype');font-weight:700;font-display:swap}`).join("\n");
 
-function readImage(file, maxKb = 800) {
+// Read an uploaded picture, shrink it to at most maxDim px (keeps PDFs small) → { url (data URL), w, h }.
+// PNG stays PNG (transparent signatures / logos); everything else becomes JPEG.
+function readImage(file, maxDim = 1600) {
   return new Promise((resolve, reject) => {
-    if (!file) return resolve("");
-    if (!/^image\/(png|jpe?g)$/i.test(file.type)) return reject(new Error("Please choose a PNG or JPG image."));
-    if (file.size > maxKb * 1024) return reject(new Error(`Image is too large (max ${maxKb} KB).`));
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result || ""));
-    r.onerror = () => reject(new Error("Could not read the image."));
-    r.readAsDataURL(file);
+    if (!file) return resolve(null);
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) return reject(new Error("Please choose a PNG, JPG or WEBP image."));
+    if (file.size > 15 * 1024 * 1024) return reject(new Error("Image is too large (max 15 MB)."));
+    const src = URL.createObjectURL(file);
+    const img = new window.Image();
+    img.onload = () => {
+      const k = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const png = file.type === "image/png";
+      const ctx = c.getContext("2d");
+      if (!png) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); }
+      ctx.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(src);
+      resolve({ url: c.toDataURL(png ? "image/png" : "image/jpeg", 0.86), w: img.naturalWidth, h: img.naturalHeight });
+    };
+    img.onerror = () => { URL.revokeObjectURL(src); reject(new Error("Could not read the image.")); };
+    img.src = src;
   });
 }
 
@@ -101,12 +115,133 @@ function Broom() {
 const css = (st, extra = {}) => ({ fontFamily: `'${st.family}', sans-serif`, fontSize: st.size, fontWeight: st.bold ? 700 : 400, ...extra });
 const Rich = ({ text }) => boldRuns(text).map((r, i) => (r.b ? <b key={i} style={{ fontWeight: 700 }}>{r.t}</b> : <Fragment key={i}>{r.t}</Fragment>));
 
+// Table cell: wraps text and grows with it (Enter = new line inside the cell), like the PDF.
+function CellArea({ value, onChange, style, testId }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return;
+    el.style.height = "0px"; el.style.height = `${el.scrollHeight}px`;
+  }, [value, style.fontSize, style.fontFamily, style.fontWeight]);
+  return <textarea ref={ref} rows={1} value={value} onChange={(e) => onChange(e.target.value)} data-testid={testId}
+    className="block w-full px-1 py-0.5 bg-transparent outline-none focus:bg-yellow-50/70 rounded-sm resize-none overflow-hidden"
+    style={{ ...style, lineHeight: 1.35, minHeight: (style.fontSize || 10) + 8 }} />;
+}
+
+// Letterhead preview in the chosen design (mirrors the PDF's Letterhead).
+function LetterheadPreview({ lh }) {
+  const m = headerMetrics(lh);
+  const L = lh.layout;
+  const font = { fontFamily: "'LF-noto', sans-serif" };
+  const symbol = (
+    <div className="flex flex-col items-end">
+      {lh.symbol_img ? <img src={lh.symbol_img} alt="" style={{ width: 70, height: 26, objectFit: "contain" }} /> : <Broom />}
+      {lh.symbol_label && <div style={{ fontSize: 6, marginTop: 3 }}>{lh.symbol_label}</div>}
+    </div>
+  );
+  const footerY = PAGE_H - m.bottom + 6;
+  return (
+    <>
+      <svg width={PAGE_W} height={PAGE_H} viewBox={`0 0 ${PAGE_W} ${PAGE_H}`} className="absolute inset-0 pointer-events-none">
+        {lh.show_arc && L !== "none" && <path d={GREY_ARC} fill="#E6E7EA" />}
+        {L === "classic" && <><path d={SWOOSH_ORANGE} fill={lh.color_a} /><path d={SWOOSH_GREEN} fill={lh.color_b} /></>}
+        {L === "centered" && <><rect x="0" y="88" width={PAGE_W} height="6" fill={lh.color_a} /><rect x="0" y="96" width={PAGE_W} height="6" fill={lh.color_b} /></>}
+        {L === "minimal" && <><rect x="20" y="70" width={PAGE_W - 40} height="2.2" fill={lh.color_a} /><rect x="20" y="74" width={PAGE_W - 40} height="1" fill={lh.color_b} /></>}
+        {lh.show_footer && !lh.footer_img && <line x1="18" y1={footerY} x2={PAGE_W - 18} y2={footerY} stroke="#1F2A44" strokeWidth="1.2" />}
+      </svg>
+      {L === "classic" && (<>
+        <div className="absolute" style={{ top: 8, left: 20, width: 400, ...font }}>
+          <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.25 }}>{lh.party_name}</div>
+          {lh.address && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.address}</div>}
+          {lh.contact && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.contact}</div>}
+        </div>
+        <div className="absolute" style={{ top: 14, right: 16, width: 110, ...font }}>{symbol}</div>
+      </>)}
+      {L === "centered" && (<>
+        <div className="absolute text-center" style={{ top: 10, left: 90, width: PAGE_W - 180, ...font }}>
+          <div style={{ fontSize: 24, fontWeight: 700, lineHeight: 1.25 }}>{lh.party_name}</div>
+          {lh.address && <div style={{ fontSize: 7.5, marginTop: 2 }}>{lh.address}</div>}
+          {lh.contact && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.contact}</div>}
+        </div>
+        <div className="absolute" style={{ top: 16, right: 16, width: 80, ...font }}>{symbol}</div>
+      </>)}
+      {L === "minimal" && (<>
+        <div className="absolute" style={{ top: 10, left: 20, width: 420, ...font }}>
+          <div style={{ fontSize: 18, fontWeight: 700, lineHeight: 1.25 }}>{lh.party_name}</div>
+          <div style={{ fontSize: 7, marginTop: 2 }}>{[lh.address, lh.contact].filter(Boolean).join("  ·  ")}</div>
+        </div>
+        <div className="absolute" style={{ top: 10, right: 16, width: 110, ...font }}>{symbol}</div>
+      </>)}
+      {L === "image" && (lh.header_img
+        ? <img src={lh.header_img} alt="Header" className="absolute top-0 left-0" style={{ width: PAGE_W, height: m.imgH, objectFit: "fill" }} data-testid="pv-header-img" />
+        : <div className="absolute top-2 left-0 right-0 text-center text-[11px] text-gray-400">Upload your header image in “Letterhead & header”</div>)}
+      {lh.show_footer && (lh.footer_img
+        ? <img src={lh.footer_img} alt="Footer" className="absolute left-0" style={{ top: PAGE_H - m.fImgH, width: PAGE_W, height: m.fImgH, objectFit: "fill" }} />
+        : <div className="absolute text-center" style={{ top: footerY + 6, left: 20, width: PAGE_W - 40, fontSize: 7.5, color: "#333", ...font }}>
+          {lh.footer1 && <div>{lh.footer1}</div>}{lh.footer2 && <div style={{ marginTop: 2 }}>{lh.footer2}</div>}
+        </div>)}
+    </>
+  );
+}
+
+// Photos & shapes on the page — drag to move, drag the blue corner to resize (positions in page points).
+function ItemsLayer({ items, scale, selId, onSelect, onChange }) {
+  const start = (e, it, mode) => {
+    e.stopPropagation(); e.preventDefault();
+    onSelect(it.id);
+    const sx = e.clientX, sy = e.clientY, o = { x: it.x, y: it.y, w: it.w, h: it.h };
+    const ratio = o.h / o.w;
+    const move = (ev) => {
+      const dx = (ev.clientX - sx) / scale, dy = (ev.clientY - sy) / scale;
+      if (mode === "move") onChange(it.id, { x: Math.round(o.x + dx), y: Math.round(o.y + dy) });
+      else {
+        const w = Math.max(8, Math.round(o.w + dx));
+        const h = it.type === "line" ? o.h : it.type === "image" && !ev.shiftKey ? Math.max(8, Math.round(w * ratio)) : Math.max(8, Math.round(o.h + dy));
+        onChange(it.id, { w, h });
+      }
+    };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  };
+  return items.map((it) => {
+    const sel = it.id === selId;
+    const fill = it.fill === "transparent" ? "transparent" : it.fill;
+    let inner = null;
+    if (it.type === "image") inner = <img src={it.src} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: it.fit, borderRadius: it.radius, border: it.sw ? `${it.sw}px solid ${it.stroke}` : "none", boxSizing: "border-box" }} />;
+    else if (it.type === "line") inner = <svg width={it.w} height={it.h} className="block"><line x1="0" y1={it.h / 2} x2={it.w} y2={it.h / 2} stroke={it.stroke} strokeWidth={Math.max(0.5, it.sw)} /></svg>;
+    else {
+      const half = it.sw / 2;
+      inner = (
+        <>
+          <svg width={it.w} height={it.h} className="absolute inset-0">
+            {it.type === "ellipse"
+              ? <ellipse cx={it.w / 2} cy={it.h / 2} rx={Math.max(1, it.w / 2 - half)} ry={Math.max(1, it.h / 2 - half)} fill={fill === "transparent" ? "none" : fill} stroke={it.sw ? it.stroke : "none"} strokeWidth={it.sw} />
+              : <rect x={half} y={half} width={Math.max(1, it.w - it.sw)} height={Math.max(1, it.h - it.sw)} rx={it.radius} ry={it.radius} fill={fill === "transparent" ? "none" : fill} stroke={it.sw ? it.stroke : "none"} strokeWidth={it.sw} />}
+          </svg>
+          {it.text && <div className="absolute inset-0 flex items-center px-1.5" style={{ justifyContent: { left: "flex-start", center: "center", right: "flex-end" }[it.align] }}>
+            <div style={{ fontFamily: "'LF-noto', sans-serif", fontSize: it.size, fontWeight: it.bold ? 700 : 400, color: it.color, textAlign: it.align, whiteSpace: "pre-wrap", width: "100%" }}>{it.text}</div>
+          </div>}
+        </>
+      );
+    }
+    return (
+      <div key={it.id} data-testid="pv-item" data-type={it.type} onPointerDown={(e) => start(e, it, "move")} onMouseDown={(e) => e.stopPropagation()}
+        className="absolute select-none" title="Drag to move · blue corner to resize"
+        style={{ left: it.x, top: it.y, width: it.w, height: it.h, opacity: it.opacity, cursor: "move", touchAction: "none", outline: sel ? "1.5px dashed #164FA3" : "none", outlineOffset: 2, zIndex: 5 }}>
+        {inner}
+        {sel && <span onPointerDown={(e) => start(e, it, "resize")} data-testid="pv-item-resize" title="Drag to resize (images keep their shape; hold Shift to stretch)"
+          style={{ position: "absolute", right: -6, bottom: -6, width: 12, height: 12, background: "#164FA3", border: "2px solid #fff", borderRadius: 3, cursor: "nwse-resize" }} />}
+      </div>
+    );
+  });
+}
+
 // One A4 page preview (PDF points = CSS px, scaled to the available width).
-function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPage, setCell, setDoc }) {
+function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPage, setCell, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange }) {
   const pageRef = useRef(null);
   const [height, setHeight] = useState(PAGE_H);
   useEffect(() => { if (pageRef.current) setHeight(Math.max(PAGE_H, pageRef.current.scrollHeight)); });
   const lh = doc.letterhead;
+  const hm = headerMetrics(lh);
   const st = (k) => blockStyle(doc, k);
   const base = fontFamilyName(doc.font);
   const cols = page.columns;
@@ -125,24 +260,10 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
         <div ref={pageRef} data-testid="letter-preview" data-page={index}
           style={{ width: PAGE_W, minHeight: PAGE_H, transform: `scale(${scale})`, transformOrigin: "top left", fontFamily: `'${base}', sans-serif`, color: "#111" }}
           className={`absolute top-0 left-0 bg-white shadow-lg overflow-hidden ${selected ? "ring-4 ring-[#164FA3]/60" : "ring-1 ring-gray-200"}`}>
-          <svg width={PAGE_W} height={PAGE_H} viewBox={`0 0 ${PAGE_W} ${PAGE_H}`} className="absolute inset-0 pointer-events-none">
-            <path d={GREY_ARC} fill="#E6E7EA" /><path d={SWOOSH_ORANGE} fill="#FF7A00" /><path d={SWOOSH_GREEN} fill="#139A2E" />
-            <line x1="18" y1="788" x2={PAGE_W - 18} y2="788" stroke="#1F2A44" strokeWidth="1.2" />
-          </svg>
-          <div className="absolute" style={{ top: 8, left: 20, width: 400, fontFamily: "'LF-noto', sans-serif" }}>
-            <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.25 }}>{lh.party_name}</div>
-            {lh.address && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.address}</div>}
-            {lh.contact && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.contact}</div>}
-          </div>
-          <div className="absolute flex flex-col items-end" style={{ top: 14, right: 16, width: 110, fontFamily: "'LF-noto', sans-serif" }}>
-            {lh.symbol_img ? <img src={lh.symbol_img} alt="" style={{ width: 70, height: 26, objectFit: "contain" }} /> : <Broom />}
-            {lh.symbol_label && <div style={{ fontSize: 6, marginTop: 3 }}>{lh.symbol_label}</div>}
-          </div>
-          <div className="absolute text-center" style={{ top: 794, left: 20, width: PAGE_W - 40, fontSize: 7.5, color: "#333", fontFamily: "'LF-noto', sans-serif" }}>
-            {lh.footer1 && <div>{lh.footer1}</div>}{lh.footer2 && <div style={{ marginTop: 2 }}>{lh.footer2}</div>}
-          </div>
+          <LetterheadPreview lh={lh} />
+          <ItemsLayer items={page.items} scale={scale} selId={selItem} onSelect={(id) => { onSelect(); onSelectItem(id); }} onChange={onItemChange} />
 
-          <div className="relative" style={{ padding: "122px 38px 66px" }}>
+          <div className="relative" style={{ padding: `${hm.top}px 38px ${hm.bottom}px` }}>
             {page.show_ref && (
               <div className="flex justify-between items-end" style={{ marginTop: 6, fontSize: 10.5 }}>
                 <span className="flex items-end"><b>Ref. No. :&nbsp;</b><Inline value={doc.ref_no} onChange={(v) => setDoc({ ref_no: v })} className="border-b border-black" style={{ width: 120, fontSize: 10 }} testId={`pv-ref-${index}`} /></span>
@@ -174,11 +295,16 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
                   {page.rows.map((r, ri) => (
                     <tr key={ri} style={{ height: 18 }}>
                       {page.serial && <td style={css(td, { border: "0.8px solid #111", textAlign: "center", fontWeight: 700 })}>{ri + 1}</td>}
-                      {cols.map((c, ci) => (
-                        <td key={ci} style={{ border: "0.8px solid #111", padding: 0 }}>
-                          <Inline value={r[ci] || ""} onChange={(v) => setCell(ri, ci, v)} className="w-full px-1" style={css(td, { height: td.size + 8, textAlign: td.align })} testId={`pv-cell-${index}-${ri}-${ci}`} />
-                        </td>
-                      ))}
+                      {rowCells(page.merges, ri, cols.length).map(({ c, n }) => {
+                        const inSel = cellSel && cellSel.page === index && cellSel.r === ri && c >= cellSel.c1 && c + n - 1 <= cellSel.c2;
+                        return (
+                          <td key={c} colSpan={n} data-testid={`pv-td-${index}-${ri}-${c}`} data-span={n}
+                            onMouseDown={(e) => onCell(ri, c, n, e.shiftKey)}
+                            style={{ border: "0.8px solid #111", padding: 0, verticalAlign: "top", background: inSel ? "rgba(22,79,163,0.10)" : undefined }}>
+                            <CellArea value={r[c] || ""} onChange={(v) => setCell(ri, c, v)} style={css(td, { textAlign: td.align })} testId={`pv-cell-${index}-${ri}-${c}`} />
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>
@@ -307,8 +433,10 @@ export default function LetterEditor() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const [open, setOpen] = useState({ pages: true, doc: true, table: true, text: false, style: false, sign: false, copy: false, lh: false });
+  const [open, setOpen] = useState({ pages: true, doc: true, table: true, text: false, items: false, style: false, sign: false, copy: false, lh: false });
   const [picker, setPicker] = useState(false);
+  const [cellSel, setCellSel] = useState(null);     // { page, r, c1, c2 } — table cells chosen for merging
+  const [selItem, setSelItem] = useState(null);     // selected photo / shape id
   const tog = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const wrapRef = useRef(null);
   const [scale, setScale] = useState(1);
@@ -418,9 +546,9 @@ export default function LetterEditor() {
       setDefaultLh(d.letterhead); flash("Default letterhead saved — new documents will use it.");
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   }
-  const upload = (apply, maxKb) => async (e) => {
+  const upload = (apply, maxDim = 900) => async (e) => {
     const f = e.target.files?.[0]; e.target.value = "";
-    try { const url = await readImage(f, maxKb); if (url) apply(url); } catch (x) { setErr(x.message); }
+    try { const img = await readImage(f, maxDim); if (img) apply(img.url, img); } catch (x) { setErr(x.message); }
   };
 
   // Pages
@@ -452,19 +580,69 @@ export default function LetterEditor() {
 
   // Table editing (selected page)
   const addColumn = () => setPage({ columns: [...page.columns, { label: "New column", width: 2 }], rows: page.rows.map((r) => [...r, ""]) });
-  const removeColumn = (i) => setPage({ columns: page.columns.filter((_, j) => j !== i), rows: page.rows.map((r) => r.filter((_, j) => j !== i)) });
+  const removeColumn = (i) => {
+    const merges = page.merges.map((m) => (i < m.c ? { ...m, c: m.c - 1 } : i < m.c + m.n ? { ...m, n: m.n - 1 } : m));
+    const columns = page.columns.filter((_, j) => j !== i);
+    setPage({ columns, rows: page.rows.map((r) => r.filter((_, j) => j !== i)), merges: normalizeMerges(merges, page.rows.length, columns.length) });
+  };
   const moveColumn = (i, dir) => {
     const j = i + dir; if (j < 0 || j >= page.columns.length) return;
     const sw = (a) => { const b = [...a]; [b[i], b[j]] = [b[j], b[i]]; return b; };
-    setPage({ columns: sw(page.columns), rows: page.rows.map(sw) });
+    const touches = (m) => (i >= m.c && i < m.c + m.n) || (j >= m.c && j < m.c + m.n);
+    setPage({ columns: sw(page.columns), rows: page.rows.map(sw), merges: page.merges.filter((m) => !touches(m)) });
   };
+  // Merge: click a cell, Shift+click another cell in the same row (or pick Row / From / To below).
+  const onCell = (pageI, r, c, n, extend) => {
+    setCellSel((cur) => (extend && cur && cur.page === pageI && cur.r === r
+      ? { ...cur, c1: Math.min(cur.c1, c), c2: Math.max(cur.c2, c + n - 1) }
+      : { page: pageI, r, c1: c, c2: c + n - 1 }));
+  };
+  const sel = cellSel && cellSel.page === pageIdx && cellSel.r < page.rows.length ? cellSel : null;
+  function mergeCells(r, c1, c2) {
+    if (c2 <= c1) { setErr("Choose at least two cells in the same row to merge."); return; }
+    const keep = page.merges.filter((m) => m.r !== r || m.c + m.n - 1 < c1 || m.c > c2);
+    const lo = Math.min(c1, ...page.merges.filter((m) => m.r === r && !keep.includes(m)).map((m) => m.c));
+    const hi = Math.max(c2, ...page.merges.filter((m) => m.r === r && !keep.includes(m)).map((m) => m.c + m.n - 1));
+    const rows = page.rows.map((row, i) => {
+      if (i !== r) return row;
+      const text = row.slice(lo, hi + 1).map((x) => String(x || "").trim()).filter(Boolean).join(" ");
+      return row.map((x, k) => (k === lo ? text : k > lo && k <= hi ? "" : x));
+    });
+    setPage({ rows, merges: normalizeMerges([...keep, { r, c: lo, n: hi - lo + 1 }], rows.length, page.columns.length) });
+    setCellSel({ page: pageIdx, r, c1: lo, c2: hi });
+    flash(`Merged row ${r + 1}, columns ${lo + 1}–${hi + 1}.`);
+  }
+  function unmergeCells(r, c1, c2) {
+    const merges = page.merges.filter((m) => m.r !== r || m.c + m.n - 1 < c1 || m.c > c2);
+    if (merges.length === page.merges.length) { setErr("No merged cells in that selection."); return; }
+    setPage({ merges }); flash("Cells unmerged.");
+  }
   const setColumn = (i, patch) => setPage({ columns: page.columns.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const setRowCount = (n) => {
     const count = Math.max(0, Math.min(200, Number(n) || 0));
     const rows = page.rows.slice(0, count);
     while (rows.length < count) rows.push(page.columns.map(() => ""));
-    setPage({ rows });
+    setPage({ rows, merges: normalizeMerges(page.merges, rows.length, page.columns.length) });
   };
+  // Remove empty rows — merged cells move with their rows.
+  function removeEmptyRows() {
+    const map = []; const rows = [];
+    page.rows.forEach((r, i) => { if (nonEmpty(r)) { map[i] = rows.length; rows.push(r); } });
+    const merges = page.merges.filter((m) => map[m.r] != null).map((m) => ({ ...m, r: map[m.r] }));
+    setPage({ rows, merges: normalizeMerges(merges, rows.length, page.columns.length) });
+  }
+
+  // Photos & shapes on the selected page
+  const newId = () => Math.random().toString(36).slice(2, 10);
+  function addItem(item) {
+    const it = { id: newId(), x: 80, y: Math.max(150, headerMetrics(doc.letterhead).top + 20), w: 140, h: 80, fill: "transparent", stroke: "#0B3A9A", sw: 1.5, radius: 0, opacity: 1, text: "", color: "#111111", size: 11, bold: false, align: "center", fit: "contain", ...item };
+    setPage({ items: [...page.items, it] }); setSelItem(it.id); setOpen((o) => ({ ...o, items: true }));
+  }
+  const updateItem = (id, patch) => setPageAt(pageIdx, { items: page.items.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
+  const updateItemAt = (i) => (id, patch) => { setDoc((d) => ({ ...d, pages: d.pages.map((p, j) => (j === i ? { ...p, items: p.items.map((x) => (x.id === id ? { ...x, ...patch } : x)) } : p)) })); setDirty(true); };
+  const removeItem = (id) => { setPage({ items: page.items.filter((x) => x.id !== id) }); setSelItem(null); };
+  const duplicateItem = (id) => { const it = page.items.find((x) => x.id === id); if (it) addItem({ ...it, id: newId(), x: it.x + 15, y: it.y + 15 }); };
+  const item = page.items.find((x) => x.id === selItem) || null;
   const nonEmpty = (r) => r.some((x) => String(x).trim());
   function addContacts(list) {
     const find = (re) => page.columns.findIndex((c) => re.test(c.label));
@@ -580,7 +758,37 @@ export default function LetterEditor() {
                 <button type="button" onClick={() => setRowCount(page.rows.length - 1)} className="w-8 h-8 rounded-lg border border-gray-200 text-sm">−</button>
                 <input type="number" min={0} max={200} className={`${inpBase} h-8 w-16 text-center`} value={page.rows.length} onChange={(e) => setRowCount(e.target.value)} data-testid="letter-rows" />
                 <button type="button" onClick={() => setRowCount(page.rows.length + 1)} className="w-8 h-8 rounded-lg border border-gray-200 text-sm" data-testid="letter-add-row">+</button>
-                <button type="button" onClick={() => setPage({ rows: page.rows.filter(nonEmpty) })} className="text-xs text-gray-500 hover:text-gray-800 inline-flex items-center gap-1" title="Remove empty rows"><RotateCcw size={12} /> Remove empty</button>
+                <button type="button" onClick={removeEmptyRows} className="text-xs text-gray-500 hover:text-gray-800 inline-flex items-center gap-1" title="Remove empty rows"><RotateCcw size={12} /> Remove empty</button>
+              </div>
+              <div className="rounded-lg border border-gray-100 bg-gray-50/60 p-2 space-y-1.5" data-testid="letter-merge-panel">
+                <div className="text-xs font-semibold text-gray-700 flex items-center gap-1"><TableCellsMerge size={13} /> Merge cells</div>
+                <p className="text-[10px] text-gray-500">Click a cell on the page, then Shift+click another cell in the same row — or choose here. Text wraps inside cells (Enter = new line).</p>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="text-gray-500">Row</span>
+                  <select className={`${inpBase} h-8 w-[64px] px-1 text-xs`} value={sel ? sel.r : ""} data-testid="merge-row"
+                    onChange={(e) => setCellSel({ page: pageIdx, r: Number(e.target.value), c1: 0, c2: Math.max(0, page.columns.length - 1) })}>
+                    <option value="" disabled>–</option>
+                    {page.rows.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
+                  </select>
+                  <span className="text-gray-500">col</span>
+                  <select className={`${inpBase} h-8 w-[56px] px-1 text-xs`} value={sel ? sel.c1 : ""} disabled={!sel} data-testid="merge-from"
+                    onChange={(e) => setCellSel({ ...sel, c1: Math.min(Number(e.target.value), sel.c2) })}>
+                    {page.columns.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
+                  </select>
+                  <span className="text-gray-500">to</span>
+                  <select className={`${inpBase} h-8 w-[56px] px-1 text-xs`} value={sel ? sel.c2 : ""} disabled={!sel} data-testid="merge-to"
+                    onChange={(e) => setCellSel({ ...sel, c2: Math.max(Number(e.target.value), sel.c1) })}>
+                    {page.columns.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" disabled={!sel || sel.c2 <= sel.c1} onClick={() => mergeCells(sel.r, sel.c1, sel.c2)} data-testid="merge-btn"
+                    className="h-8 px-2.5 rounded-lg bg-[#164FA3] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40"><TableCellsMerge size={13} /> Merge</button>
+                  <button type="button" disabled={!sel} onClick={() => mergeCells(sel.r, 0, page.columns.length - 1)} data-testid="merge-row-btn"
+                    className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white text-xs font-medium disabled:opacity-40">Merge whole row</button>
+                  <button type="button" disabled={!sel} onClick={() => unmergeCells(sel.r, sel.c1, sel.c2)} data-testid="unmerge-btn"
+                    className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40"><TableCellsSplit size={13} /> Unmerge</button>
+                </div>
               </div>
               <button type="button" onClick={() => setPicker(true)} className="w-full h-9 rounded-lg bg-blue-50 text-[#164FA3] text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-blue-100" data-testid="letter-from-contacts">
                 <Users size={14} /> Add people from Contacts</button>
@@ -595,6 +803,84 @@ export default function LetterEditor() {
             {page.show_subject && <input className={inp} value={page.subject} onChange={(e) => setPage({ subject: e.target.value })} />}
             <Toggle checked={page.show_body} onChange={(v) => setPage({ show_body: v })} label="Body text" testId="letter-show-body" />
             {page.show_body && <RichArea rows={8} value={page.body} onChange={(v) => setPage({ body: v })} testId="letter-body" />}
+          </Section>
+
+          <Section title={`Photos & shapes · Page ${pageIdx + 1}${page.items.length ? ` · ${page.items.length}` : ""}`} open={open.items} onToggle={() => tog("items")} testId="letter-items-section" right={<Shapes size={14} className="text-gray-400" />}>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="h-9 rounded-lg bg-blue-50 text-[#164FA3] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer hover:bg-blue-100">
+                <ImageIcon size={14} /> Upload photo
+                <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" data-testid="letter-add-photo"
+                  onChange={upload((url, img) => { const w = 160; addItem({ type: "image", src: url, w, h: Math.max(20, Math.round(w * img.h / img.w)), sw: 0 }); }, 1400)} />
+              </label>
+              <button type="button" onClick={() => addItem({ type: "rect" })} className="h-9 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center justify-center gap-1 hover:bg-gray-50" data-testid="letter-add-rect"><Square size={14} /> Box</button>
+              <button type="button" onClick={() => addItem({ type: "rect", radius: 12, fill: "#EAF1FB", text: "Text", w: 180, h: 60 })} className="h-9 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center justify-center gap-1 hover:bg-gray-50" data-testid="letter-add-textbox"><Type size={14} /> Text box</button>
+              <button type="button" onClick={() => addItem({ type: "ellipse", w: 100, h: 100 })} className="h-9 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center justify-center gap-1 hover:bg-gray-50" data-testid="letter-add-circle"><Circle size={14} /> Circle</button>
+              <button type="button" onClick={() => addItem({ type: "line", w: 200, h: 6, sw: 1.5 })} className="h-9 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center justify-center gap-1 hover:bg-gray-50 col-span-2" data-testid="letter-add-line"><Minus size={14} /> Line</button>
+            </div>
+            {page.items.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {page.items.map((x, i) => (
+                  <button key={x.id} type="button" onClick={() => setSelItem(x.id)}
+                    className={`h-7 px-2 rounded-md text-[11px] font-medium border ${x.id === selItem ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+                    {i + 1}. {{ image: "Photo", rect: x.text ? "Text box" : "Box", ellipse: "Circle", line: "Line" }[x.type]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {item ? (
+              <div className="rounded-lg border border-gray-100 p-2 space-y-2" data-testid="letter-item-props">
+                <div className="grid grid-cols-4 gap-1.5">
+                  {["x", "y", "w", "h"].map((k) => (
+                    <label key={k} className="block"><span className="text-[10px] font-semibold text-gray-500 uppercase">{k === "w" ? "Width" : k === "h" ? "Height" : k}</span>
+                      <input type="number" className={`${inpBase} h-8 w-full px-1.5 text-xs`} value={item[k]} onChange={(e) => updateItem(item.id, { [k]: Number(e.target.value) || 0 })} data-testid={`item-${k}`} /></label>
+                  ))}
+                </div>
+                {item.type === "image" && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-gray-500">Fit</span>
+                    <select className={`${inpBase} h-8 px-1.5 text-xs`} value={item.fit} onChange={(e) => updateItem(item.id, { fit: e.target.value })}><option value="contain">Whole photo</option><option value="cover">Fill the box (crop)</option></select>
+                    <span className="text-gray-500">Corners</span>
+                    <input type="number" min={0} className={`${inpBase} h-8 w-14 px-1.5 text-xs`} value={item.radius} onChange={(e) => updateItem(item.id, { radius: Number(e.target.value) || 0 })} />
+                  </div>
+                )}
+                {(item.type === "rect" || item.type === "ellipse") && (
+                  <div className="flex items-center gap-2 text-xs flex-wrap">
+                    <span className="text-gray-500">Fill</span>
+                    <input type="color" value={item.fill === "transparent" ? "#ffffff" : item.fill} onChange={(e) => updateItem(item.id, { fill: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="item-fill" />
+                    <Toggle checked={item.fill === "transparent"} onChange={(v) => updateItem(item.id, { fill: v ? "transparent" : "#EAF1FB" })} label="No fill" />
+                    {item.type === "rect" && <><span className="text-gray-500">Corners</span><input type="number" min={0} className={`${inpBase} h-8 w-14 px-1.5 text-xs`} value={item.radius} onChange={(e) => updateItem(item.id, { radius: Number(e.target.value) || 0 })} /></>}
+                  </div>
+                )}
+                <div className="flex items-center gap-2 text-xs flex-wrap">
+                  <span className="text-gray-500">{item.type === "line" ? "Colour" : "Border"}</span>
+                  <input type="color" value={item.stroke} onChange={(e) => updateItem(item.id, { stroke: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="item-stroke" />
+                  <span className="text-gray-500">{item.type === "line" ? "Thickness" : "Width"}</span>
+                  <input type="number" min={0} max={12} step={0.5} className={`${inpBase} h-8 w-14 px-1.5 text-xs`} value={item.sw} onChange={(e) => updateItem(item.id, { sw: Number(e.target.value) || 0 })} data-testid="item-sw" />
+                  <span className="text-gray-500">Opacity</span>
+                  <input type="range" min={0.1} max={1} step={0.05} value={item.opacity} onChange={(e) => updateItem(item.id, { opacity: Number(e.target.value) })} className="w-20" />
+                </div>
+                {(item.type === "rect" || item.type === "ellipse") && (
+                  <div className="space-y-1.5">
+                    <textarea rows={2} className={area} placeholder="Text inside the shape (optional)" value={item.text} onChange={(e) => updateItem(item.id, { text: e.target.value })} data-testid="item-text" />
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <input type="color" value={item.color} onChange={(e) => updateItem(item.id, { color: e.target.value })} className="w-8 h-7 rounded border border-gray-200" title="Text colour" />
+                      <select className={`${inpBase} h-8 w-[64px] px-1 text-xs`} value={item.size} onChange={(e) => updateItem(item.id, { size: Number(e.target.value) })}>
+                        {[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32].map((n) => <option key={n} value={n}>{n} pt</option>)}
+                      </select>
+                      <button type="button" onClick={() => updateItem(item.id, { bold: !item.bold })} aria-pressed={item.bold}
+                        className={`w-7 h-7 rounded-md border inline-flex items-center justify-center ${item.bold ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600"}`}><Bold size={13} /></button>
+                      {["left", "center", "right"].map((a) => { const Icon = ALIGN_ICON[a]; return (
+                        <button key={a} type="button" onClick={() => updateItem(item.id, { align: a })} aria-pressed={item.align === a}
+                          className={`w-7 h-7 rounded-md border inline-flex items-center justify-center ${item.align === a ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600"}`}><Icon size={13} /></button>); })}
+                    </div>
+                  </div>
+                )}
+                <div className="flex gap-1.5">
+                  <button type="button" onClick={() => duplicateItem(item.id)} className="h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 hover:bg-gray-50"><Copy size={13} /> Duplicate</button>
+                  <button type="button" onClick={() => removeItem(item.id)} className="h-8 px-2.5 rounded-lg border border-red-200 text-red-600 text-xs font-medium inline-flex items-center gap-1 hover:bg-red-50" data-testid="item-delete"><Trash2 size={13} /> Delete</button>
+                </div>
+              </div>
+            ) : <p className="text-[11px] text-gray-400">Add a photo or shape, then drag it on the page to place it; drag its blue corner to resize.</p>}
           </Section>
 
           <Section title="Fonts & alignment" open={open.style} onToggle={() => tog("style")} testId="letter-style-section" right={<Type size={14} className="text-gray-400" />}>
@@ -640,7 +926,44 @@ export default function LetterEditor() {
             <button type="button" onClick={() => set({ copy_to: [...doc.copy_to, ""] })} className="text-xs font-semibold text-[#164FA3] inline-flex items-center gap-1"><Plus size={13} /> Add line</button>
           </Section>
 
-          <Section title="Letterhead" open={open.lh} onToggle={() => tog("lh")} right={<Settings2 size={14} className="text-gray-400" />}>
+          <Section title="Letterhead & header" open={open.lh} onToggle={() => tog("lh")} testId="letter-lh-section" right={<PanelTop size={14} className="text-gray-400" />}>
+            <Field label="Header design">
+              <select className={inp} value={doc.letterhead.layout} onChange={(e) => setLh({ layout: e.target.value })} data-testid="letter-lh-layout">
+                {HEADER_LAYOUTS.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
+              </select>
+            </Field>
+            {doc.letterhead.layout === "image" && (
+              <div className="rounded-lg border border-dashed border-gray-300 p-2 space-y-1.5">
+                {doc.letterhead.header_img ? <img src={doc.letterhead.header_img} alt="" className="w-full max-h-24 object-contain" /> : <p className="text-[11px] text-gray-500">Upload a full-width header picture (e.g. your printed letterhead top, about 2480 × 500 px).</p>}
+                <div className="flex gap-1.5">
+                  <label className="h-8 px-2.5 rounded-lg bg-blue-50 text-[#164FA3] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-blue-100">
+                    <ImagePlus size={13} /> {doc.letterhead.header_img ? "Change" : "Upload"} header image
+                    <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" data-testid="letter-lh-header-img"
+                      onChange={upload((url, img) => setLh({ header_img: url, header_img_h: Math.min(260, Math.round(PAGE_W * img.h / img.w)) }), 2000)} />
+                  </label>
+                  {doc.letterhead.header_img && <button type="button" onClick={() => setLh({ header_img: "", header_img_h: 0 })} className="h-8 px-2 rounded-lg border border-red-200 text-red-600 text-xs"><Trash2 size={13} /></button>}
+                </div>
+              </div>
+            )}
+            {["classic", "centered", "minimal"].includes(doc.letterhead.layout) && (
+              <div className="flex items-center gap-3 text-xs flex-wrap">
+                <label className="inline-flex items-center gap-1.5"><input type="color" value={doc.letterhead.color_a} onChange={(e) => setLh({ color_a: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="letter-lh-color-a" /> Colour 1</label>
+                <label className="inline-flex items-center gap-1.5"><input type="color" value={doc.letterhead.color_b} onChange={(e) => setLh({ color_b: e.target.value })} className="w-8 h-7 rounded border border-gray-200" /> Colour 2</label>
+                <Toggle checked={doc.letterhead.show_arc} onChange={(v) => setLh({ show_arc: v })} label="Grey arc" />
+                <button type="button" onClick={() => setLh({ color_a: DEFAULT_LETTERHEAD.color_a, color_b: DEFAULT_LETTERHEAD.color_b })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Colours</button>
+              </div>
+            )}
+            <Toggle checked={doc.letterhead.show_footer} onChange={(v) => setLh({ show_footer: v })} label="Show footer" testId="letter-lh-footer" />
+            {doc.letterhead.show_footer && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-gray-500">Footer picture (optional)</span>
+                {doc.letterhead.footer_img && <img src={doc.letterhead.footer_img} alt="" className="h-6 max-w-[90px] object-contain" />}
+                <label className="ml-auto h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-gray-50">
+                  <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={upload((url, img) => setLh({ footer_img: url, footer_img_h: Math.min(140, Math.round(PAGE_W * img.h / img.w)) }), 2000)} />
+                </label>
+                {doc.letterhead.footer_img && <button type="button" onClick={() => setLh({ footer_img: "", footer_img_h: 0 })} className="text-red-400 hover:text-red-600" aria-label="Remove footer picture"><Trash2 size={14} /></button>}
+              </div>
+            )}
             <Field label="Party name"><input className={inp} value={doc.letterhead.party_name} onChange={(e) => setLh({ party_name: e.target.value })} data-testid="letter-lh-name" /></Field>
             <Field label="Address"><input className={inp} value={doc.letterhead.address} onChange={(e) => setLh({ address: e.target.value })} /></Field>
             <Field label="Phone / Email line"><input className={inp} value={doc.letterhead.contact} onChange={(e) => setLh({ contact: e.target.value })} /></Field>
@@ -665,7 +988,9 @@ export default function LetterEditor() {
           <div className="space-y-6" ref={wrapRef}>
           {doc.pages.map((p, i) => (
             <PagePreview key={i} doc={doc} page={p} index={i} total={doc.pages.length} scale={scale} selected={i === pageIdx}
-              onSelect={() => setPi(i)} setPage={(patch) => setPageAt(i, patch)} setCell={(ri, ci, v) => setCellAt(i, ri, ci, v)} setDoc={set} />
+              onSelect={() => setPi(i)} setPage={(patch) => setPageAt(i, patch)} setCell={(ri, ci, v) => setCellAt(i, ri, ci, v)} setDoc={set}
+              cellSel={cellSel} onCell={(r, c, n, ext) => onCell(i, r, c, n, ext)}
+              selItem={i === pageIdx ? selItem : null} onSelectItem={setSelItem} onItemChange={updateItemAt(i)} />
           ))}
           <button type="button" onClick={() => addPage("text")} className="w-full h-12 rounded-xl border-2 border-dashed border-gray-300 text-gray-500 text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:border-[#164FA3] hover:text-[#164FA3]">
             <Plus size={16} /> Add page</button>

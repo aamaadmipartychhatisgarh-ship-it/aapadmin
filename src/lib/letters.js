@@ -8,7 +8,7 @@ import { docHeadline } from "@/lib/letterTemplates";
 // any template / custom form can be stored without schema changes; the default letterhead (party name, address, footer,
 // symbol) is one shared settings row that new documents start from. Tables are created lazily and only ever added to.
 export const LETTER_PAGE_KEY = "announcement_letters";
-export const MAX_DOC_BYTES = 4 * 1024 * 1024;   // signature / symbol images are embedded as data URLs
+export const MAX_DOC_BYTES = 12 * 1024 * 1024;  // photos, signature, header images are embedded as data URLs (resized on upload)
 
 let ready;
 export function ensureLetterTables() {
