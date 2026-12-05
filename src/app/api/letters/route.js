@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { ensureLetterTables, letterSession, docTitle, MAX_DOC_BYTES } from "@/lib/letters";
+import { ensureLetterTables, letterSession, docTitle, readLetterBody } from "@/lib/letters";
 import { normalizeDocument } from "@/lib/letterTemplates";
 
 export const dynamic = "force-dynamic";
@@ -22,9 +22,8 @@ export async function GET() {
 export async function POST(req) {
   const session = await letterSession();
   if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  const raw = await req.text();
-  if (raw.length > MAX_DOC_BYTES) return NextResponse.json({ message: "Document is too large (images too big)." }, { status: 413 });
-  let body; try { body = JSON.parse(raw); } catch { return NextResponse.json({ message: "Invalid request." }, { status: 400 }); }
+  const { body, error, status } = await readLetterBody(req);
+  if (error) return NextResponse.json({ message: error }, { status });
   const doc = normalizeDocument(body?.doc);
   await ensureLetterTables();
   const r = await query(

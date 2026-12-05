@@ -3,7 +3,6 @@ import React from "react";
 import zlib from "zlib";
 import path from "path";
 import { existsSync } from "fs";
-import * as fontkit from "fontkit";
 import { isRichDoc, textToDoc } from "@/lib/richText";
 import {
   normalizeDocument, broomLines, blockStyle, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
@@ -84,13 +83,20 @@ const FONT_FILES = Object.fromEntries([
   ...FONTS.map((f) => [fontFamilyName(f.key), { 400: f.regular, 700: f.bold }]),
   [ITALIC_FAMILY, { 400: ITALIC_FONT.regular, 700: ITALIC_FONT.bold }],
 ]);
-const fkOpen = fontkit.openSync || fontkit.default?.openSync;
+// fontkit is loaded on first use (buildLetterPdf); if it cannot load, widths fall back to an estimate and the PDF is
+// still produced.
+let fkOpen = null;
+async function loadFontkit() {
+  if (fkOpen !== null) return;
+  try { const m = await import("fontkit"); fkOpen = m.openSync || m.default?.openSync || false; }
+  catch (e) { console.error("[letter pdf] fontkit unavailable, estimating widths:", e?.message || e); fkOpen = false; }
+}
 const fontCache = new Map();
 function measureFont(family, bold) {
   const files = FONT_FILES[family] || FONT_FILES["LF-noto"];
   const file = files[bold ? 700 : 400];
   if (!fontCache.has(file)) {
-    try { fontCache.set(file, fkOpen(path.join(FONT_DIR, file))); } catch { fontCache.set(file, null); }
+    try { fontCache.set(file, fkOpen ? fkOpen(path.join(FONT_DIR, file)) : null); } catch { fontCache.set(file, null); }
   }
   return fontCache.get(file);
 }
@@ -352,6 +358,7 @@ function LetterDocument({ doc }) {
 
 export async function buildLetterPdf(input) {
   ensureLetterFonts();
+  await loadFontkit();
   const doc = normalizeDocument(input);
   return renderToBuffer(h(LetterDocument, { doc }));
 }

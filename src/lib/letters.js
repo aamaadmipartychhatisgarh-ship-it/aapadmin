@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import zlib from "zlib";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { userCanAccessPageKey } from "@/lib/pageAccess";
@@ -48,4 +49,24 @@ export function docTitle(doc) {
   const n = doc?.pages?.length || 1;
   const ref = String(doc?.ref_no || "").trim();
   return `${t}${ref ? ` (${ref})` : ""}${n > 1 ? ` · ${n} pages` : ""}`.slice(0, 250);
+}
+
+// Request body of a letters API call → parsed JSON, or { error, status }. The editor gzips big documents (photos,
+// signatures) before sending — header "X-Body-Encoding: gzip" — so they stay under the hosting proxy's request-size
+// limit; plain JSON bodies keep working.
+export async function readLetterBody(req) {
+  try {
+    let raw;
+    if ((req.headers.get("x-body-encoding") || "").toLowerCase() === "gzip") {
+      const buf = Buffer.from(await req.arrayBuffer());
+      raw = zlib.gunzipSync(buf, { maxOutputLength: MAX_DOC_BYTES + 1 }).toString("utf8");
+    } else {
+      raw = await req.text();
+    }
+    if (raw.length > MAX_DOC_BYTES) return { error: "Document is too large (photos / images too big).", status: 413 };
+    return { body: JSON.parse(raw) };
+  } catch (e) {
+    if (/maxOutputLength|buffer|too large/i.test(String(e?.message))) return { error: "Document is too large (photos / images too big).", status: 413 };
+    return { error: "Invalid request.", status: 400 };
+  }
 }

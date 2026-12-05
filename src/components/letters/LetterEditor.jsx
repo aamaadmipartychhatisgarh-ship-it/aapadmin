@@ -53,6 +53,29 @@ function readImage(file, maxDim = 1600) {
   });
 }
 
+// POST/PUT a document to the letters API. Big documents (photos, signatures) are gzipped in the browser first so the
+// request stays under the live server's request-size limit; the API accepts both forms.
+async function sendLetter(url, payload, method = "POST") {
+  const json = JSON.stringify(payload);
+  if (json.length > 100000 && typeof CompressionStream !== "undefined") {
+    try {
+      const gz = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+      return fetch(url, { method, headers: { "Content-Type": "application/octet-stream", "X-Body-Encoding": "gzip" }, body: gz });
+    } catch { /* fall back to plain JSON */ }
+  }
+  return fetch(url, { method, headers: { "Content-Type": "application/json" }, body: json });
+}
+// A failed response → a message that says what actually went wrong (status + server reason + what to do).
+async function failText(r, what) {
+  const t = await r.text().catch(() => "");
+  let reason = "";
+  try { reason = JSON.parse(t).message || ""; } catch { reason = t.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160); }
+  const hint = r.status === 413 ? " The document is too big for the server — use smaller photos / images."
+    : r.status === 502 || r.status === 503 || r.status === 504 ? " The server took too long or was busy — please try again."
+      : r.status === 401 ? " Your login has expired — please sign in again." : "";
+  return `${what} (error ${r.status})${reason ? `: ${reason}` : ""}.${hint}`;
+}
+
 function Section({ title, open, onToggle, children, right, testId }) {
   return (
     <div className="border border-gray-100 rounded-xl bg-white" data-testid={testId}>
@@ -412,6 +435,8 @@ export default function LetterEditor() {
   const [picker, setPicker] = useState(false);
   const [cellSel, setCellSel] = useState(null);     // { page, r, c1, c2 } — table cells chosen for merging
   const [selItem, setSelItem] = useState(null);     // selected photo / shape id
+  const [ready, setReady] = useState(null);         // last exported PDF: { url, name, kb } — Download / Open buttons
+  useEffect(() => () => { if (ready?.url) URL.revokeObjectURL(ready.url); }, [ready]);
   const [active, setActive] = useState(null);       // text block / cell being edited: { page, key: to|subject|body|cell, r, c }
   const [editor, setEditor] = useState(null);       // its live editor (drives the formatting toolbar)
   const tog = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }));
@@ -468,11 +493,9 @@ export default function LetterEditor() {
   async function save(asNew = false) {
     setBusy("save"); setErr("");
     try {
-      const r = await fetch(docId && !asNew ? `/api/letters/${docId}` : "/api/letters", {
-        method: docId && !asNew ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doc }),
-      });
+      const r = await sendLetter(docId && !asNew ? `/api/letters/${docId}` : "/api/letters", { doc }, docId && !asNew ? "PUT" : "POST");
+      if (!r.ok) throw new Error(await failText(r, "Could not save"));
       const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.message || "Could not save.");
       setDocId(d.id); setDirty(false); flash(asNew || !docId ? "Saved as a new document." : "Saved.");
       loadList();
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
@@ -490,13 +513,17 @@ export default function LetterEditor() {
     setBusy("pdf"); setErr("");
     try {
       const fname = `${(docHeadline(doc) || "announcement").trim()}${doc.ref_no ? `-${doc.ref_no}` : ""}`;
-      const r = await fetch("/api/letters/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doc, filename: fname }) });
-      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.message || "Could not create the PDF."); }
+      const r = await sendLetter("/api/letters/pdf", { doc, filename: fname });
+      if (!r.ok) throw new Error(await failText(r, "PDF export failed"));
+      const type = r.headers.get("content-type") || "";
       const blob = await r.blob();
+      if (!/pdf/i.test(type) || blob.size < 200) throw new Error(`PDF export failed: the server sent ${type || "nothing"} instead of a PDF. Please try again.`);
       const name = (r.headers.get("content-disposition") || "").match(/filename="?([^"]+)"?/i)?.[1] || "announcement.pdf";
-      const url = URL.createObjectURL(blob);
+      // Keep the file on screen ("PDF ready" bar) — some browsers (phones, in-app browsers) block a download that starts
+      // a few seconds after the click; the Download / Open buttons always work.
+      const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+      setReady((old) => { if (old?.url) URL.revokeObjectURL(old.url); return { url, name, kb: Math.round(blob.size / 1024) }; });
       const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   }
   // Upload a PDF exported from this page → reopen it fully editable (as a new, unsaved document).
@@ -658,8 +685,8 @@ export default function LetterEditor() {
   async function printDoc() {
     setBusy("print"); setErr("");
     try {
-      const r = await fetch("/api/letters/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doc, filename: "print" }) });
-      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.message || "Could not prepare printing."); }
+      const r = await sendLetter("/api/letters/pdf", { doc, filename: "print" });
+      if (!r.ok) throw new Error(await failText(r, "Could not prepare printing"));
       const url = URL.createObjectURL(await r.blob());
       const frame = document.createElement("iframe");
       frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
@@ -732,6 +759,15 @@ export default function LetterEditor() {
         </div>
       </div>
       {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-3 py-2 text-sm" data-testid="letter-msg">{msg}</div>}
+      {ready && (
+        <div className="bg-blue-50 border border-blue-200 text-[#164FA3] rounded-xl px-3 py-2 text-sm flex flex-wrap items-center gap-2" data-testid="letter-ready">
+          <FileDown size={16} /> <span className="font-semibold">PDF ready:</span> <span className="truncate max-w-[50vw]">{ready.name}</span> <span className="text-xs text-blue-400">{ready.kb} KB</span>
+          <span className="text-xs text-blue-500">— if it did not download by itself, use</span>
+          <a href={ready.url} download={ready.name} className="h-8 px-3 rounded-lg bg-[#164FA3] text-white text-xs font-semibold inline-flex items-center gap-1" data-testid="letter-ready-download"><FileDown size={13} /> Download PDF</a>
+          <a href={ready.url} target="_blank" rel="noopener noreferrer" className="h-8 px-3 rounded-lg border border-[#164FA3] text-xs font-semibold inline-flex items-center" data-testid="letter-ready-open">Open PDF</a>
+          <button type="button" onClick={() => setReady(null)} className="ml-auto text-blue-400 hover:text-blue-700" aria-label="Close"><X size={16} /></button>
+        </div>
+      )}
       {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-3 py-2 text-sm">{err}</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-[380px_1fr] gap-4 items-start">
