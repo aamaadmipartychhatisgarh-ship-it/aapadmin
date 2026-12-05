@@ -47,8 +47,8 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
   const data = useMemo(() => (filtering && filtered
     ? filtered.rows.map((r) => ({ id: r.id, assembly: r.assembly, value: Number(r.value) || 0 })).concat(filtered.show_unmapped && filtered.unmapped ? [{ id: null, assembly: "Not mapped to an Assembly", value: filtered.unmapped }] : [])
     : rows.map((r) => ({ id: r.id, assembly: r.assembly, value: Number(r[dataKey]) || 0 }))), [rows, dataKey, filtering, filtered]);
-  // One person over several assemblies (e.g. a manager of Sitapur and Lundra) → ONE row for that person, listing all their
-  // assemblies with each assembly's count, the bar = their combined count. Assemblies with nobody stay one row each.
+  // One person over several assemblies (e.g. a manager of Sitapur and Lundra) → their assembly rows are kept together,
+  // one after another. Assemblies with nobody stay one row each, in count order.
   const personOf = (id) => (id == null ? [] : candidates ? (candidates[id] || []) : (prabhari[id]?.name ? [prabhari[id]] : []));
   const shown = useMemo(() => {
     if (!groupByPerson) return data.map((r) => ({ ...r, parts: null }));
@@ -66,7 +66,11 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
       out.push(g);
     }
     for (const g of out) g.parts.sort((a, b) => b.value - a.value || String(a.assembly).localeCompare(String(b.assembly)));
-    return out.sort((a, b) => b.value - a.value);
+    out.sort((a, b) => b.value - a.value);
+    // One row PER ASSEMBLY again, but the same person's assemblies sit together one after another (people ordered by their
+    // combined total, each person's assemblies highest first). `first` marks the person's first row; the rest are continuations.
+    return out.flatMap((g) => g.parts.map((x, i) => ({ id: x.id, assembly: x.assembly, value: x.value, parts: null,
+      first: i === 0, groupIndex: i + 1, groupSize: g.parts.length, groupTotal: g.value })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, groupByPerson, candidates, prabhari]);
   const maxValue = useMemo(() => shown.reduce((m, x) => Math.max(m, x.value), 0) || 1, [shown]);
@@ -138,7 +142,7 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
             const person = list[0] || null;
             const more = list.length - 1;
             return (
-              <div key={`${r.id ?? "none"}-${r.assembly}`} className="flex items-center gap-3 py-1.5 px-1 hover:bg-blue-50/40 rounded-lg" data-testid={`${kind}-assembly-row`}
+              <div key={`${r.id ?? "none"}-${r.assembly}`} className={`flex items-center gap-3 py-1.5 px-1 hover:bg-blue-50/40 rounded-lg ${r.groupSize > 1 ? `border-l-2 border-emerald-300 ${r.first ? "mt-1" : ""}` : ""}`} data-testid={`${kind}-assembly-row`}
                 title={`${multi ? r.parts.map((x) => `${x.assembly} ${x.value}`).join(", ") : r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}${person ? ` · ${personLabel || (candidates ? "AAP Candidate" : "Vidhan Sabha Prabhari")}: ${list.map((x) => x.name).join(", ")}` : ""}`}>
                 <span className="w-[150px] sm:w-[190px] shrink-0 min-w-0 flex items-center gap-2.5" data-testid={`${kind}-assembly-${candidates ? "candidates" : "prabhari"}`}>
                   {person
@@ -155,7 +159,10 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
                         {r.parts.map((x, i) => <Fragment key={x.id}>{i > 0 && " · "}<span className="whitespace-nowrap">{x.assembly} <b className="text-gray-700">{x.value}</b></span></Fragment>)}
                       </span>
                     ) : (
-                      <span className={`block truncate ${person ? "text-[11px] text-gray-500" : "text-[12px] text-gray-700"}`}>{r.assembly}</span>
+                      <span className={`block truncate ${person ? "text-[11px] text-gray-500" : "text-[12px] text-gray-700"}`}>
+                        {r.assembly}
+                        {r.groupSize > 1 && <span className="ml-1 text-[10px] font-semibold text-emerald-700" data-testid={`${kind}-assembly-groupsize`}>· {r.groupIndex} of {r.groupSize}</span>}
+                      </span>
                     )}
                   </span>
                 </span>
