@@ -99,12 +99,12 @@ export async function GET() {
     try {
       await ensureInfluencerManagers();
       const rows = await query(
-        `SELECT ima.assembly_id, ${MANAGER_DISPLAY_COLS}
+        `SELECT ima.assembly_id, ima.manager_id, ${MANAGER_DISPLAY_COLS}
            FROM influencer_manager_assemblies ima
            JOIN influencer_managers m ON m.id = ima.manager_id
            ${MANAGER_DISPLAY_JOINS}`
       );
-      for (const r of rows) managers[r.assembly_id] = { name: r.manager_name || "Manager", photo_url: r.manager_photo || null, phone: r.manager_phone || null };
+      for (const r of rows) managers[r.assembly_id] = { manager_id: r.manager_id, name: r.manager_name || "Manager", photo_url: r.manager_photo || null, phone: r.manager_phone || null };
     } catch (e) { console.error("[assembly-breakdown] managers failed:", e?.code || e?.message || e); managers = {}; }
 
     return NextResponse.json({ workers, influencers, workers_overall, influencers_overall, prabhari, candidates, managers }, { headers: NO_STORE });

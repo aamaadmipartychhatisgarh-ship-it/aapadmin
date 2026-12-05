@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Layers, Star, Loader2, FileText, Search, X } from "lucide-react";
 import Avatar from "@/components/Avatar";
 
@@ -22,7 +22,7 @@ function filterQs(kind, assembly, search, extra = {}) {
   return p.toString();
 }
 
-function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {}, candidates = null, personLabel = null }) {
+function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {}, candidates = null, personLabel = null, groupByPerson = false }) {
   const [assembly, setAssembly] = useState("");          // "" = all, an id, or "none" (not mapped)
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -47,7 +47,29 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
   const data = useMemo(() => (filtering && filtered
     ? filtered.rows.map((r) => ({ id: r.id, assembly: r.assembly, value: Number(r.value) || 0 })).concat(filtered.show_unmapped && filtered.unmapped ? [{ id: null, assembly: "Not mapped to an Assembly", value: filtered.unmapped }] : [])
     : rows.map((r) => ({ id: r.id, assembly: r.assembly, value: Number(r[dataKey]) || 0 }))), [rows, dataKey, filtering, filtered]);
-  const maxValue = useMemo(() => data.reduce((m, x) => Math.max(m, x.value), 0) || 1, [data]);
+  // One person over several assemblies (e.g. a manager of Sitapur and Lundra) → ONE row for that person, listing all their
+  // assemblies with each assembly's count, the bar = their combined count. Assemblies with nobody stay one row each.
+  const personOf = (id) => (id == null ? [] : candidates ? (candidates[id] || []) : (prabhari[id]?.name ? [prabhari[id]] : []));
+  const shown = useMemo(() => {
+    if (!groupByPerson) return data.map((r) => ({ ...r, parts: null }));
+    const out = [], byKey = new Map();
+    for (const r of data) {
+      const p = personOf(r.id)[0];
+      const key = p ? String(p.manager_id ?? p.contact_id ?? `${p.name}|${p.phone || ""}`) : null;
+      if (key && byKey.has(key)) {
+        const g = byKey.get(key);
+        g.value += r.value; g.parts.push({ id: r.id, assembly: r.assembly, value: r.value });
+        continue;
+      }
+      const g = { ...r, parts: [{ id: r.id, assembly: r.assembly, value: r.value }] };
+      if (key) byKey.set(key, g);
+      out.push(g);
+    }
+    for (const g of out) g.parts.sort((a, b) => b.value - a.value || String(a.assembly).localeCompare(String(b.assembly)));
+    return out.sort((a, b) => b.value - a.value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, groupByPerson, candidates, prabhari]);
+  const maxValue = useMemo(() => shown.reduce((m, x) => Math.max(m, x.value), 0) || 1, [shown]);
   const total = useMemo(() => (filtering && filtered ? filtered.total : totalOverride != null ? totalOverride : data.reduce((s, r) => s + r.value, 0)), [data, totalOverride, filtering, filtered]);
 
   // Every record matching the card's filters (all Assemblies / pages — the server reads them all), as a PDF.
@@ -109,25 +131,32 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
           {/* One row per assembly, leaderboard style: the person's photo · their NAME (bold) with the assembly under it · the bar ·
               the count. The person is the Vidhan Sabha Prabhari (Worker chart) or the Assembly (Influencer) Manager (Influencer chart; "+N"
               when the assembly has more). An assembly with nobody shows just its name. */}
-          {data.map((r) => {
+          {shown.map((r) => {
             const max = maxValue;
-            const list = r.id == null ? [] : candidates ? (candidates[r.id] || []) : (prabhari[r.id]?.name ? [prabhari[r.id]] : []);
+            const list = personOf(r.id);
+            const multi = r.parts && r.parts.length > 1;
             const person = list[0] || null;
             const more = list.length - 1;
             return (
               <div key={`${r.id ?? "none"}-${r.assembly}`} className="flex items-center gap-3 py-1.5 px-1 hover:bg-blue-50/40 rounded-lg" data-testid={`${kind}-assembly-row`}
-                title={`${r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}${person ? ` · ${personLabel || (candidates ? "AAP Candidate" : "Vidhan Sabha Prabhari")}: ${list.map((x) => x.name).join(", ")}` : ""}`}>
+                title={`${multi ? r.parts.map((x) => `${x.assembly} ${x.value}`).join(", ") : r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}${person ? ` · ${personLabel || (candidates ? "AAP Candidate" : "Vidhan Sabha Prabhari")}: ${list.map((x) => x.name).join(", ")}` : ""}`}>
                 <span className="w-[150px] sm:w-[190px] shrink-0 min-w-0 flex items-center gap-2.5" data-testid={`${kind}-assembly-${candidates ? "candidates" : "prabhari"}`}>
                   {person
                     ? <Avatar name={person.name} src={person.photo_url} size={34} className={`${candidates ? "bg-emerald-50" : "bg-[#164FA3]/10"} shrink-0 ring-1 ring-gray-200`} textClassName={`${candidates ? "text-emerald-700" : "text-[#164FA3]"} text-[11px]`} />
                     : <span className="w-[34px] shrink-0" />}
-                  <span className="min-w-0 leading-tight">
+                  <span className="min-w-0 flex-1 leading-tight">
                     {person && (
                       <span className="block text-[13px] font-bold text-gray-900 truncate">
                         {person.name}{more > 0 && <span className="ml-1 text-[10px] font-semibold text-emerald-700">+{more}</span>}
                       </span>
                     )}
-                    <span className={`block truncate ${person ? "text-[11px] text-gray-500" : "text-[12px] text-gray-700"}`}>{r.assembly}</span>
+                    {multi ? (
+                      <span className="block text-[11px] text-gray-500 leading-snug" data-testid={`${kind}-assembly-parts`}>
+                        {r.parts.map((x, i) => <Fragment key={x.id}>{i > 0 && " · "}<span className="whitespace-nowrap">{x.assembly} <b className="text-gray-700">{x.value}</b></span></Fragment>)}
+                      </span>
+                    ) : (
+                      <span className={`block truncate ${person ? "text-[11px] text-gray-500" : "text-[12px] text-gray-700"}`}>{r.assembly}</span>
+                    )}
                   </span>
                 </span>
                 <span className="flex-1 min-w-0 flex items-center gap-2">
@@ -187,7 +216,7 @@ export default function AssemblyBreakdown() {
               {data.workers_overall.duplicates_excluded > 0 ? ` Counted once per person: ${data.workers_overall.duplicates_excluded.toLocaleString("en-IN")} repeat contact record${data.workers_overall.duplicates_excluded === 1 ? "" : "s"} of the same number not counted.` : ""}
               </p>
             ) : null} />
-          <AssemblyBarChart candidates={Object.fromEntries(Object.entries(data?.managers || {}).map(([k, m]) => [k, [{ id: k, ...m }]]))} personLabel="Assembly Manager" kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
+          <AssemblyBarChart groupByPerson candidates={Object.fromEntries(Object.entries(data?.managers || {}).map(([k, m]) => [k, [{ id: k, ...m }]]))} personLabel="Assembly Manager" kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
             totalOverride={data?.influencers_overall?.total}
             note={data?.influencers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-influencer-reconciliation">
