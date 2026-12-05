@@ -4,14 +4,16 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import {
   Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
   ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw, FileUp, Bold, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Type, Files, Copy, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop,
+  Type, Files, Copy, Printer, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop,
 } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
+import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichText";
 import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, broomLines, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
-  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges,
+  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature,
 } from "@/lib/letterTemplates";
+import { docToText } from "@/lib/richText";
 
 // ANNOUNCEMENT — edit a party-letterhead document (Announcement table, Letter, Appointment Letter, Notice, or a blank
 // letterhead for any other form) with one or more pages, choose fonts / bold / size / alignment for each text block, and
@@ -73,32 +75,6 @@ function Field({ label, children }) {
   return <label className="block"><span className="text-[11px] font-semibold text-gray-500">{label}</span><div className="mt-0.5">{children}</div></label>;
 }
 
-// Textarea with a Bold button: wraps the selected words in **…** (shown bold on the page and in the PDF).
-function RichArea({ value, onChange, rows = 4, testId }) {
-  const ref = useRef(null);
-  const bold = () => {
-    const el = ref.current; if (!el) return;
-    const a = el.selectionStart, b = el.selectionEnd;
-    const sel = value.slice(a, b);
-    let next, ca, cb;
-    if (sel && /^\*\*[\s\S]+\*\*$/.test(sel)) { next = value.slice(0, a) + sel.slice(2, -2) + value.slice(b); ca = a; cb = b - 4; }
-    else if (a >= 2 && value.slice(a - 2, a) === "**" && value.slice(b, b + 2) === "**") { next = value.slice(0, a - 2) + sel + value.slice(b + 2); ca = a - 2; cb = b - 2; }
-    else { const word = sel || "bold text"; next = `${value.slice(0, a)}**${word}**${value.slice(b)}`; ca = a + 2; cb = a + 2 + word.length; }
-    onChange(next);
-    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(ca, cb); });
-  };
-  return (
-    <div>
-      <div className="flex items-center gap-1 mb-1">
-        <button type="button" onClick={bold} title="Bold — select words, then click (adds **…**)" data-testid={testId ? `${testId}-bold` : undefined}
-          className="h-7 px-2 rounded-md border border-gray-200 text-xs font-bold inline-flex items-center gap-1 hover:bg-gray-50"><Bold size={13} /> B</button>
-        <span className="text-[10px] text-gray-400">Select words → <b>B</b> to make them bold</span>
-      </div>
-      <textarea ref={ref} rows={rows} className={area} value={value} onChange={(e) => onChange(e.target.value)} data-testid={testId} />
-    </div>
-  );
-}
-
 // Inline-editable text in the preview (looks like print, edits like an input).
 function Inline({ value, onChange, className = "", style, placeholder = "", testId }) {
   return <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} data-testid={testId}
@@ -114,18 +90,6 @@ function Broom() {
 }
 const css = (st, extra = {}) => ({ fontFamily: `'${st.family}', sans-serif`, fontSize: st.size, fontWeight: st.bold ? 700 : 400, ...extra });
 const Rich = ({ text }) => boldRuns(text).map((r, i) => (r.b ? <b key={i} style={{ fontWeight: 700 }}>{r.t}</b> : <Fragment key={i}>{r.t}</Fragment>));
-
-// Table cell: wraps text and grows with it (Enter = new line inside the cell), like the PDF.
-function CellArea({ value, onChange, style, testId }) {
-  const ref = useRef(null);
-  useLayoutEffect(() => {
-    const el = ref.current; if (!el) return;
-    el.style.height = "0px"; el.style.height = `${el.scrollHeight}px`;
-  }, [value, style.fontSize, style.fontFamily, style.fontWeight]);
-  return <textarea ref={ref} rows={1} value={value} onChange={(e) => onChange(e.target.value)} data-testid={testId}
-    className="block w-full px-1 py-0.5 bg-transparent outline-none focus:bg-yellow-50/70 rounded-sm resize-none overflow-hidden"
-    style={{ ...style, lineHeight: 1.35, minHeight: (style.fontSize || 10) + 8 }} />;
-}
 
 // Letterhead preview in the chosen design (mirrors the PDF's Letterhead).
 function LetterheadPreview({ lh }) {
@@ -236,7 +200,9 @@ function ItemsLayer({ items, scale, selId, onSelect, onChange }) {
 }
 
 // One A4 page preview (PDF points = CSS px, scaled to the available width).
-function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPage, setCell, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange }) {
+function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPage, setCell, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor }) {
+  const isActive = (key, r, c) => !!active && active.page === index && active.key === key && (key !== "cell" || (active.r === r && active.c === c));
+  const field = (key) => ({ active: isActive(key), onActivate: () => { onSelect(); setActive({ page: index, key }); }, onEditor });
   const pageRef = useRef(null);
   const [height, setHeight] = useState(PAGE_H);
   useEffect(() => { if (pageRef.current) setHeight(Math.max(PAGE_H, pageRef.current.scrollHeight)); });
@@ -280,9 +246,12 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
               </div>
             )}
             {page.subtitle !== "" && <Inline value={page.subtitle} onChange={(v) => setPage({ subtitle: v })} className="block w-full" style={css(sub, { marginTop: 8, textAlign: sub.align })} testId={`pv-subtitle-${index}`} />}
-            {page.show_to && page.to && <div style={css(to, { marginTop: 14, lineHeight: 1.5, whiteSpace: "pre-wrap", textAlign: to.align })}><Rich text={page.to} /></div>}
-            {page.show_subject && page.subject && <div style={css(subj, { marginTop: 10, textAlign: subj.align })}><Rich text={`विषय : ${page.subject}`} /></div>}
-            {page.show_body && page.body && <div style={css(body, { marginTop: 12, lineHeight: 1.6, whiteSpace: "pre-wrap", textAlign: body.align })} data-testid={`pv-body-${index}`}><Rich text={page.body} /></div>}
+            {page.show_to && <RichField {...field("to")} doc={page.to_doc} onChange={(d) => setPage({ to_doc: d })} style={css(to, { marginTop: 14 })} align={to.align} lineHeight={1.5}
+              testId={`pv-to-${index}`} emptyHint="Click here to write the address (To)…" placeholder="To…" />}
+            {page.show_subject && <RichField {...field("subject")} doc={page.subject_doc} onChange={(d) => setPage({ subject_doc: d })} style={css(subj, { marginTop: 10 })} align={subj.align} lineHeight={1.4}
+              prefix="विषय : " testId={`pv-subject-${index}`} emptyHint="Click here to write the subject…" placeholder="Subject…" />}
+            {page.show_body && <RichField {...field("body")} doc={page.body_doc} onChange={(d) => setPage({ body_doc: d })} style={css(body, { marginTop: 12 })} align={body.align} lineHeight={1.6}
+              testId={`pv-body-${index}`} emptyHint="Click here to write the letter text…" placeholder="Write here…" />}
             {page.show_table && cols.length > 0 && (
               <table style={{ marginTop: 14, width: "calc(100% - 16px)", marginLeft: 8, borderCollapse: "collapse" }} data-testid={`pv-table-${index}`}>
                 <thead>
@@ -300,8 +269,10 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
                         return (
                           <td key={c} colSpan={n} data-testid={`pv-td-${index}-${ri}-${c}`} data-span={n}
                             onMouseDown={(e) => onCell(ri, c, n, e.shiftKey)}
-                            style={{ border: "0.8px solid #111", padding: 0, verticalAlign: "top", background: inSel ? "rgba(22,79,163,0.10)" : undefined }}>
-                            <CellArea value={r[c] || ""} onChange={(v) => setCell(ri, c, v)} style={css(td, { textAlign: td.align })} testId={`pv-cell-${index}-${ri}-${c}`} />
+                            style={{ border: "0.8px solid #111", padding: 0, verticalAlign: "top", background: page.cell_bg[`${ri}:${c}`] || undefined, boxShadow: inSel ? "inset 0 0 0 2px rgba(22,79,163,0.55)" : undefined }}>
+                            <RichField active={isActive("cell", ri, c)} onActivate={() => { onSelect(); setActive({ page: index, key: "cell", r: ri, c }); }} onEditor={onEditor}
+                              doc={r[c] || ""} onChange={(d) => setCell(ri, c, d)} style={css(td, { padding: "2px 4px", minHeight: td.size + 8 })} align={td.align} lineHeight={1.3}
+                              testId={`pv-cell-${index}-${ri}-${c}`} />
                           </td>
                         );
                       })}
@@ -310,16 +281,25 @@ function PagePreview({ doc, page, index, total, scale, selected, onSelect, setPa
                 </tbody>
               </table>
             )}
-            {page.show_signature && (
-              <div className={`flex flex-col ${doc.signature_align === "right" ? "items-end" : "items-start"}`} style={{ marginTop: 40 }}>
-                <div className="flex flex-col items-center" style={{ width: 150 }}>
-                  {doc.signature_img ? <img src={doc.signature_img} alt="Signature" style={{ width: 120, height: 42, objectFit: "contain" }} />
-                    : <div style={{ width: 100, height: 42, background: "#e5e7eb" }} title="Upload a signature in the Signature section" />}
-                  {doc.signatory_name && <div style={css(sig, { marginTop: 4, textAlign: "center" })}>{doc.signatory_name}</div>}
-                  {doc.signatory_designation && <div style={css(sig, { textAlign: "center" })}>{doc.signatory_designation}</div>}
+            {page.show_signature && doc.signatures.length > 0 && (() => {
+              const L = doc.sig_layout;
+              const AI = { left: "flex-start", center: "center", right: "flex-end" };
+              return (
+                <div className="flex items-start" data-testid={`pv-signatures-${index}`}
+                  style={{ marginTop: L.margin_top, justifyContent: { left: "flex-start", center: "center", right: "flex-end", spread: "space-between" }[L.arrange] }}>
+                  {doc.signatures.map((g, i) => (
+                    <div key={g.id} data-testid="pv-signature" className="flex flex-col"
+                      style={{ ...(g.width ? { width: g.width, flexShrink: 0 } : L.arrange === "spread" ? { flex: "1 1 0", minWidth: 0 } : { width: 150, flexShrink: 0 }),
+                        marginLeft: i ? L.gap : 0, alignItems: AI[g.align], position: "relative", left: g.dx, top: g.dy }}>
+                      {g.img ? <img src={g.img} alt="Signature" style={{ width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" }} />
+                        : <div style={{ width: "100%", maxWidth: 100, height: L.img_h, background: "#e5e7eb" }} title="Upload this signature in the Signatures section" />}
+                      {g.name && <div style={css(sig, { marginTop: 4, textAlign: g.align })}>{g.name}</div>}
+                      {g.designation && <div style={css(sig, { textAlign: g.align })}>{g.designation}</div>}
+                    </div>
+                  ))}
                 </div>
-              </div>
-            )}
+              );
+            })()}
             {page.show_copy_to && copy.length > 0 && (
               <div style={{ marginTop: 18, textAlign: cp.align }}>
                 <div style={css(cp, { fontSize: cp.size + 1, fontWeight: 700 })}>{doc.copy_to_label}</div>
@@ -437,6 +417,8 @@ export default function LetterEditor() {
   const [picker, setPicker] = useState(false);
   const [cellSel, setCellSel] = useState(null);     // { page, r, c1, c2 } — table cells chosen for merging
   const [selItem, setSelItem] = useState(null);     // selected photo / shape id
+  const [active, setActive] = useState(null);       // text block / cell being edited: { page, key: to|subject|body|cell, r, c }
+  const [editor, setEditor] = useState(null);       // its live editor (drives the formatting toolbar)
   const tog = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const wrapRef = useRef(null);
   const [scale, setScale] = useState(1);
@@ -605,7 +587,7 @@ export default function LetterEditor() {
     const hi = Math.max(c2, ...page.merges.filter((m) => m.r === r && !keep.includes(m)).map((m) => m.c + m.n - 1));
     const rows = page.rows.map((row, i) => {
       if (i !== r) return row;
-      const text = row.slice(lo, hi + 1).map((x) => String(x || "").trim()).filter(Boolean).join(" ");
+      const text = row.slice(lo, hi + 1).map((x) => docToText(x).trim()).filter(Boolean).join(" ");
       return row.map((x, k) => (k === lo ? text : k > lo && k <= hi ? "" : x));
     });
     setPage({ rows, merges: normalizeMerges([...keep, { r, c: lo, n: hi - lo + 1 }], rows.length, page.columns.length) });
@@ -643,7 +625,47 @@ export default function LetterEditor() {
   const removeItem = (id) => { setPage({ items: page.items.filter((x) => x.id !== id) }); setSelItem(null); };
   const duplicateItem = (id) => { const it = page.items.find((x) => x.id === id); if (it) addItem({ ...it, id: newId(), x: it.x + 15, y: it.y + 15 }); };
   const item = page.items.find((x) => x.id === selItem) || null;
-  const nonEmpty = (r) => r.some((x) => String(x).trim());
+
+  // Signatures (max 5, side by side)
+  const setSigLayout = (patch) => set({ sig_layout: { ...doc.sig_layout, ...patch } });
+  const setSig = (i, patch) => set({ signatures: doc.signatures.map((g, j) => (j === i ? { ...g, ...patch } : g)) });
+  const addSig = () => { if (doc.signatures.length < MAX_SIGNATURES) set({ signatures: [...doc.signatures, newSignature()] }); };
+  const removeSig = (i) => set({ signatures: doc.signatures.filter((_, j) => j !== i) });
+  const moveSig = (i, dir) => { const j = i + dir; if (j < 0 || j >= doc.signatures.length) return; const a = [...doc.signatures]; [a[i], a[j]] = [a[j], a[i]]; set({ signatures: a }); };
+
+  // Cell colour → the cell being edited, or the cells picked for merging.
+  const cellTarget = active?.key === "cell" ? { page: active.page, r: active.r, c1: active.c, c2: active.c } : cellSel;
+  const cellTargetValid = cellTarget && doc.pages[cellTarget.page] && cellTarget.r < doc.pages[cellTarget.page].rows.length;
+  function setCellBg(color) {
+    if (!cellTargetValid) return;
+    const pg = doc.pages[cellTarget.page];
+    const bg = { ...pg.cell_bg };
+    for (const { c, n } of rowCells(pg.merges, cellTarget.r, pg.columns.length)) {
+      if (c + n - 1 < cellTarget.c1 || c > cellTarget.c2) continue;
+      if (color) bg[`${cellTarget.r}:${c}`] = color; else delete bg[`${cellTarget.r}:${c}`];
+    }
+    setPageAt(cellTarget.page, { cell_bg: bg });
+  }
+
+  // Print = the exported PDF, printed — so print and PDF are always identical.
+  async function printDoc() {
+    setBusy("print"); setErr("");
+    try {
+      const r = await fetch("/api/letters/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doc, filename: "print" }) });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.message || "Could not prepare printing."); }
+      const url = URL.createObjectURL(await r.blob());
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+      frame.src = url;
+      frame.onload = () => {
+        try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+        catch { window.open(url, "_blank", "noopener"); }
+        setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 60000);
+      };
+      document.body.appendChild(frame);
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  }
+  const nonEmpty = (r) => r.some((x) => docToText(x).trim());
   function addContacts(list) {
     const find = (re) => page.columns.findIndex((c) => re.test(c.label));
     const iName = page.columns.findIndex((c) => /नाम|name/i.test(c.label) && !/पद|designation|post/i.test(c.label));
@@ -664,7 +686,8 @@ export default function LetterEditor() {
 
   return (
     <div className="space-y-4">
-      <style>{FONT_FACES}</style>
+      <style>{FONT_FACES}{`@font-face{font-family:'LF-italic';src:url('/fonts/Poppins-Italic.ttf') format('truetype');font-weight:400}
+@font-face{font-family:'LF-italic';src:url('/fonts/Poppins-BoldItalic.ttf') format('truetype');font-weight:700}`}{RICH_CSS}</style>
       <PageHeader icon={Megaphone} title="Announcement" description="Edit announcements, letters and forms on the party letterhead and export them as PDF."
         breadcrumb={[{ label: "Dashboard", href: "/dashboard" }, { label: "Announcement" }]} />
 
@@ -695,6 +718,8 @@ export default function LetterEditor() {
           {docId && <button type="button" onClick={() => save(true)} disabled={!!busy} className="h-9 px-3 rounded-lg border border-gray-200 text-sm inline-flex items-center gap-1.5 hover:bg-gray-50 disabled:opacity-50"><CopyPlus size={14} /> Save as new</button>}
           <button type="button" onClick={() => save(false)} disabled={!!busy} data-testid="letter-save" className="h-9 px-3 rounded-lg border border-[#164FA3] text-[#164FA3] text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-blue-50 disabled:opacity-50">
             {busy === "save" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save</button>
+          <button type="button" onClick={printDoc} disabled={!!busy} data-testid="letter-print" className="h-9 px-3 rounded-lg border border-gray-200 text-sm font-medium inline-flex items-center gap-1.5 hover:bg-gray-50 disabled:opacity-50">
+            {busy === "print" ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />} Print</button>
           <button type="button" onClick={exportPdf} disabled={!!busy} data-testid="letter-pdf" className="h-9 px-4 rounded-lg bg-[#164FA3] text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[#123f86] disabled:opacity-50">
             {busy === "pdf" ? <Loader2 size={14} className="animate-spin" /> : <FileDown size={14} />} {busy === "pdf" ? "Preparing…" : "Export PDF"}</button>
         </div>
@@ -797,12 +822,10 @@ export default function LetterEditor() {
           </Section>
 
           <Section title={`Letter text · Page ${pageIdx + 1}`} open={open.text} onToggle={() => tog("text")} testId="letter-text-section">
-            <Toggle checked={page.show_to} onChange={(v) => setPage({ show_to: v })} label="To (address block)" />
-            {page.show_to && <RichArea rows={3} value={page.to} onChange={(v) => setPage({ to: v })} testId="letter-to" />}
-            <Toggle checked={page.show_subject} onChange={(v) => setPage({ show_subject: v })} label="Subject (विषय)" />
-            {page.show_subject && <input className={inp} value={page.subject} onChange={(e) => setPage({ subject: e.target.value })} />}
+            <Toggle checked={page.show_to} onChange={(v) => setPage({ show_to: v })} label="To (address block)" testId="letter-show-to" />
+            <Toggle checked={page.show_subject} onChange={(v) => setPage({ show_subject: v })} label="Subject (विषय)" testId="letter-show-subject" />
             <Toggle checked={page.show_body} onChange={(v) => setPage({ show_body: v })} label="Body text" testId="letter-show-body" />
-            {page.show_body && <RichArea rows={8} value={page.body} onChange={(v) => setPage({ body: v })} testId="letter-body" />}
+            <p className="text-[11px] text-gray-500 bg-blue-50/60 rounded-lg px-2 py-1.5">Type straight on the page: click the To, Subject, Body text or any table cell, select words and use the formatting bar above the page (font, size, bold, italic, underline, sub/superscript, colour, bullets, numbering, alignment, line & paragraph spacing, cell colour).</p>
           </Section>
 
           <Section title={`Photos & shapes · Page ${pageIdx + 1}${page.items.length ? ` · ${page.items.length}` : ""}`} open={open.items} onToggle={() => tog("items")} testId="letter-items-section" right={<Shapes size={14} className="text-gray-400" />}>
@@ -901,17 +924,56 @@ export default function LetterEditor() {
             <button type="button" onClick={() => set({ styles: {}, font: "noto" })} className="text-xs text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Reset all fonts & alignment</button>
           </Section>
 
-          <Section title="Signature" open={open.sign} onToggle={() => tog("sign")} right={<Toggle checked={page.show_signature} onChange={(v) => setPage({ show_signature: v })} label={`On page ${pageIdx + 1}`} />}>
-            <div className="flex items-center gap-2">
-              {doc.signature_img ? <img src={doc.signature_img} alt="" className="h-10 max-w-[120px] object-contain border border-gray-100 rounded" /> : <span className="text-xs text-gray-400">No signature image</span>}
-              <label className="ml-auto h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-gray-50">
-                <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg" className="hidden" onChange={upload((u) => set({ signature_img: u }), 600)} data-testid="letter-sign-upload" />
-              </label>
-              {doc.signature_img && <button type="button" onClick={() => set({ signature_img: "" })} className="text-red-400 hover:text-red-600" aria-label="Remove signature"><Trash2 size={14} /></button>}
+          <Section title={`Signatures · ${doc.signatures.length} of ${MAX_SIGNATURES}`} open={open.sign} onToggle={() => tog("sign")} testId="letter-sign-section"
+            right={<Toggle checked={page.show_signature} onChange={(v) => setPage({ show_signature: v })} label={`On page ${pageIdx + 1}`} testId="letter-show-sign" />}>
+            <div className="rounded-lg border border-gray-100 bg-gray-50/60 p-2 space-y-1.5">
+              <div className="text-xs font-semibold text-gray-700">Signature line (all signatures side by side)</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="block"><span className="text-[10px] font-semibold text-gray-500">Arrangement</span>
+                  <select className={`${inpBase} h-8 w-full px-1.5 text-xs`} value={doc.sig_layout.arrange} onChange={(e) => setSigLayout({ arrange: e.target.value })} data-testid="sig-arrange">
+                    <option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option><option value="spread">Spread evenly</option>
+                  </select></label>
+                <label className="block"><span className="text-[10px] font-semibold text-gray-500">Gap between (pt)</span>
+                  <input type="number" min={0} max={200} className={`${inpBase} h-8 w-full px-1.5 text-xs`} value={doc.sig_layout.gap} onChange={(e) => setSigLayout({ gap: Number(e.target.value) || 0 })} data-testid="sig-gap" /></label>
+                <label className="block"><span className="text-[10px] font-semibold text-gray-500">Space above (pt)</span>
+                  <input type="number" min={0} max={300} className={`${inpBase} h-8 w-full px-1.5 text-xs`} value={doc.sig_layout.margin_top} onChange={(e) => setSigLayout({ margin_top: Number(e.target.value) || 0 })} /></label>
+                <label className="block"><span className="text-[10px] font-semibold text-gray-500">Signature height (pt)</span>
+                  <input type="number" min={20} max={120} className={`${inpBase} h-8 w-full px-1.5 text-xs`} value={doc.sig_layout.img_h} onChange={(e) => setSigLayout({ img_h: Number(e.target.value) || 42 })} /></label>
+              </div>
             </div>
-            <Field label="Name"><input className={inp} value={doc.signatory_name} onChange={(e) => set({ signatory_name: e.target.value })} /></Field>
-            <Field label="Designation"><input className={inp} value={doc.signatory_designation} onChange={(e) => set({ signatory_designation: e.target.value })} /></Field>
-            <Field label="Position"><select className={inp} value={doc.signature_align} onChange={(e) => set({ signature_align: e.target.value })}><option value="left">Left</option><option value="right">Right</option></select></Field>
+            {doc.signatures.map((g, i) => (
+              <div key={g.id} className="rounded-lg border border-gray-100 p-2 space-y-1.5" data-testid="sig-card">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-gray-700">Signature {i + 1}</span>
+                  <button type="button" onClick={() => moveSig(i, -1)} disabled={i === 0} className="ml-auto text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move left"><ArrowLeft size={14} /></button>
+                  <button type="button" onClick={() => moveSig(i, 1)} disabled={i === doc.signatures.length - 1} className="text-gray-400 hover:text-gray-700 disabled:opacity-30" aria-label="Move right"><ArrowRight size={14} /></button>
+                  <button type="button" onClick={() => removeSig(i)} className="text-red-400 hover:text-red-600" aria-label="Remove signature" data-testid="sig-remove"><Trash2 size={14} /></button>
+                </div>
+                <div className="flex items-center gap-2">
+                  {g.img ? <img src={g.img} alt="" className="h-9 max-w-[110px] object-contain border border-gray-100 rounded" /> : <span className="text-[11px] text-gray-400">No signature image</span>}
+                  <label className="ml-auto h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-gray-50">
+                    <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={upload((u) => setSig(i, { img: u }), 700)} data-testid={i === 0 ? "letter-sign-upload" : `sig-upload-${i}`} />
+                  </label>
+                  {g.img && <button type="button" onClick={() => setSig(i, { img: "" })} className="text-red-400 hover:text-red-600" aria-label="Remove image"><Trash2 size={13} /></button>}
+                </div>
+                <input className={`${inpBase} h-8 w-full text-xs`} placeholder="Name" value={g.name} onChange={(e) => setSig(i, { name: e.target.value })} data-testid={`sig-name-${i}`} />
+                <input className={`${inpBase} h-8 w-full text-xs`} placeholder="Designation" value={g.designation} onChange={(e) => setSig(i, { designation: e.target.value })} data-testid={`sig-desig-${i}`} />
+                <div className="flex items-center gap-1 flex-wrap text-[10px] text-gray-500">
+                  {["left", "center", "right"].map((a) => { const Icon = ALIGN_ICON[a]; return (
+                    <button key={a} type="button" onClick={() => setSig(i, { align: a })} aria-pressed={g.align === a} title={`Align ${a}`} data-testid={`sig-align-${i}-${a}`}
+                      className={`w-7 h-7 rounded-md border inline-flex items-center justify-center ${g.align === a ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600"}`}><Icon size={13} /></button>); })}
+                  <span className="ml-1">Width</span>
+                  <input type="number" min={0} max={500} className={`${inpBase} h-7 w-[60px] px-1 text-xs`} value={g.width || ""} placeholder="Auto" onChange={(e) => setSig(i, { width: Number(e.target.value) || 0 })} title="Width in pt (empty = automatic)" />
+                  <span title="Move left (−) / right (+), in pt">↔</span>
+                  <input type="number" min={-200} max={200} className={`${inpBase} h-7 w-[52px] px-1 text-xs`} value={g.dx} onChange={(e) => setSig(i, { dx: Number(e.target.value) || 0 })} title="Move left (−) / right (+), in pt" data-testid={`sig-dx-${i}`} />
+                  <span title="Move up (−) / down (+), in pt">↕</span>
+                  <input type="number" min={-200} max={200} className={`${inpBase} h-7 w-[52px] px-1 text-xs`} value={g.dy} onChange={(e) => setSig(i, { dy: Number(e.target.value) || 0 })} title="Move up (−) / down (+), in pt" />
+                </div>
+              </div>
+            ))}
+            <button type="button" onClick={addSig} disabled={doc.signatures.length >= MAX_SIGNATURES} data-testid="sig-add"
+              className="w-full h-9 rounded-lg bg-blue-50 text-[#164FA3] text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-blue-100 disabled:opacity-40">
+              <PenLine size={14} /> {doc.signatures.length >= MAX_SIGNATURES ? `Maximum ${MAX_SIGNATURES} signatures` : "Add signature"}</button>
           </Section>
 
           <Section title="Copy to" open={open.copy} onToggle={() => tog("copy")} right={<Toggle checked={page.show_copy_to} onChange={(v) => setPage({ show_copy_to: v })} label={`On page ${pageIdx + 1}`} />}>
@@ -985,12 +1047,19 @@ export default function LetterEditor() {
 
         {/* Live preview — every page */}
         <div className="bg-gray-100 rounded-2xl p-3 sm:p-5 min-w-0">
+          <div className="sticky top-0 z-30 -mx-3 sm:-mx-5 -mt-3 sm:-mt-5 mb-4 px-2 py-1.5 bg-white/95 backdrop-blur border-b border-gray-200 rounded-t-2xl shadow-sm">
+            <FormatToolbar editor={editor} baseSize={active ? blockStyle(doc, active.key === "cell" ? "table" : active.key).size : 10.5}
+              cell={cellTargetValid ? { r: cellTarget.r, c: cellTarget.c1 } : null}
+              cellBg={cellTargetValid ? doc.pages[cellTarget.page].cell_bg[`${cellTarget.r}:${cellTarget.c1}`] : null}
+              onCellBg={setCellBg} onMessage={(m) => flash(m)} />
+          </div>
           <div className="space-y-6" ref={wrapRef}>
           {doc.pages.map((p, i) => (
             <PagePreview key={i} doc={doc} page={p} index={i} total={doc.pages.length} scale={scale} selected={i === pageIdx}
               onSelect={() => setPi(i)} setPage={(patch) => setPageAt(i, patch)} setCell={(ri, ci, v) => setCellAt(i, ri, ci, v)} setDoc={set}
               cellSel={cellSel} onCell={(r, c, n, ext) => onCell(i, r, c, n, ext)}
-              selItem={i === pageIdx ? selItem : null} onSelectItem={setSelItem} onItemChange={updateItemAt(i)} />
+              selItem={i === pageIdx ? selItem : null} onSelectItem={setSelItem} onItemChange={updateItemAt(i)}
+              active={active} setActive={(a) => { setActive(a); setSelItem(null); }} onEditor={setEditor} />
           ))}
           <button type="button" onClick={() => addPage("text")} className="w-full h-12 rounded-xl border-2 border-dashed border-gray-300 text-gray-500 text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:border-[#164FA3] hover:text-[#164FA3]">
             <Plus size={16} /> Add page</button>

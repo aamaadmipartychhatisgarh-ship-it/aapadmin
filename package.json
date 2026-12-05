@@ -1,6 +1,6 @@
 {
   "name": "tempapp",
-  "version": "0.1.670",
+  "version": "0.1.671",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -14,6 +14,13 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@react-pdf/renderer": "^4.9.2",
+    "@tiptap/extension-subscript": "3.34.0",
+    "@tiptap/extension-superscript": "3.34.0",
+    "@tiptap/extension-text-align": "3.34.0",
+    "@tiptap/extension-text-style": "3.34.0",
+    "@tiptap/pm": "3.34.0",
+    "@tiptap/react": "3.34.0",
+    "@tiptap/starter-kit": "3.34.0",
     "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

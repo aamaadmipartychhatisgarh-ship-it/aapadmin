@@ -6,6 +6,8 @@
 // Ref./Dated line, signature and copy-to. Every page is printed on the letterhead. The "templates" are ready-made starting
 // points; every block can be switched on/off and edited, so any other form can be built from the same editor.
 
+import { toDoc, docToText, isRichDoc, normalizeRichDoc } from "@/lib/richText";
+
 export const DEFAULT_LETTERHEAD = {
   party_name: "Aam Aadmi Party",
   address: "1, Pandit Ravi Shankar Shukla Lane, New Delhi, Delhi 110001",
@@ -56,6 +58,10 @@ export const FONTS = [
   { key: "kalam", label: "Kalam (handwriting)", regular: "Kalam-Regular.ttf", bold: "Kalam-Bold.ttf" },
 ];
 export const fontFamilyName = (key) => `LF-${FONTS.some((f) => f.key === key) ? key : "noto"}`;
+// Italic text uses Poppins Italic (it has a real slant for Hindi and English; the other families have no italic).
+export const ITALIC_FAMILY = "LF-italic";
+export const ITALIC_FONT = { regular: "Poppins-Italic.ttf", bold: "Poppins-BoldItalic.ttf" };
+export const FONT_FAMILY_KEYS = FONTS.map((f) => fontFamilyName(f.key));
 
 // Text blocks whose font / size / bold / alignment can be set.
 export const STYLE_BLOCKS = [
@@ -106,7 +112,8 @@ const today = () => {
 
 // Keys that belong to a PAGE (everything else is document-wide).
 export const PAGE_KEYS = ["show_ref", "title", "subtitle", "show_to", "to", "show_subject", "subject", "show_body", "body",
-  "show_table", "serial", "serial_label", "columns", "rows", "merges", "show_signature", "show_copy_to", "items"];
+  "show_table", "serial", "serial_label", "columns", "rows", "merges", "show_signature", "show_copy_to", "items",
+  "to_doc", "subject_doc", "body_doc", "cell_bg"];
 
 export const blankPage = (over = {}) => ({
   show_ref: false, title: "", subtitle: "",
@@ -114,15 +121,23 @@ export const blankPage = (over = {}) => ({
   show_table: false, serial: true, serial_label: "क्रम संख्या", columns: [], rows: [], merges: [],
   show_signature: false, show_copy_to: false,
   items: [],                    // photos / shapes placed anywhere on the page
+  cell_bg: {},                  // table cell background colours: { "row:col": "#rrggbb" }
   ...over,
 });
 
+export const MAX_SIGNATURES = 5;
+export const newSignature = (over = {}) => ({ id: Math.random().toString(36).slice(2, 10), img: "", name: "", designation: "", align: "center", width: 0, dx: 0, dy: 0, ...over });
+export const DEFAULT_SIG_LAYOUT = { arrange: "left", gap: 24, margin_top: 40, img_h: 42 };
 const baseDoc = () => ({
   ref_no: "",
   dated: today(),
+  // Up to 5 signatures, side by side on one line (each: image, name, designation, its own alignment / width / nudge).
+  signatures: [newSignature({ name: "Mukesh Kumar Ahlawat", designation: "State Incharge" })],
+  sig_layout: { ...DEFAULT_SIG_LAYOUT },
+  // legacy single-signature fields (older saves) — migrated into `signatures` by normalizeDocument
   signature_img: "",
-  signatory_name: "Mukesh Kumar Ahlawat",
-  signatory_designation: "State Incharge",
+  signatory_name: "",
+  signatory_designation: "",
   signature_align: "left",
   copy_to_label: "Copy to:",
   copy_to: ["Hon'ble National Convenor, Aam Aadmi Party.", "National Secretary, Aam Aadmi Party."],
@@ -187,9 +202,26 @@ function normalizePage(src) {
   const p = blankPage();
   for (const k of PAGE_KEYS) if (src && k in src) p[k] = src[k];
   p.columns = Array.isArray(p.columns) ? p.columns.map((c) => ({ label: String(c?.label ?? ""), width: Math.max(1, Math.min(10, Number(c?.width) || 1)) })) : [];
-  p.rows = Array.isArray(p.rows) ? p.rows.map((r) => p.columns.map((_, i) => String((Array.isArray(r) ? r[i] : "") ?? ""))) : [];
+  p.rows = Array.isArray(p.rows) ? p.rows.map((r) => p.columns.map((_, i) => ((Array.isArray(r) ? r[i] : "") ?? ""))) : [];
   for (const k of ["title", "subtitle", "to", "subject", "body", "serial_label"]) p[k] = String(p[k] ?? "");
   for (const k of ["show_ref", "show_to", "show_subject", "show_body", "show_table", "serial", "show_signature", "show_copy_to"]) p[k] = !!p[k];
+  // Rich text (To / Subject / Body): stored as rich docs; plain text from older saves is converted. The plain strings are
+  // kept in step (used for the saved-list title and search).
+  for (const k of ["to", "subject", "body"]) {
+    const d = src && isRichDoc(src[`${k}_doc`]) ? normalizeRichDoc(src[`${k}_doc`], FONT_FAMILY_KEYS) : toDoc(p[k], FONT_FAMILY_KEYS);
+    p[`${k}_doc`] = d;
+    p[k] = docToText(d);
+  }
+  // Table cells: plain text, or a rich doc once a cell has been formatted.
+  p.rows = p.rows.map((r) => r.map((v) => (isRichDoc(v) ? normalizeRichDoc(v, FONT_FAMILY_KEYS) : String(v ?? ""))));
+  const bg = {};
+  if (src?.cell_bg && typeof src.cell_bg === "object") {
+    for (const [k, v] of Object.entries(src.cell_bg)) {
+      const m = /^(\d+):(\d+)$/.exec(k);
+      if (m && Number(m[1]) < p.rows.length && Number(m[2]) < p.columns.length && isHexColor(v)) bg[k] = v.toLowerCase();
+    }
+  }
+  p.cell_bg = bg;
   p.merges = normalizeMerges(p.merges, p.rows.length, p.columns.length);
   p.items = Array.isArray(p.items) ? p.items.slice(0, 60).map(normalizeItem).filter(Boolean) : [];
   return p;
@@ -271,6 +303,27 @@ export function normalizeDocument(d) {
   out.copy_to = Array.isArray(out.copy_to) ? out.copy_to.map((x) => String(x ?? "")) : [];
   for (const k of ["ref_no", "dated", "signatory_name", "signatory_designation", "copy_to_label", "signature_img"]) out[k] = String(out[k] ?? "");
   out.signature_align = out.signature_align === "right" ? "right" : "left";
+  // Signatures (max 5). Older documents had ONE signature in signature_img / signatory_name / signatory_designation.
+  let sigs = Array.isArray(src.signatures) ? src.signatures : null;
+  if (!sigs) sigs = [newSignature({ img: out.signature_img, name: out.signatory_name || (src.signatory_name === undefined ? "Mukesh Kumar Ahlawat" : ""), designation: out.signatory_designation || (src.signatory_designation === undefined ? "State Incharge" : ""), align: "center" })];
+  out.signatures = sigs.slice(0, MAX_SIGNATURES).map((g) => ({
+    id: String(g?.id || Math.random().toString(36).slice(2, 10)).slice(0, 20),
+    img: /^data:image\/(png|jpe?g);base64,/i.test(String(g?.img || "")) ? String(g.img) : "",
+    name: String(g?.name ?? "").slice(0, 200),
+    designation: String(g?.designation ?? "").slice(0, 200),
+    align: ["left", "center", "right"].includes(g?.align) ? g.align : "center",
+    width: Math.max(0, Math.min(500, Number(g?.width) || 0)),
+    dx: Math.max(-200, Math.min(200, Number(g?.dx) || 0)),
+    dy: Math.max(-200, Math.min(200, Number(g?.dy) || 0)),
+  }));
+  const sl = src.sig_layout && typeof src.sig_layout === "object" ? src.sig_layout : (Array.isArray(src.signatures) ? {} : { arrange: out.signature_align });
+  out.sig_layout = {
+    arrange: ["spread", "left", "center", "right"].includes(sl.arrange) ? sl.arrange : DEFAULT_SIG_LAYOUT.arrange,
+    gap: Math.max(0, Math.min(200, Number(sl.gap ?? DEFAULT_SIG_LAYOUT.gap) || 0)),
+    margin_top: Math.max(0, Math.min(300, Number(sl.margin_top ?? DEFAULT_SIG_LAYOUT.margin_top) || 0)),
+    img_h: Math.max(20, Math.min(120, Number(sl.img_h ?? DEFAULT_SIG_LAYOUT.img_h) || DEFAULT_SIG_LAYOUT.img_h)),
+  };
+  out.signature_img = ""; out.signatory_name = ""; out.signatory_designation = "";
   out.font = FONTS.some((f) => f.key === out.font) ? out.font : "noto";
   const styles = {};
   const srcStyles = src.styles && typeof src.styles === "object" ? src.styles : {};

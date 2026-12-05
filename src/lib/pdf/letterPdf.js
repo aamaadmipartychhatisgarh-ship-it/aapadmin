@@ -3,8 +3,9 @@ import React from "react";
 import zlib from "zlib";
 import path from "path";
 import { existsSync } from "fs";
+import { isRichDoc } from "@/lib/richText";
 import {
-  normalizeDocument, broomLines, blockStyle, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells,
+  normalizeDocument, broomLines, blockStyle, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC,
 } from "@/lib/letterTemplates";
 
@@ -30,6 +31,13 @@ function ensureLetterFonts() {
       available.add(fontFamilyName(f.key));
     } catch (e) { console.error("[letter pdf] font", f.key, e?.message || e); }
   }
+  try {
+    const ir = path.join(FONT_DIR, ITALIC_FONT.regular), ib = path.join(FONT_DIR, ITALIC_FONT.bold);
+    if (existsSync(ir) && existsSync(ib)) {
+      Font.register({ family: ITALIC_FAMILY, fonts: [{ src: ir, fontWeight: 400 }, { src: ib, fontWeight: 700 }] });
+      available.add(ITALIC_FAMILY);
+    }
+  } catch (e) { console.error("[letter pdf] italic font", e?.message || e); }
   Font.registerHyphenationCallback((word) => {
     if (word.length <= 28) return [word];
     const out = [];
@@ -43,6 +51,78 @@ const ts = (st, extra = {}) => ({ fontFamily: fam(st.family), fontSize: st.size,
 // Text with **bold** runs.
 const rich = (text, st, extra) => h(Text, { style: ts(st, extra) },
   ...boldRuns(text).map((r, i) => (r.b ? h(Text, { key: i, style: { fontWeight: 700 } }, r.t) : r.t)));
+
+// ---- Rich text (TipTap JSON → PDF) — every run keeps its own bold / italic / underline / sub- & superscript / colour /
+// font / size; every paragraph its own alignment, line spacing and paragraph spacing; bullet and numbered lists.
+function runStyle(marks, st) {
+  const out = {};
+  let italic = false, shift = null;
+  for (const m of marks || []) {
+    if (m.type === "bold") out.fontWeight = 700;
+    else if (m.type === "italic") italic = true;
+    else if (m.type === "underline") out.textDecoration = "underline";
+    else if (m.type === "subscript") shift = "sub";
+    else if (m.type === "superscript") shift = "super";
+    else if (m.type === "textStyle") {
+      const a = m.attrs || {};
+      if (a.color) out.color = a.color;
+      if (a.fontFamily) out.fontFamily = fam(a.fontFamily);
+      if (a.fontSize) out.fontSize = Number.parseFloat(a.fontSize);
+    }
+  }
+  if (italic) out.fontFamily = fam(ITALIC_FAMILY);
+  if (shift) { out.verticalAlign = shift; out.fontSize = (out.fontSize || st.size) * 0.65; }
+  return out;
+}
+const inlineRuns = (nodes, st) => (nodes || []).map((n, i) => (n.type === "hardBreak" ? "\n" : h(Text, { key: i, style: runStyle(n.marks, st) }, n.text)));
+function richBlocks(doc, st, { lineHeight = 1.4, prefix = null } = {}) {
+  let first = true;
+  const para = (b, key) => {
+    const a = b.attrs || {};
+    const runs = inlineRuns(b.content, st);
+    if (first && prefix) runs.unshift(h(Text, { key: "pre", style: { fontWeight: 700 } }, prefix));
+    first = false;
+    // A bigger word in the paragraph must make its lines taller (the PDF engine sizes lines from the paragraph's own font
+    // size only — a larger run would overflow into the next paragraph).
+    let maxSize = st.size;
+    for (const n of b.content || []) {
+      const shifted = (n.marks || []).some((m) => m.type === "subscript" || m.type === "superscript");
+      const fsMark = (n.marks || []).find((m) => m.type === "textStyle" && m.attrs?.fontSize);
+      if (fsMark && !shifted) maxSize = Math.max(maxSize, Number.parseFloat(fsMark.attrs.fontSize) || 0);
+    }
+    const lh = (a.lineHeight || lineHeight) * (maxSize / st.size);
+    return h(Text, { key, style: ts(st, { textAlign: a.textAlign || st.align, lineHeight: lh, marginTop: a.spaceBefore || 0, marginBottom: a.spaceAfter || 0 }) },
+      ...(runs.length ? runs : ["\u00A0"]));
+  };
+  const blocks = (list, depth) => (list || []).map((b, i) => {
+    if (b.type === "paragraph") return para(b, i);
+    const ordered = b.type === "orderedList";
+    const start = ordered ? (b.attrs?.start || 1) : 1;
+    return h(View, { key: i, style: { marginLeft: depth ? 12 : 4 } },
+      ...(b.content || []).map((li, j) => h(View, { key: j, wrap: false, style: { flexDirection: "row" } },
+        h(Text, { style: ts(st, { width: ordered ? 18 : 12, lineHeight, fontWeight: 400 }) }, ordered ? `${start + j}.` : depth % 2 ? "◦" : "•"),
+        h(View, { style: { flexGrow: 1, flexShrink: 1, flexBasis: 0 } }, ...blocks(li.content, depth + 1)))));
+  });
+  return blocks(doc?.content, 0);
+}
+
+// Signatures — up to 5 on ONE line, never split across sheets. Arrangement (spread evenly / left / centre / right),
+// gap and top space for the row; each signature has its own alignment, optional fixed width and a fine nudge.
+function Signatures({ doc }) {
+  const L = doc.sig_layout, sigs = doc.signatures || [];
+  if (!sigs.length) return null;
+  const st = blockStyle(doc, "signature");
+  const just = { left: "flex-start", center: "center", right: "flex-end", spread: "space-between" }[L.arrange] || "flex-start";
+  const AI = { left: "flex-start", center: "center", right: "flex-end" };
+  return h(View, { wrap: false, style: { marginTop: L.margin_top, flexDirection: "row", justifyContent: just, alignItems: "flex-start" } },
+    ...sigs.map((g, i) => {
+      const slot = g.width ? { width: g.width } : L.arrange === "spread" ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { width: 150 };
+      return h(View, { key: i, style: { ...slot, marginLeft: i ? L.gap : 0, alignItems: AI[g.align] || "center", position: "relative", left: g.dx, top: g.dy } },
+        isImg(g.img) ? h(Image, { src: g.img, style: { width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" } }) : h(View, { style: { height: L.img_h } }),
+        g.name ? h(Text, { style: ts(st, { marginTop: 4, textAlign: g.align }) }, g.name) : null,
+        g.designation ? h(Text, { style: ts(st, { textAlign: g.align }) }, g.designation) : null);
+    }));
+}
 
 function Symbol({ lh, base, align = "flex-end" }) {
   return h(View, { style: { alignItems: align } },
@@ -141,8 +221,9 @@ function Table({ doc, page }) {
   const hs = blockStyle(doc, "table_head"), cs = blockStyle(doc, "table");
   // Each cell is a bordered View holding its Text: the border never depends on the text (an empty cell in some fonts
   // collapsed and lost its border when the border sat on the Text itself).
-  const box = (flex, last, color, key, text, textStyle) => h(View, { key, style: { flex, borderRightWidth: last ? 0 : 0.8, borderColor: color, paddingVertical: 3, paddingHorizontal: 4, justifyContent: "center" } },
-    h(Text, { style: textStyle }, text === "" || text == null ? "\u00A0" : text));
+  const box = (flex, last, color, key, text, textStyle, bg) => h(View, { key, style: { flex, borderRightWidth: last ? 0 : 0.8, borderColor: color, paddingVertical: 3, paddingHorizontal: 4, justifyContent: "center", ...(bg ? { backgroundColor: bg } : {}) } },
+    isRichDoc(text) ? h(View, null, ...richBlocks(text, cs, { lineHeight: 1.3 }))
+      : h(Text, { style: textStyle }, text === "" || text == null ? "\u00A0" : text));
   const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: BLUE, borderWidth: 0.8, borderColor: "#111" } },
     page.serial ? box(serialW, cols.length === 0, "#fff", "s", page.serial_label, ts(hs, { color: "#fff", textAlign: "center" })) : null,
     ...cols.map((c, i) => box(c.width, i === cols.length - 1, "#fff", i, c.label, ts(hs, { color: "#fff", textAlign: hs.align }))));
@@ -151,7 +232,7 @@ function Table({ doc, page }) {
     page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), ts(cs, { textAlign: "center", fontWeight: 700 })) : null,
     ...rowCells(page.merges, ri, cols.length).map(({ c, n }) => {
       const w = cols.slice(c, c + n).reduce((a, x) => a + x.width, 0);
-      return box(w, c + n - 1 === cols.length - 1, "#111", c, r[c] || "", ts(cs, { textAlign: cs.align }));
+      return box(w, c + n - 1 === cols.length - 1, "#111", c, r[c] || "", ts(cs, { textAlign: cs.align }), page.cell_bg[`${ri}:${c}`]);
     })));
   return h(View, { style: { marginTop: 14, marginHorizontal: 8 } }, head, ...rows);
 }
@@ -162,22 +243,17 @@ function PageContent({ doc, page }) {
   const field = (label, value, align) => h(View, { style: { flexDirection: "row", alignItems: "flex-end", justifyContent: align } },
     h(Text, { style: ts(body, { fontSize: 10.5, fontWeight: 700 }) }, `${label} : `),
     h(View, { style: { borderBottomWidth: 0.8, borderColor: "#111", minWidth: 110, paddingHorizontal: 2 } }, h(Text, { style: ts(body, { fontSize: 10, fontWeight: 400 }) }, value || " ")));
-  const sig = st("signature");
   const copy = doc.copy_to.filter((x) => x.trim());
   const cst = st("copy_to");
   return [
     page.show_ref ? h(View, { key: "ref", style: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 } }, field("Ref. No.", doc.ref_no, "flex-start"), field("Dated", doc.dated, "flex-end")) : null,
     page.title ? h(TitleBadge, { key: "title", text: page.title, st: st("title") }) : null,
     page.subtitle ? h(Text, { key: "sub", style: ts(st("subtitle"), { textAlign: st("subtitle").align, marginTop: 8 }) }, page.subtitle) : null,
-    page.show_to && page.to ? h(View, { key: "to", style: { marginTop: 14 } }, rich(page.to, st("to"), { textAlign: st("to").align, lineHeight: 1.5 })) : null,
-    page.show_subject && page.subject ? h(View, { key: "subj", style: { marginTop: 10 } }, rich(`विषय : ${page.subject}`, st("subject"), { textAlign: st("subject").align })) : null,
-    page.show_body && page.body ? h(View, { key: "body", style: { marginTop: 12 } }, rich(page.body, body, { textAlign: body.align, lineHeight: 1.6 })) : null,
+    page.show_to && page.to.trim() ? h(View, { key: "to", style: { marginTop: 14 } }, ...richBlocks(page.to_doc, st("to"), { lineHeight: 1.5 })) : null,
+    page.show_subject && page.subject.trim() ? h(View, { key: "subj", style: { marginTop: 10 } }, ...richBlocks(page.subject_doc, st("subject"), { lineHeight: 1.4, prefix: "विषय : " })) : null,
+    page.show_body && page.body.trim() ? h(View, { key: "body", style: { marginTop: 12 } }, ...richBlocks(page.body_doc, body, { lineHeight: 1.6 })) : null,
     page.show_table && page.columns.length ? h(Table, { key: "table", doc, page }) : null,
-    page.show_signature ? h(View, { key: "sig", wrap: false, style: { marginTop: 40, alignItems: doc.signature_align === "right" ? "flex-end" : "flex-start" } },
-      h(View, { style: { alignItems: "center", width: 150 } },
-        isImg(doc.signature_img) ? h(Image, { src: doc.signature_img, style: { width: 120, height: 42, objectFit: "contain" } }) : h(View, { style: { height: 42 } }),
-        doc.signatory_name ? h(Text, { style: ts(sig, { marginTop: 4, textAlign: "center" }) }, doc.signatory_name) : null,
-        doc.signatory_designation ? h(Text, { style: ts(sig, { textAlign: "center" }) }, doc.signatory_designation) : null)) : null,
+    page.show_signature ? h(Signatures, { key: "sig", doc }) : null,
     page.show_copy_to && copy.length ? h(View, { key: "copy", wrap: false, style: { marginTop: 18 } },
       h(Text, { style: ts(cst, { fontSize: cst.size + 1, fontWeight: 700, textAlign: cst.align }) }, doc.copy_to_label),
       ...copy.map((x, i) => h(View, { key: i, style: { marginTop: 1.5 } }, rich(`${i + 1}. ${x}`, cst, { textAlign: cst.align })))) : null,
