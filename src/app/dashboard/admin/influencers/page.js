@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef, Fragment } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import {
@@ -126,6 +126,26 @@ export default function InfluencersPage() {
   const [stats, setStats] = useState(null); // { totals, assemblies } — live dashboard
   // An Influencer Manager without the Influencers page itself: limited to their allocated Vidhan Sabhas (server-enforced).
   const limited = !!(stats?.scope && stats.scope.all === false);
+  // Assembly-wise table grouped Lok Sabha → District → Assembly (Lok Sabha by its master order, then name; District A–Z;
+  // assemblies by influencer count, highest first). Assemblies whose District has no Lok Sabha are kept, last.
+  const asmGroups = useMemo(() => {
+    const m = new Map();
+    for (const a of stats?.assemblies || []) {
+      const key = a.lok_sabha_id != null ? `ls:${a.lok_sabha_id}` : "none";
+      if (!m.has(key)) m.set(key, { key, name: a.lok_sabha_name || "Lok Sabha not set", sort: a.lok_sabha_sort, none: key === "none", items: [] });
+      m.get(key).items.push(a);
+    }
+    const cmp = (x, y) => String(x || "").localeCompare(String(y || ""));
+    return [...m.values()].sort((x, y) => (x.none - y.none) || ((x.sort ?? 1e9) - (y.sort ?? 1e9)) || cmp(x.name, y.name)).map((g) => {
+      const d = new Map();
+      for (const a of g.items) { const k = a.district_name || "District not set"; if (!d.has(k)) d.set(k, []); d.get(k).push(a); }
+      const districts = [...d.entries()].sort((x, y) => cmp(x[0], y[0])).map(([name, items]) => ({
+        name, items: [...items].sort((x, y) => (y.total - x.total) || cmp(x.assembly_name, y.assembly_name)),
+        total: items.reduce((t, a) => t + (Number(a.total) || 0), 0),
+      }));
+      return { key: g.key, name: g.name, none: g.none, count: g.items.length, total: g.items.reduce((t, a) => t + (Number(a.total) || 0), 0), districts };
+    });
+  }, [stats]);
   const [showImport, setShowImport] = useState(false);
   const [managerToast, setManagerToast] = useState("");
   const [showManagers, setShowManagers] = useState(false); // false | { id, name } of the Vidhan Sabha the manager screen is opened for
@@ -372,9 +392,16 @@ export default function InfluencersPage() {
         <div className="px-4 py-3 border-b border-gray-100 flex items-center gap-2">
           <MapPin size={16} style={{ color: BRAND }} />
           <h2 className="text-sm font-bold text-gray-900">Assembly-wise Influencer Count</h2>
-          <span className="ml-auto text-xs text-gray-400">Click an assembly to filter the list</span>
+          {/* Assembly Manager status — live from the manager allocations. */}
+          {stats?.managers && (
+            <span className="flex items-center gap-1.5 ml-2" data-testid="asm-manager-counts">
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" data-testid="asm-manager-assigned">Manager assigned: {stats.managers.assigned}</span>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 ring-1 ring-amber-200" data-testid="asm-manager-pending">Pending: {stats.managers.pending}</span>
+            </span>
+          )}
+          <span className="ml-auto text-xs text-gray-400 hidden sm:inline">Grouped Lok Sabha → District · click an assembly to filter the list</span>
         </div>
-        <div className="overflow-x-auto max-h-72 overflow-y-auto">
+        <div className="overflow-x-auto max-h-[28rem] overflow-y-auto">
           <table className="w-full text-sm min-w-[520px]">
             <thead className="bg-gray-50 text-left text-gray-500 text-[11px] uppercase tracking-wide sticky top-0">
               <tr>
@@ -391,9 +418,24 @@ export default function InfluencersPage() {
                 <tr><td colSpan={canManageManagers ? 6 : 5} className="px-4 py-8 text-center text-gray-400"><Loader2 className="animate-spin inline" size={18} /></td></tr>
               ) : stats.assemblies.length === 0 ? (
                 <tr><td colSpan={canManageManagers ? 6 : 5} className="px-4 py-8 text-center text-gray-400">No assemblies found.</td></tr>
-              ) : stats.assemblies.map((a) => (
+              ) : asmGroups.map((g) => (
+                <Fragment key={g.key}>
+                <tr className="bg-[#164FA3]/[0.07]" data-testid="asm-ls-heading">
+                  <td colSpan={canManageManagers ? 6 : 5} className="px-4 py-2 text-sm font-bold text-[#164FA3]">
+                    {g.none ? g.name : `${g.name} Lok Sabha`}
+                    <span className="font-normal text-xs text-gray-500"> · {g.count} assembl{g.count === 1 ? "y" : "ies"} · {g.total.toLocaleString("en-IN")} influencer{g.total === 1 ? "" : "s"}</span>
+                  </td>
+                </tr>
+                {g.districts.map((dg) => (
+                <Fragment key={`${g.key}-${dg.name}`}>
+                <tr className="bg-gray-50/80" data-testid="asm-district-heading">
+                  <td colSpan={canManageManagers ? 6 : 5} className="px-4 py-1.5 pl-6 text-[11px] font-semibold uppercase tracking-wide text-gray-600">
+                    {dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length} · {dg.total.toLocaleString("en-IN")} influencer{dg.total === 1 ? "" : "s"}</span>
+                  </td>
+                </tr>
+                {dg.items.map((a) => (
                 <tr key={a.assembly_id} className={`hover:bg-gray-50 ${String(fAssembly) === String(a.assembly_id) ? "bg-blue-50/60" : ""}`}>
-                  <td className="px-4 py-2.5">
+                  <td className="px-4 py-2.5 pl-8">
                     <button onClick={() => { setFAssembly(String(a.assembly_id)); setPage(1); }} className="font-medium text-[#164FA3] hover:underline text-left">
                       {a.assembly_name || "—"}
                     </button>
@@ -422,6 +464,10 @@ export default function InfluencersPage() {
                     </td>
                   )}
                 </tr>
+                ))}
+                </Fragment>
+                ))}
+                </Fragment>
               ))}
             </tbody>
           </table>

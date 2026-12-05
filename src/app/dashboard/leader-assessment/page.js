@@ -2860,7 +2860,6 @@ export function PollingMaster({ flash, fail }) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null); // the assembly row being edited
-  const [villagesFor, setVillagesFor] = useState(null); // the row whose villages are being managed
   const [importing, setImporting] = useState(false); // bulk-import modal open
   const [templateBusy, setTemplateBusy] = useState(false);
 
@@ -2889,7 +2888,7 @@ export function PollingMaster({ flash, fail }) {
   }
 
   const q = search.trim().toLowerCase();
-  const visible = items.filter((r) => !q || `${r.assembly_name} ${r.district || ""} ${r.lok_sabha || ""} ${r.zone || ""} ${(r.villages || []).map((v) => v.name).join(" ")}`.toLowerCase().includes(q));
+  const visible = items.filter((r) => !q || `${r.assembly_name} ${r.district || ""} ${r.lok_sabha || ""} ${r.zone || ""}`.toLowerCase().includes(q));
 
   return (
     <div className="space-y-4">
@@ -2930,7 +2929,6 @@ export function PollingMaster({ flash, fail }) {
                   <th className="py-2 pr-3 text-right">Male</th>
                   <th className="py-2 pr-3 text-right">Female</th>
                   <th className="py-2 pr-3 text-right">Total Booths</th>
-                  <th className="py-2 pr-3">Villages</th>
                   <th className="py-2 pr-3 text-right w-24">Action</th>
                 </tr>
               </thead>
@@ -2951,17 +2949,6 @@ export function PollingMaster({ flash, fail }) {
                     ) : (
                       <td colSpan={4} className="py-2.5 pr-3 text-center text-gray-400 italic">No voter data available</td>
                     )}
-                    {/* Villages of this Vidhan Sabha — many per row; managed (add many / edit / delete) in the Villages dialog. */}
-                    <td className="py-2.5 pr-3 max-w-[18rem]" data-testid="pm-villages">
-                      <button onClick={() => setVillagesFor(r)} className="text-left w-full group" title="Add, edit or delete villages">
-                        {(r.villages || []).length ? (
-                          <span className="block">
-                            <span className="text-xs font-bold text-[#164FA3]">{(r.villages || []).length} village{(r.villages || []).length === 1 ? "" : "s"}</span>
-                            <span className="block text-[11px] text-gray-500 truncate group-hover:underline">{r.villages.slice(0, 4).map((v) => v.name).join(", ")}{r.villages.length > 4 ? ` +${r.villages.length - 4} more` : ""}</span>
-                          </span>
-                        ) : <span className="text-xs font-semibold text-[#164FA3] hover:underline inline-flex items-center gap-1"><Plus size={12} /> Add villages</span>}
-                      </button>
-                    </td>
                     <td className="py-2.5 pr-3 text-right">
                       <button onClick={() => setEditing(r)} className="text-xs font-bold text-[#164FA3] hover:bg-[#164FA3]/10 px-2.5 py-1 rounded-lg inline-flex items-center gap-1"><Pencil size={13} /> {r.has_data ? "Edit" : "Add"}</button>
                     </td>
@@ -2974,86 +2961,11 @@ export function PollingMaster({ flash, fail }) {
       </Card>
 
       {editing && <PollingEditor row={editing} onClose={() => setEditing(null)} onSaved={(msg) => { setEditing(null); flash(msg); load(); }} fail={fail} />}
-      {villagesFor && <PollingVillagesModal row={villagesFor} onClose={() => { setVillagesFor(null); load(); }} flash={flash} fail={fail} />}
       {importing && <PollingImportModal onClose={() => setImporting(false)} onImported={() => load()} flash={flash} />}
     </div>
   );
 }
 
-// Villages of ONE Polling Station Master row (one Vidhan Sabha): add many at once (one per line or comma-separated), rename or
-// delete each. A village already listed is skipped, never duplicated. Saved by the Vidhan Sabha's id.
-function PollingVillagesModal({ row, onClose, flash, fail }) {
-  const [villages, setVillages] = useState(row.villages || []);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
-  const [editId, setEditId] = useState(null);
-  const [editName, setEditName] = useState("");
-  const call = async (url, method, body) => {
-    const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.message || "Could not save.");
-    return d;
-  };
-  async function add() {
-    if (!text.trim() || busy) return;
-    setBusy(true); setMsg("");
-    try { const d = await call(`/api/leader-assessment/polling/${row.assembly_id}/villages`, "POST", { villages: text }); setVillages(d.villages || []); setText(""); setMsg(d.message); flash?.(d.message); }
-    catch (e) { fail(e.message); } finally { setBusy(false); }
-  }
-  async function saveEdit(v) {
-    if (!editName.trim() || busy) return;
-    setBusy(true);
-    try { const d = await call(`/api/leader-assessment/polling/villages/${v.id}`, "PUT", { name: editName }); setVillages(d.villages || []); setEditId(null); setMsg(`Renamed to "${editName.trim()}".`); }
-    catch (e) { fail(e.message); } finally { setBusy(false); }
-  }
-  async function remove(v) {
-    if (busy || !window.confirm(`Delete the village "${v.name}"?`)) return;
-    setBusy(true);
-    try { const d = await call(`/api/leader-assessment/polling/villages/${v.id}`, "DELETE"); setVillages(d.villages || []); setMsg(`"${v.name}" deleted.`); }
-    catch (e) { fail(e.message); } finally { setBusy(false); }
-  }
-  return (
-    <Modal title={`Villages — ${row.assembly_name}`} onClose={onClose}>
-      <div className="space-y-4" data-testid="pm-villages-modal">
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1">Add villages (one per line, or separated by commas)</label>
-          <textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} className={inp} placeholder={"Village A, Village B\nVillage C"} data-testid="pm-villages-input" />
-          <div className="flex items-center gap-2 mt-2">
-            <button onClick={add} disabled={busy || !text.trim()} data-testid="pm-villages-add" className="inline-flex items-center gap-1.5 bg-[#164FA3] hover:bg-blue-800 text-white px-3 py-2 rounded-lg text-sm font-semibold disabled:opacity-50">
-              {busy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Add villages
-            </button>
-            {msg && <span className="text-xs text-emerald-700 font-semibold" data-testid="pm-villages-msg">{msg}</span>}
-          </div>
-        </div>
-        <div>
-          <div className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">{villages.length} village{villages.length === 1 ? "" : "s"}</div>
-          {villages.length === 0 ? <div className="text-sm text-gray-400 py-3">No villages added yet.</div> : (
-            <div className="max-h-72 overflow-y-auto divide-y divide-gray-100 border border-gray-100 rounded-lg">
-              {villages.map((v) => (
-                <div key={v.id} className="flex items-center gap-2 px-3 py-2 text-sm" data-testid="pm-village-row">
-                  {editId === v.id ? (
-                    <>
-                      <input value={editName} onChange={(e) => setEditName(e.target.value)} className={`${inp} flex-1`} autoFocus onKeyDown={(e) => { if (e.key === "Enter") saveEdit(v); }} />
-                      <button onClick={() => saveEdit(v)} disabled={busy} className="text-xs font-bold text-emerald-700 px-2 py-1 rounded hover:bg-emerald-50">Save</button>
-                      <button onClick={() => setEditId(null)} className="text-xs text-gray-500 px-2 py-1 rounded hover:bg-gray-100">Cancel</button>
-                    </>
-                  ) : (
-                    <>
-                      <span className="flex-1 text-gray-800">{v.name}</span>
-                      <button onClick={() => { setEditId(v.id); setEditName(v.name); }} title="Edit" className="p-1.5 text-gray-400 hover:text-[#164FA3] hover:bg-blue-50 rounded"><Pencil size={13} /></button>
-                      <button onClick={() => remove(v)} title="Delete" className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded"><Trash2 size={13} /></button>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </Modal>
-  );
-}
 
 // Bulk import modal for the Polling Station Master (Voter Master). Pick or drag
 // an .xlsx/.xls/.csv, PREVIEW (server dry-run — validates & counts, writes

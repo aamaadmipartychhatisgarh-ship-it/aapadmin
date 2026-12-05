@@ -11,7 +11,7 @@ import { influencerListWhere, enrichJoinedBy, INFLUENCER_SORTS, createdBySelect 
 import { isoDateOrNull, influencerPhoneKey } from "@/lib/influencerColumns";
 import { findInfluencerByPhone, duplicatePhoneBody } from "@/lib/influencerPhone";
 import { getInfluencerScope } from "@/lib/influencerAccess";
-import { scopeSql, scopeAllowsAssembly } from "@/lib/influencerManagers";
+import { scopeSql, scopeAllowsAssembly, ensureInfluencerManagers } from "@/lib/influencerManagers";
 
 // Access to the Influencer module is governed by the "influencers" page key
 // (Super Admin + Supervisor by baseline, plus anyone granted it in Page Access).
@@ -54,6 +54,7 @@ export async function GET(req) {
     // Cancelled, computed from the actual records. Every master assembly is listed
     // (LEFT JOIN), including those with zero influencers (§2, §12, §16, §17, §25).
     if (searchParams.get("stats") === "1") {
+      await ensureInfluencerManagers();   // the Assembly Manager status below reads its allocation table
       // Party buckets for the dashboard cards + assembly table — BJP / INC / Others,
       // classified from the influencer's saved Party (current_party). NULL/blank/any
       // other party falls into Others, so every influencer is counted exactly once
@@ -84,6 +85,8 @@ export async function GET(req) {
       // Highest influencer count first; equal counts fall back to A–Z by name.
       const assemblies = await query(
         `SELECT a.id AS assembly_id, a.name AS assembly_name,
+                d.id AS district_id, d.name AS district_name, ls.id AS lok_sabha_id, ls.name AS lok_sabha_name, ls.sort_order AS lok_sabha_sort,
+                MAX(ima.manager_id) AS manager_id,
                 COUNT(i.id) AS total,
                 COALESCE(SUM(i.status = 'Joined'), 0) AS joined,
                 COALESCE(SUM(i.status = 'Pending'), 0) AS pending,
@@ -92,16 +95,21 @@ export async function GET(req) {
                 COALESCE(SUM(CASE WHEN i.id IS NULL THEN 0 WHEN ${iINC} THEN 1 ELSE 0 END), 0) AS inc,
                 COALESCE(SUM(CASE WHEN i.id IS NULL THEN 0 WHEN ${iBJP} THEN 0 WHEN ${iINC} THEN 0 ELSE 1 END), 0) AS others
            FROM locations a
+           LEFT JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
+           LEFT JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
+           LEFT JOIN influencer_manager_assemblies ima ON ima.assembly_id = a.id
            LEFT JOIN influencers i ON i.assembly_id = a.id
           WHERE a.type = 'assembly' ${scopeSql(scope, "a.id").sql}
-          GROUP BY a.id, a.name
+          GROUP BY a.id, a.name, d.id, d.name, ls.id, ls.name, ls.sort_order
           ORDER BY total DESC, a.name ASC, a.id ASC`,
         scopeSql(scope, "a.id").params
       );
-      const num = (r) => ({ ...r, total: Number(r.total) || 0, joined: Number(r.joined) || 0, pending: Number(r.pending) || 0, cancelled: Number(r.cancelled) || 0, bjp: Number(r.bjp) || 0, inc: Number(r.inc) || 0, others: Number(r.others) || 0 });
+      // Assembly Manager status: assemblies with an Influencer Manager assigned vs still pending (live from the allocations).
+      const managers = { assigned: assemblies.filter((a) => a.manager_id != null).length, pending: assemblies.filter((a) => a.manager_id == null).length };
+      const num = (r) => ({ ...r, manager_assigned: r.manager_id != null, total: Number(r.total) || 0, joined: Number(r.joined) || 0, pending: Number(r.pending) || 0, cancelled: Number(r.cancelled) || 0, bjp: Number(r.bjp) || 0, inc: Number(r.inc) || 0, others: Number(r.others) || 0 });
       return NextResponse.json(
         // scope: lets the page tell an Influencer Manager which Vidhan Sabhas they are limited to (and hide bulk Import).
-        { totals: num(totals || {}), assemblies: assemblies.map(num), scope: scope.all ? { all: true } : { all: false, assemblies: assemblies.map((a) => a.assembly_name) } },
+        { totals: num(totals || {}), assemblies: assemblies.map(num), managers, scope: scope.all ? { all: true } : { all: false, assemblies: assemblies.map((a) => a.assembly_name) } },
         { headers: NO_STORE }
       );
     }

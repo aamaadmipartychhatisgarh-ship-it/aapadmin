@@ -22,7 +22,7 @@ function filterQs(kind, assembly, search, extra = {}) {
   return p.toString();
 }
 
-function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {}, candidates = null }) {
+function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {}, candidates = null, personLabel = null }) {
   const [assembly, setAssembly] = useState("");          // "" = all, an id, or "none" (not mapped)
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -107,7 +107,7 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
       ) : (
         <div className="overflow-y-auto" style={{ maxHeight: 520 }} data-testid={`${kind}-assembly-rows`}>
           {/* One row per assembly, leaderboard style: the person's photo · their NAME (bold) with the assembly under it · the bar ·
-              the count. The person is the Vidhan Sabha Prabhari (Worker chart) or the top AAP candidate (Influencer chart; "+N"
+              the count. The person is the Vidhan Sabha Prabhari (Worker chart) or the Assembly (Influencer) Manager (Influencer chart; "+N"
               when the assembly has more). An assembly with nobody shows just its name. */}
           {data.map((r) => {
             const max = maxValue;
@@ -116,7 +116,7 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
             const more = list.length - 1;
             return (
               <div key={`${r.id ?? "none"}-${r.assembly}`} className="flex items-center gap-3 py-1.5 px-1 hover:bg-blue-50/40 rounded-lg" data-testid={`${kind}-assembly-row`}
-                title={`${r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}${person ? ` · ${candidates ? "AAP Candidate" : "Vidhan Sabha Prabhari"}: ${list.map((x) => x.name).join(", ")}` : ""}`}>
+                title={`${r.assembly}: ${Number(r.value).toLocaleString("en-IN")} ${unitLabel.toLowerCase()}${person ? ` · ${personLabel || (candidates ? "AAP Candidate" : "Vidhan Sabha Prabhari")}: ${list.map((x) => x.name).join(", ")}` : ""}`}>
                 <span className="w-[150px] sm:w-[190px] shrink-0 min-w-0 flex items-center gap-2.5" data-testid={`${kind}-assembly-${candidates ? "candidates" : "prabhari"}`}>
                   {person
                     ? <Avatar name={person.name} src={person.photo_url} size={34} className={`${candidates ? "bg-emerald-50" : "bg-[#164FA3]/10"} shrink-0 ring-1 ring-gray-200`} textClassName={`${candidates ? "text-emerald-700" : "text-[#164FA3]"} text-[11px]`} />
@@ -187,7 +187,7 @@ export default function AssemblyBreakdown() {
               {data.workers_overall.duplicates_excluded > 0 ? ` Counted once per person: ${data.workers_overall.duplicates_excluded.toLocaleString("en-IN")} repeat contact record${data.workers_overall.duplicates_excluded === 1 ? "" : "s"} of the same number not counted.` : ""}
               </p>
             ) : null} />
-          <AssemblyBarChart candidates={data?.candidates || {}} kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
+          <AssemblyBarChart candidates={Object.fromEntries(Object.entries(data?.managers || {}).map(([k, m]) => [k, [{ id: k, ...m }]]))} personLabel="Assembly Manager" kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
             totalOverride={data?.influencers_overall?.total}
             note={data?.influencers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-influencer-reconciliation">

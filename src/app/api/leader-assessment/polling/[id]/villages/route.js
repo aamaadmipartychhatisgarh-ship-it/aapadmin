@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
-import { addVillages, villagesByAssembly } from "@/lib/pollingVillages";
-import { logMasterDataChange } from "@/lib/audit";
+import { villagesByAssembly } from "@/lib/pollingVillages";
 
 export const dynamic = "force-dynamic";
 
@@ -24,28 +23,8 @@ export async function GET(_req, { params }) {
   return NextResponse.json({ villages: m.get(Number(id)) || [] }, { headers: noStore });
 }
 
-// POST { villages: "Village A, Village B\nVillage C" } — add one or MANY villages at once (one per line or comma-separated).
-// A village already listed for this Vidhan Sabha is skipped, never duplicated.
-export async function POST(req, { params }) {
-  const { session, error } = await guard({ allowPageKeys: ["polling_master"] });
-  if (error) return error;
-  try {
-    const { id } = await params;
-    if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid Vidhan Sabha." }, { status: 400 });
-    const asm = await assemblyName(id);
-    if (!asm) return NextResponse.json({ message: "Vidhan Sabha not found." }, { status: 404 });
-    const body = await req.json().catch(() => ({}));
-    const text = Array.isArray(body.villages) ? body.villages.join("\n") : String(body.villages ?? "");
-    if (!text.trim()) return NextResponse.json({ message: "Enter at least one village name." }, { status: 400 });
-    const r = await addVillages(Number(id), text);
-    if (r.added.length) {
-      await logMasterDataChange(session, { req, master: "polling_master", action: "village_add", recordId: Number(id), recordName: asm.name, after: { villages: r.added } }).catch(() => {});
-    }
-    const m = await villagesByAssembly([Number(id)]);
-    const msg = `${r.added.length} village${r.added.length === 1 ? "" : "s"} added${r.skipped.length ? ` · ${r.skipped.length} already listed (skipped)` : ""}.`;
-    return NextResponse.json({ message: msg, added: r.added, skipped: r.skipped, villages: m.get(Number(id)) || [] }, { headers: noStore });
-  } catch (e) {
-    console.error("[LA] polling villages POST:", e);
-    return NextResponse.json({ message: "Could not add the villages." }, { status: 500 });
-  }
+// POST — removed: villages can no longer be added from the Polling Station Master (410 Gone). Existing villages stay stored.
+export async function POST() {
+  // The "Add Villages" option was removed from the Polling Station Master (by request): adding villages is no longer possible.
+  return NextResponse.json({ message: "Adding villages to the Polling Station Master has been removed." }, { status: 410 });
 }

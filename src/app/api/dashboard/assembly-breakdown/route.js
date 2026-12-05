@@ -8,6 +8,7 @@ import { contactsByAssembly, workerAssemblyReconciliation } from "@/lib/workerCo
 import { influencerAssemblyCounts } from "@/lib/influencerCounts";
 import { prabhariByAssembly } from "@/lib/assemblyPrabhari";
 import { assessmentTotal } from "@/lib/leaderAssessment";
+import { ensureInfluencerManagers, MANAGER_DISPLAY_JOINS, MANAGER_DISPLAY_COLS } from "@/lib/influencerManagers";
 
 // GET /api/dashboard/assembly-breakdown
 // Assembly-wise counts for the Dashboard's bottom section:
@@ -93,7 +94,20 @@ export async function GET() {
       }
     } catch (e) { console.error("[assembly-breakdown] candidates failed:", e?.code || e?.message || e); candidates = {}; }
 
-    return NextResponse.json({ workers, influencers, workers_overall, influencers_overall, prabhari, candidates }, { headers: NO_STORE });
+    // Assembly (Influencer) Manager of every assembly — name + own photo — shown on the Influencer by Assembly chart.
+    let managers = {};
+    try {
+      await ensureInfluencerManagers();
+      const rows = await query(
+        `SELECT ima.assembly_id, ${MANAGER_DISPLAY_COLS}
+           FROM influencer_manager_assemblies ima
+           JOIN influencer_managers m ON m.id = ima.manager_id
+           ${MANAGER_DISPLAY_JOINS}`
+      );
+      for (const r of rows) managers[r.assembly_id] = { name: r.manager_name || "Manager", photo_url: r.manager_photo || null, phone: r.manager_phone || null };
+    } catch (e) { console.error("[assembly-breakdown] managers failed:", e?.code || e?.message || e); managers = {}; }
+
+    return NextResponse.json({ workers, influencers, workers_overall, influencers_overall, prabhari, candidates, managers }, { headers: NO_STORE });
   } catch (err) {
     console.error("[assembly-breakdown] GET error:", err?.message || err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });
