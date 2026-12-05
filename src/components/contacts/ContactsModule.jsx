@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle } from "lucide-react";
+import { Users, Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle } from "lucide-react";
 import { shareGenerated, offerFile, responseToFile } from "@/components/pdfShare/fileShare";
 import PageHeader from "@/components/PageHeader";
 import DesignationMultiSelect, { parseDesignationIdList } from "@/components/contacts/DesignationMultiSelect";
@@ -234,7 +234,7 @@ export default function ContactsModule({ session, mode }) {
   // Filter-independent status breakdown for the Assignment Summary — always
   // shows the full picture (Pending/Assigned/Pool/Done) regardless of which
   // status pill is currently active, scoped by the same geo/designation filters.
-  const [counts, setCounts] = useState({ pending: 0, assigned: 0, pool: 0, done: 0, address: 0, photo: 0 });
+  const [counts, setCounts] = useState({ pending: 0, assigned: 0, pool: 0, done: 0, address: 0, photo: 0, membership: 0 });
   const [countsLoading, setCountsLoading] = useState(true);
   // Bulk checkbox selection — an explicit set of contact ids. Empty means
   // "act on everything matching the current filters" (the original,
@@ -329,9 +329,9 @@ export default function ContactsModule({ session, mode }) {
       const r = await fetch(`${cfg.listUrl}?${base}`, { cache: "no-store" });
       c = r.ok ? (await r.json()).counts : null;
     } catch (e) { c = null; }
-    const { pending = 0, assigned = 0, pool = 0, done = 0, address = 0, photo = 0 } = c || {};
+    const { pending = 0, assigned = 0, pool = 0, done = 0, address = 0, photo = 0, total: membership = 0 } = c || {};
     if (seq !== countSeq.current) return;
-    setCounts({ pending, assigned, pool, done, address, photo });
+    setCounts({ pending, assigned, pool, done, address, photo, membership });
     setCountsLoading(false);
   }
 
@@ -941,8 +941,11 @@ export default function ContactsModule({ session, mode }) {
           exactly those records: the list uses the SAME backend flag the count is
           built from, so the card total and the filtered list always match. Click
           again (or Total Contacts) to clear the filter. */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
+          // Total Worker Membership = every contact in the current scope / location filters, regardless of the Photo / Address
+          // checkboxes — the same "Actual No. of Contacts" the dashboard's Worker Membership card shows.
+          { label: "Total Worker Membership", value: counts.membership, Icon: Users, tint: "text-emerald-600", live: true, flag: "membership", sub: "Actual No. of Contacts" },
           { label: "Total Contacts", value: total, Icon: UserCheck, tint: "text-[#164FA3]", live: false, flag: "" },
           { label: "Address Count", value: counts.address, Icon: MapPin, tint: "text-emerald-600", live: true, flag: "has_address" },
           { label: "Photo Update Count", value: counts.photo, Icon: Camera, tint: "text-amber-600", live: true, flag: "has_photo" },
@@ -959,13 +962,15 @@ export default function ContactsModule({ session, mode }) {
                 setHasAddressF(true); setHasPhotoF(true);
               }}
               aria-pressed={isActive}
-              title={s.flag ? `Contacts with ${s.flag === "has_photo" ? "an uploaded photo" : "an address"}` : "Reset the Photo / Address filters (both ticked)"}
+              data-testid={s.flag === "membership" ? "contacts-membership-card" : undefined}
+              title={s.flag === "membership" ? "All contacts (worker membership) — not affected by the Photo / Address filters" : s.flag ? `Contacts with ${s.flag === "has_photo" ? "an uploaded photo" : "an address"}` : "Reset the Photo / Address filters (both ticked)"}
               className={`text-left bg-white rounded-2xl border shadow-sm px-4 py-3 flex items-center gap-3 transition-colors ${isActive ? "border-[#164FA3] ring-1 ring-[#164FA3]/30 bg-[#164FA3]/5" : "border-gray-200 hover:bg-gray-50"}`}
             >
               <span className={`w-9 h-9 rounded-lg bg-gray-50 border border-gray-100 flex items-center justify-center ${s.tint}`}><s.Icon size={18} /></span>
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{s.label}</div>
                 <div className="text-xl font-bold text-gray-900">{s.live && countsLoading ? "…" : Number(s.value || 0).toLocaleString()}</div>
+                {s.sub && <div className="text-[11px] text-gray-400">{s.sub}</div>}
               </div>
             </button>
           );
