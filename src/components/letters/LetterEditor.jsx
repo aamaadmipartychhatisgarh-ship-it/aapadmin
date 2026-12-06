@@ -407,7 +407,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                           // The signature area — same as printed (box / line / space). Click it to add the signature image.
                           <label key={L.area} className="cursor-pointer group/sig relative block" data-testid={`pv-sig-area-${i}`} onMouseDown={(e) => e.stopPropagation()}
                             style={{ width: "100%", maxWidth: 120, height: L.img_h,
-                              ...(L.area === "box" ? { border: "0.8px solid #9ca3af", borderRadius: 3, background: L.box_color } : L.area === "line" ? { borderBottom: "0.8px solid #374151" } : { outline: "1px dashed #e5e7eb" }) }}
+                              ...(L.area === "box" ? { borderRadius: 3, background: L.box_color } : L.area === "line" ? { borderBottom: "0.8px solid #374151" } : { outline: "1px dashed #e5e7eb" }) }}
                             title="Signature area — click to add a signature image (printed as shown)">
                             <span className="absolute inset-0 hidden group-hover/sig:flex items-center justify-center text-[8px] font-semibold text-[#164FA3] bg-blue-50/80">+ Add signature</span>
                             <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={onSigUpload(i)} data-testid={`pv-sig-upload-${i}`} />

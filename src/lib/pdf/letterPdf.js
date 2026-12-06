@@ -178,7 +178,7 @@ function Signatures({ doc }) {
       return h(View, { key: i, style: { ...slot, marginLeft: i ? L.gap : 0, alignItems: AI[g.align] || "center", position: "relative", left: g.dx, top: g.dy } },
         isImg(g.img) ? h(Image, { src: g.img, style: { width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" } })
           // No image yet: the signature area prints too (box / line), so it can be signed by hand after printing.
-          : L.area === "box" ? h(View, { style: { width: "100%", maxWidth: 120, height: L.img_h, backgroundColor: L.box_color || "#e5e7eb", borderWidth: 0.8, borderColor: "#9ca3af", borderRadius: 3 } })
+          : L.area === "box" ? h(View, { style: { width: "100%", maxWidth: 120, height: L.img_h, backgroundColor: L.box_color || "#e5e7eb", borderRadius: 3 } })
             : L.area === "line" ? h(View, { style: { width: "100%", maxWidth: 120, height: L.img_h, borderBottomWidth: 0.8, borderColor: "#374151" } })
               : h(View, { style: { height: L.img_h } }),
         g.name ? h(Text, { style: ts(st, { marginTop: 4, textAlign: g.align }) }, g.name) : null,
