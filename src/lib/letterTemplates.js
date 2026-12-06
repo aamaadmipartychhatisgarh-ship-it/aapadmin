@@ -27,7 +27,20 @@ export const DEFAULT_LETTERHEAD = {
   show_footer: true,
   footer_img: "",              // optional full-width footer picture instead of the two footer lines
   footer_img_h: 0,
+  // Per-line text style of the letterhead (size, bold, italic, colour, wrap) — independent of the letter itself.
+  text_styles: {},
 };
+export const LETTERHEAD_LINES = [
+  { key: "party_name", label: "Party name" }, { key: "address", label: "Address" }, { key: "contact", label: "Phone / Email line" },
+  { key: "symbol_label", label: "Symbol caption" }, { key: "footer1", label: "Footer line 1" }, { key: "footer2", label: "Footer line 2" },
+];
+// Base size of each letterhead line for a header design (before the user's own size).
+export function letterheadBase(lh, key) {
+  const L = lh?.layout || "classic";
+  const size = key === "party_name" ? (L === "centered" ? 24 : L === "minimal" ? 18 : 22)
+    : key === "symbol_label" ? 6 : key === "address" && L === "minimal" ? 7 : 7.5;
+  return { family: "LF-noto", size, bold: key === "party_name", italic: false, underline: false, color: key.startsWith("footer") ? "#333333" : key === "party_name" ? "#111111" : "#222222", align: "left", wrap: true };
+}
 export const HEADER_LAYOUTS = [
   { key: "classic", label: "Classic — saffron & green swoosh" },
   { key: "centered", label: "Centered — name in the middle, straight bands" },
@@ -88,6 +101,48 @@ export const DEFAULT_STYLES = {
 };
 const ALIGNS = ["left", "center", "right", "justify"];
 
+// ---- INDIVIDUAL ELEMENT STYLES — every element (Ref. No., Dated, each page's Title and Heading, each table's heading
+// and SRL numbers, each letterhead line) can carry its own override: { font, size, bold, italic, underline, color,
+// align, wrap }. Missing keys fall back to the element's base style. wrap === false → the text stays on ONE line and is
+// shrunk just enough to fit its space (never cut off); wrap true → it wraps onto more lines.
+export function normalizeTextStyle(s) {
+  if (!s || typeof s !== "object") return {};
+  const o = {};
+  if (typeof s.font === "string" && (s.font === "" || FONTS.some((f) => f.key === s.font))) o.font = s.font;
+  if (s.size !== "" && s.size != null && Number.isFinite(Number(s.size))) o.size = Math.max(5, Math.min(72, Number(s.size)));
+  for (const k of ["bold", "italic", "underline", "wrap"]) if (typeof s[k] === "boolean") o[k] = s[k];
+  if (isHexColor(s.color)) o.color = s.color.toLowerCase();
+  if (ALIGNS.includes(s.align)) o.align = s.align;
+  return o;
+}
+export function resolveTextStyle(base, override) {
+  const o = override || {};
+  return {
+    family: o.font ? fontFamilyName(o.font) : base.family,
+    size: o.size ?? base.size,
+    bold: o.bold ?? !!base.bold,
+    italic: o.italic ?? !!base.italic,
+    underline: o.underline ?? !!base.underline,
+    color: o.color ?? base.color ?? null,
+    align: o.align ?? base.align ?? "left",
+    wrap: o.wrap ?? (base.wrap ?? true),
+  };
+}
+
+// Ref. No. / Dated → which slot each goes in.
+export function refSlots(doc) {
+  const slots = { left: [], center: [], right: [] };
+  slots[doc.ref_pos || "left"].push(["ref", doc.ref_label ?? "Ref. No.", doc.ref_no]);
+  slots[doc.dated_pos || "right"].push(["dated", doc.dated_label ?? "Dated", doc.dated]);
+  return slots;
+}
+// Base style of the Ref. No. / Dated fields (the label is always bold).
+export const refBase = (body) => ({ family: body.family, size: 10.5, bold: false, align: "left", wrap: true });
+export const CONTENT_W = 519;     // text width between the page margins (points)
+export const TITLE_LINE_W = 96;   // a centred title's side line + gap
+// Width a title's text may use inside its badge.
+export const titleAvail = (align) => CONTENT_W - (align === "center" ? 2 * TITLE_LINE_W : 0) - 28;
+
 // Resolved style of a block: { family, size, bold, align }.
 export function blockStyle(doc, key) {
   const s = { ...DEFAULT_STYLES[key], ...((doc.styles || {})[key] || {}) };
@@ -112,7 +167,7 @@ const today = () => {
 
 // Keys that belong to a PAGE (everything else is document-wide).
 export const PAGE_KEYS = ["show_ref", "title", "subtitle", "show_to", "to", "show_subject", "subject", "show_signature",
-  "show_copy_to", "items", "to_doc", "subject_doc", "flow"];
+  "show_copy_to", "items", "to_doc", "subject_doc", "flow", "title_style", "subtitle_style"];
 
 // CONTENT BLOCKS — after the heading (Ref., title, To, Subject) every page has a FLOW: text blocks and tables in any order
 // and any number (table, text, table, text…). Each table is independent: columns, rows, merges, cell colours, wrap,
@@ -161,6 +216,9 @@ const baseDoc = () => ({
   copy_to: ["Hon'ble National Convenor, Aam Aadmi Party.", "National Secretary, Aam Aadmi Party."],
   font: "noto",
   styles: {},
+  ref_label: "Ref. No.", dated_label: "Dated",
+  ref_pos: "left", dated_pos: "right",          // left | center | right on the Ref./Dated line
+  ref_style: {}, dated_style: {},               // individual text style (size, bold, colour, wrap…)
   title_bg: TABLE_HEAD_BG,     // Title heading (blue badge) background
   title_color: "#ffffff",      // and its text colour
 });
@@ -239,6 +297,11 @@ export function normalizeTable(t) {
     cell_nowrap: cellMap(t?.cell_nowrap, rows.length, columns.length, (v) => v === true),
     head_bg: isHexColor(t?.head_bg) ? t.head_bg.toLowerCase() : TABLE_HEAD_BG.toLowerCase(),
     head_color: isHexColor(t?.head_color) ? t.head_color.toLowerCase() : "#ffffff",
+    head_style: normalizeTextStyle(t?.head_style),        // this table's heading text style (size, bold, align, wrap…)
+    serial_style: normalizeTextStyle(t?.serial_style),    // all SRL numbers of this table
+    serial_sizes: Object.fromEntries(Object.entries(t?.serial_sizes && typeof t.serial_sizes === "object" ? t.serial_sizes : {})
+      .filter(([k, v]) => /^\d+$/.test(k) && Number(k) < rows.length && Number.isFinite(Number(v)))
+      .map(([k, v]) => [k, Math.max(5, Math.min(48, Number(v)))])),   // one SRL number's own size: { row: size }
   };
 }
 function normalizeBlock(b) {
@@ -272,6 +335,8 @@ function normalizePage(src) {
     p.flow = flow;
   }
   p.items = Array.isArray(p.items) ? p.items.slice(0, 60).map(normalizeItem).filter(Boolean) : [];
+  p.title_style = normalizeTextStyle(src?.title_style);       // this page's Title — independent of other pages
+  p.subtitle_style = normalizeTextStyle(src?.subtitle_style); // this page's Heading line under the title
   return p;
 }
 
@@ -378,6 +443,12 @@ export function normalizeDocument(d) {
   out.font = FONTS.some((f) => f.key === out.font) ? out.font : "noto";
   out.title_bg = isHexColor(out.title_bg) ? out.title_bg.toLowerCase() : TABLE_HEAD_BG.toLowerCase();
   out.title_color = isHexColor(out.title_color) ? out.title_color.toLowerCase() : "#ffffff";
+  out.ref_label = String(src.ref_label ?? "Ref. No.").slice(0, 60);
+  out.dated_label = String(src.dated_label ?? "Dated").slice(0, 60);
+  out.ref_pos = ["left", "center", "right"].includes(src.ref_pos) ? src.ref_pos : "left";
+  out.dated_pos = ["left", "center", "right"].includes(src.dated_pos) ? src.dated_pos : "right";
+  out.ref_style = normalizeTextStyle(src.ref_style);
+  out.dated_style = normalizeTextStyle(src.dated_style);
   const styles = {};
   const srcStyles = src.styles && typeof src.styles === "object" ? src.styles : {};
   for (const k of Object.keys(DEFAULT_STYLES)) {
@@ -404,6 +475,8 @@ export function normalizeLetterhead(lh) {
   o.show_footer = o.show_footer !== false;
   o.header_img_h = Math.max(0, Math.min(260, Number(o.header_img_h) || 0));
   o.footer_img_h = Math.max(0, Math.min(140, Number(o.footer_img_h) || 0));
+  const ts = lh?.text_styles && typeof lh.text_styles === "object" ? lh.text_styles : {};
+  o.text_styles = Object.fromEntries(LETTERHEAD_LINES.map(({ key }) => [key, normalizeTextStyle(ts[key])]).filter(([, v]) => Object.keys(v).length));
   return o;
 }
 

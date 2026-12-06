@@ -7,7 +7,7 @@ import path from "path";
 import { existsSync } from "fs";
 import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import {
-  normalizeDocument, broomLines, blockStyle, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
+  normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC,
 } from "@/lib/letterTemplates";
 
@@ -124,6 +124,24 @@ function paraWidth(nodes, st, prefix) {
   return Math.max(widest, line);
 }
 
+// ---- One element's own text style (Ref. No., Dated, Title, Heading, table heading, SRL numbers, letterhead lines).
+// rs = resolveTextStyle(...) → { family, size, bold, italic, underline, color, align, wrap }.
+const rsFamily = (rs) => (rs.italic ? ITALIC_FAMILY : rs.family);
+const sts = (rs, size, extra = {}) => ({
+  fontFamily: fam(rsFamily(rs)), fontSize: size ?? rs.size, fontWeight: rs.bold ? 700 : 400,
+  ...(rs.underline ? { textDecoration: "underline" } : {}), ...(rs.color ? { color: rs.color } : {}), ...extra,
+});
+const widest = (text, rs, size) => Math.max(0, ...String(text ?? "").split("\n").map((l) => textWidth(l, rsFamily(rs), rs.bold, size)));
+// Wrap OFF → the size that keeps the text on one line inside `avail` points (never cut off). Wrap ON → the set size.
+function fitSize(text, rs, avail) {
+  if (rs.wrap || !avail) return rs.size;
+  const w = widest(text, rs, rs.size);
+  return w > avail ? Math.max(2, (rs.size * avail) / w * 0.995) : rs.size;
+}
+function SText({ text, rs, avail, style }) {
+  return h(Text, { style: { ...sts(rs, fitSize(text, rs, avail)), textAlign: rs.align, ...style } }, text);
+}
+
 // avail = width the text can use (points). nowrapAll = Wrap text OFF for every line (a table cell set to no-wrap).
 function richBlocks(doc, st, { lineHeight = 1.4, prefix = null, avail = 519, nowrapAll = false } = {}) {
   let first = true;
@@ -186,21 +204,31 @@ function Signatures({ doc }) {
     }));
 }
 
-function Symbol({ lh, base, align = "flex-end" }) {
+function Symbol({ lh, base, align = "flex-end", width = 110 }) {
+  const rs = lhStyle(lh, "symbol_label", base);
   return h(View, { style: { alignItems: align } },
     isImg(lh.symbol_img)
       ? h(Image, { src: lh.symbol_img, style: { width: 70, height: 26, objectFit: "contain" } })
       : existsSync(BROOM_FILE)
         ? h(Image, { src: BROOM_FILE, style: { width: 76, height: 24, objectFit: "contain" } })   // the party's broom symbol (public/letter/broom.png)
         : h(Svg, { width: 70, height: 21, viewBox: "0 0 100 30" }, ...broomLines().map(([x1, y1, x2, y2], i) => h(Line, { key: i, x1, y1, x2, y2, stroke: "#111", strokeWidth: i === 0 ? 2.4 : 0.8 }))),
-    lh.symbol_label ? h(Text, { style: { fontFamily: base, fontSize: 6, color: "#222", marginTop: 3 } }, lh.symbol_label) : null);
+    lh.symbol_label ? h(SText, { text: lh.symbol_label, rs, avail: width, style: { marginTop: 3, textAlign: rs.align === "left" ? undefined : rs.align } }) : null);
 }
+
+// A letterhead line's own style (size, bold, colour, wrap…), on top of the design's base.
+const lhStyle = (lh, key, base) => resolveTextStyle({ ...letterheadBase(lh, key), family: base }, lh.text_styles?.[key]);
 
 // The letterhead drawn on every sheet, in the chosen design.
 function Letterhead({ lh, base }) {
   const L = lh.layout;
   const m = headerMetrics(lh);
-  const t = (txt, style) => (txt ? h(Text, { style: { fontFamily: base, color: "#222", ...style } }, txt) : null);
+  // key = which letterhead line (its own style); width = the space the line has (Wrap OFF shrinks it to fit).
+  const t = (txt, key, width, style = {}) => {
+    if (!txt) return null;
+    const rs = lhStyle(lh, key, base);
+    const own = lh.text_styles?.[key]?.align;
+    return h(SText, { text: txt, rs, avail: width, style: { ...style, textAlign: own || style.textAlign || "left" } });
+  };
   const bg = [];
   if (lh.show_arc && L !== "none") bg.push(h(Path, { key: "arc", d: GREY_ARC, fill: "#E6E7EA" }));
   if (L === "classic") bg.push(h(Path, { key: "o", d: SWOOSH_ORANGE, fill: lh.color_a }), h(Path, { key: "g", d: SWOOSH_GREEN, fill: lh.color_b }));
@@ -212,20 +240,20 @@ function Letterhead({ lh, base }) {
   if (L === "classic") {
     head = [
       h(View, { key: "n", style: { position: "absolute", top: 8, left: 20, width: 400 } },
-        t(lh.party_name, { fontSize: 22, fontWeight: 700, color: "#111" }), t(lh.address, { fontSize: 7.5, marginTop: 1 }), t(lh.contact, { fontSize: 7.5, marginTop: 1 })),
-      h(View, { key: "s", style: { position: "absolute", top: 14, right: 16, width: 110 } }, h(Symbol, { lh, base })),
+        t(lh.party_name, "party_name", 400), t(lh.address, "address", 400, { marginTop: 1 }), t(lh.contact, "contact", 400, { marginTop: 1 })),
+      h(View, { key: "s", style: { position: "absolute", top: 14, right: 16, width: 110 } }, h(Symbol, { lh, base, width: 110 })),
     ];
   } else if (L === "centered") {
     head = [
       h(View, { key: "n", style: { position: "absolute", top: 10, left: 90, width: PAGE_W - 180, alignItems: "center" } },
-        t(lh.party_name, { fontSize: 24, fontWeight: 700, color: "#111", textAlign: "center" }), t(lh.address, { fontSize: 7.5, marginTop: 2, textAlign: "center" }), t(lh.contact, { fontSize: 7.5, marginTop: 1, textAlign: "center" })),
-      h(View, { key: "s", style: { position: "absolute", top: 16, right: 16, width: 80 } }, h(Symbol, { lh, base })),
+        t(lh.party_name, "party_name", PAGE_W - 180, { textAlign: "center" }), t(lh.address, "address", PAGE_W - 180, { marginTop: 2, textAlign: "center" }), t(lh.contact, "contact", PAGE_W - 180, { marginTop: 1, textAlign: "center" })),
+      h(View, { key: "s", style: { position: "absolute", top: 16, right: 16, width: 80 } }, h(Symbol, { lh, base, width: 80 })),
     ];
   } else if (L === "minimal") {
     head = [
       h(View, { key: "n", style: { position: "absolute", top: 10, left: 20, width: 420 } },
-        t(lh.party_name, { fontSize: 18, fontWeight: 700, color: "#111" }), t([lh.address, lh.contact].filter(Boolean).join("  ·  "), { fontSize: 7, marginTop: 2 })),
-      h(View, { key: "s", style: { position: "absolute", top: 10, right: 16, width: 110 } }, h(Symbol, { lh, base })),
+        t(lh.party_name, "party_name", 420), t([lh.address, lh.contact].filter(Boolean).join("  ·  "), "address", 420, { marginTop: 2 })),
+      h(View, { key: "s", style: { position: "absolute", top: 10, right: 16, width: 110 } }, h(Symbol, { lh, base, width: 110 })),
     ];
   } else if (L === "image" && isImg(lh.header_img)) {
     head = h(Image, { src: lh.header_img, style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: m.imgH, objectFit: "fill" } });
@@ -235,7 +263,7 @@ function Letterhead({ lh, base }) {
     foot = isImg(lh.footer_img)
       ? h(Image, { src: lh.footer_img, style: { position: "absolute", top: PAGE_H - m.fImgH, left: 0, width: PAGE_W, height: m.fImgH, objectFit: "fill" } })
       : h(View, { style: { position: "absolute", top: footerY + 6, left: 20, width: PAGE_W - 40, alignItems: "center" } },
-        t(lh.footer1, { fontSize: 7.5, color: "#333" }), t(lh.footer2, { fontSize: 7.5, color: "#333", marginTop: 2 }));
+        t(lh.footer1, "footer1", PAGE_W - 40, { textAlign: "center", width: PAGE_W - 40 }), t(lh.footer2, "footer2", PAGE_W - 40, { marginTop: 2, textAlign: "center", width: PAGE_W - 40 }));
   }
   return h(View, { fixed: true, style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: PAGE_H } },
     h(Svg, { width: PAGE_W, height: PAGE_H, viewBox: `0 0 ${PAGE_W} ${PAGE_H}`, style: { position: "absolute", top: 0, left: 0 } }, ...bg),
@@ -271,12 +299,14 @@ function Items({ items }) {
 const JUSTIFY = { left: "flex-start", center: "center", right: "flex-end" };
 
 // Title heading — its own background / text colour (doc.title_bg / title_color), independent of the table headings.
-function TitleBadge({ text, st, bg = BLUE, color = "#fff" }) {
-  const lines = st.align === "center";
-  return h(View, { style: { flexDirection: "row", alignItems: "center", justifyContent: JUSTIFY[st.align] || "center", marginTop: 14 } },
+// rs = this page's own title style; Wrap OFF keeps the title on one line (shrunk to fit), ON wraps it inside the badge.
+function TitleBadge({ text, rs, bg = BLUE }) {
+  const lines = rs.align === "center";
+  const avail = titleAvail(rs.align);
+  return h(View, { style: { flexDirection: "row", alignItems: "center", justifyContent: JUSTIFY[rs.align] || "center", marginTop: 14 } },
     lines ? h(View, { style: { width: 90, height: 1.2, backgroundColor: bg } }) : null,
-    h(View, { style: { backgroundColor: bg, borderRadius: 5, paddingHorizontal: 14, paddingVertical: 2, marginHorizontal: lines ? 6 : 0 } },
-      h(Text, { style: ts(st, { color }) }, text)),
+    h(View, { style: { backgroundColor: bg, borderRadius: 5, paddingHorizontal: 14, paddingVertical: 2, marginHorizontal: lines ? 6 : 0, maxWidth: avail + 28 } },
+      h(SText, { text, rs, avail, style: { textAlign: "center" } })),
     lines ? h(View, { style: { width: 90, height: 1.2, backgroundColor: bg } }) : null);
 }
 
@@ -285,7 +315,10 @@ function TitleBadge({ text, st, bg = BLUE, color = "#fff" }) {
 function Table({ doc, table: page }) {
   const cols = page.columns;
   const serialW = 0.9;
-  const hs = blockStyle(doc, "table_head"), cs = blockStyle(doc, "table");
+  const cs = blockStyle(doc, "table");
+  // This table's own heading style and SRL-number style (each SRL number can also have its own size).
+  const hs = resolveTextStyle({ ...blockStyle(doc, "table_head"), color: page.head_color || "#fff", wrap: true }, page.head_style);
+  const ss = resolveTextStyle({ ...cs, bold: true, align: "center", wrap: false }, page.serial_style);
   // Each cell is a bordered View holding its Text: the border never depends on the text (an empty cell in some fonts
   // collapsed and lost its border when the border sat on the Text itself).
   // Cell text width = the table width × the cell's share of the columns, minus padding and border.
@@ -297,12 +330,14 @@ function Table({ doc, table: page }) {
       ? h(View, null, ...richBlocks(isRichDoc(text) ? text : textToDoc(text), cs, { lineHeight: 1.3, avail: cellAvail(flex), nowrapAll: !!nowrap }))
       : h(Text, { style: textStyle }, text === "" || text == null ? "\u00A0" : text));
   const hb = page.head_bg || BLUE, hc = page.head_color || "#fff";
+  const hText = (text, flex, align) => sts(hs, fitSize(text, hs, cellAvail(flex)), { textAlign: align });
   const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: hb, borderWidth: 0.8, borderColor: "#111" } },
-    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, ts(hs, { color: hc, textAlign: "center" })) : null,
-    ...cols.map((c, i) => box(c.width, i === cols.length - 1, hc, i, c.label, ts(hs, { color: hc, textAlign: hs.align }))));
+    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, hText(page.serial_label, serialW, "center")) : null,
+    ...cols.map((c, i) => box(c.width, i === cols.length - 1, hc, i, c.label, hText(c.label, c.width, hs.align))));
+  const srl = (ri) => { const r = { ...ss, size: page.serial_sizes?.[ri] ?? ss.size }; return sts(r, fitSize(String(ri + 1), r, cellAvail(serialW)), { textAlign: r.align }); };
   // Merged cells span several columns (their width = the columns' widths added up); text wraps inside every cell.
   const rows = page.rows.map((r, ri) => h(View, { key: ri, wrap: false, style: { flexDirection: "row", borderLeftWidth: 0.8, borderRightWidth: 0.8, borderBottomWidth: 0.8, borderColor: "#111", minHeight: 18 } },
-    page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), ts(cs, { textAlign: "center", fontWeight: 700 })) : null,
+    page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), srl(ri)) : null,
     ...rowCells(page.merges, ri, cols.length).map(({ c, n }) => {
       const w = cols.slice(c, c + n).reduce((a, x) => a + x.width, 0);
       return box(w, c + n - 1 === cols.length - 1, "#111", c, r[c] || "", ts(cs, { textAlign: cs.align }), page.cell_bg[`${ri}:${c}`], page.cell_nowrap[`${ri}:${c}`]);
@@ -310,18 +345,44 @@ function Table({ doc, table: page }) {
   return h(View, { style: { marginTop: 14, marginHorizontal: 8 } }, head, ...rows);
 }
 
+const refStyle = (doc, key, body) => resolveTextStyle(refBase(body), doc[`${key}_style`]);
+
 function PageContent({ doc, page }) {
   const st = (k) => blockStyle(doc, k);
   const body = st("body");
-  const field = (label, value, align) => h(View, { style: { flexDirection: "row", alignItems: "flex-end", justifyContent: align } },
-    h(Text, { style: ts(body, { fontSize: 10.5, fontWeight: 700 }) }, `${label} : `),
-    h(View, { style: { borderBottomWidth: 0.8, borderColor: "#111", minWidth: 110, paddingHorizontal: 2 } }, h(Text, { style: ts(body, { fontSize: 10, fontWeight: 400 }) }, value || " ")));
+  // Ref. No. / Dated — each with its own label, place (left / centre / right) and style. Wrap OFF: the whole field stays
+  // on one line in its slot (shrunk if needed); ON: the value wraps under its underline.
+  const field = (key, label, value, slotW) => {
+    const rs = refStyle(doc, key, body);
+    const lab = `${label} :`;
+    const labW = textWidth(lab, rs.family, true, rs.size) + rs.size * 0.3;   // label + the gap after it
+    let k = 1;
+    if (!rs.wrap) {
+      const need = labW + Math.max(110, widest(value || " ", rs, rs.size) + 4);
+      if (need > slotW) k = Math.max(0.2, (slotW / need) * 0.995);
+    }
+    const size = rs.size * k;
+    return h(View, { key, style: { flexDirection: "row", alignItems: "flex-end", maxWidth: slotW } },
+      h(Text, { style: sts({ ...rs, bold: true, italic: false, underline: false }, size, { marginRight: size * 0.3, flexShrink: 0 }) }, lab),
+      h(View, { style: { borderBottomWidth: 0.8, borderColor: "#111", minWidth: Math.max(20, Math.min(110 * k, slotW - labW * k - 1)), paddingHorizontal: 2, flexShrink: 1 } },
+        h(Text, { style: sts(rs, size) }, value || " ")));
+  };
+  const refRow = () => {
+    const slots = refSlots(doc);
+    const used = ["left", "center", "right"].filter((p) => slots[p].length);
+    const slotW = slots.center.length ? CONTENT_W / 3 : CONTENT_W / 2;
+    return h(View, { key: "ref", style: { flexDirection: "row", marginTop: 6 } },
+      ...["left", "center", "right"].filter((p) => p !== "center" || used.includes("center")).map((p) => h(View, { key: p, style: { flex: 1, alignItems: JUSTIFY[p] } },
+        ...slots[p].map(([key, label, value], i) => h(View, { key: i, style: { marginTop: i ? 4 : 0 } }, field(key, label, value, slotW))))));
+  };
+  const tst = resolveTextStyle({ ...st("title"), color: doc.title_color }, page.title_style);
+  const sst = resolveTextStyle(st("subtitle"), page.subtitle_style);
   const copy = doc.copy_to.filter((x) => x.trim());
   const cst = st("copy_to");
   return [
-    page.show_ref ? h(View, { key: "ref", style: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 } }, field("Ref. No.", doc.ref_no, "flex-start"), field("Dated", doc.dated, "flex-end")) : null,
-    page.title ? h(TitleBadge, { key: "title", text: page.title, st: st("title"), bg: doc.title_bg, color: doc.title_color }) : null,
-    page.subtitle ? h(Text, { key: "sub", style: ts(st("subtitle"), { textAlign: st("subtitle").align, marginTop: 8 }) }, page.subtitle) : null,
+    page.show_ref ? refRow() : null,
+    page.title ? h(TitleBadge, { key: "title", text: page.title, rs: tst, bg: doc.title_bg }) : null,
+    page.subtitle ? h(SText, { key: "sub", text: page.subtitle, rs: sst, avail: CONTENT_W, style: { marginTop: 8 } }) : null,
     page.show_to && page.to.trim() ? h(View, { key: "to", style: { marginTop: 14 } }, ...richBlocks(page.to_doc, st("to"), { lineHeight: 1.5 })) : null,
     page.show_subject && page.subject.trim() ? h(View, { key: "subj", style: { marginTop: 10 } }, ...richBlocks(page.subject_doc, st("subject"), { lineHeight: 1.4, prefix: "विषय : " })) : null,
     // Content blocks in order: text and tables, any number, exactly as arranged in the editor.

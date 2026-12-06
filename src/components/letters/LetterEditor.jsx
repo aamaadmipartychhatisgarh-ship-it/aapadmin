@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import {
   Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
   ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw, FileUp, Bold, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Type, Files, Copy, Printer, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop,
+  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop,
 } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichText";
@@ -12,6 +12,7 @@ import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, newTable, newTextBlock, TABLE_HEAD_BG,
+  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 
@@ -156,16 +157,121 @@ function Inline({ value, onChange, className = "", style, placeholder = "", test
 const css = (st, extra = {}) => ({ fontFamily: `'${st.family}', sans-serif`, fontSize: st.size, fontWeight: st.bold ? 700 : 400, ...extra });
 const Rich = ({ text }) => boldRuns(text).map((r, i) => (r.b ? <b key={i} style={{ fontWeight: 700 }}>{r.t}</b> : <Fragment key={i}>{r.t}</Fragment>));
 
+// ---- INDIVIDUAL ELEMENT STYLES in the preview — the same maths as the PDF (lib/pdf/letterPdf.js): rs = an element's
+// resolved style { family, size, bold, italic, underline, color, align, wrap }; Wrap OFF = one line, shrunk to fit.
+const famOf = (rs) => (rs.italic ? ITALIC_FAMILY : rs.family);
+const rsCss = (rs, size, extra = {}) => ({
+  fontFamily: `'${famOf(rs)}', sans-serif`, fontSize: size ?? rs.size, fontWeight: rs.bold ? 700 : 400, fontStyle: "normal",
+  textDecoration: rs.underline ? "underline" : "none", ...(rs.color ? { color: rs.color } : {}), ...extra,
+});
+let measureCtx = null;
+function measureText(text, family, bold, size) {
+  const lines = String(text ?? "").split("\n");
+  if (typeof document === "undefined") return Math.max(0, ...lines.map((l) => l.length * size * 0.55));
+  measureCtx ||= document.createElement("canvas").getContext("2d");
+  measureCtx.font = `${bold ? 700 : 400} ${size}px '${family}', sans-serif`;
+  return Math.max(0, ...lines.map((l) => measureCtx.measureText(l).width));
+}
+function fitSizeC(text, rs, avail) {
+  if (rs.wrap || !avail) return rs.size;
+  const w = measureText(text, famOf(rs), rs.bold, rs.size);
+  return w > avail ? Math.max(2, (rs.size * avail) / w * 0.995) : rs.size;
+}
+// Re-render once the bundled fonts have loaded (text widths depend on them).
+function useFontsReady() {
+  const [, setN] = useState(0);
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.fonts) return undefined;
+    let on = true;
+    const bump = () => on && setN((x) => x + 1);
+    document.fonts.ready.then(bump);
+    document.fonts.addEventListener?.("loadingdone", bump);
+    return () => { on = false; document.fonts.removeEventListener?.("loadingdone", bump); };
+  }, []);
+}
+// A text typed straight into the preview, in its element's own style. Wrap ON → grows onto more lines; OFF → one line.
+function EditText({ value, onChange, rs, avail = 0, width, testId, className = "", style = {}, placeholder = "" }) {
+  const ref = useRef(null);
+  const size = fitSizeC(value || " ", rs, avail);
+  const st = rsCss(rs, size, { textAlign: rs.align, padding: 0, ...style, width });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && rs.wrap) { el.style.height = "0px"; el.style.height = `${el.scrollHeight}px`; }
+  });
+  const cls = `bg-transparent outline-none focus:bg-yellow-50/70 rounded-sm ${className}`;
+  return rs.wrap
+    ? <textarea ref={ref} rows={1} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value.replace(/\n/g, " "))} data-testid={testId} data-wrap="1" data-size={size}
+      className={`${cls} resize-none overflow-hidden block`} style={{ ...st, lineHeight: 1.25 }} />
+    : <input value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} data-testid={testId} data-wrap="0" data-size={size} className={cls} style={st} />;
+}
+// One letterhead line in its own style (mirrors the PDF's letterhead text).
+function LhText({ lh, k, text, width, align = "left", style = {} }) {
+  if (!text) return null;
+  const rs = resolveTextStyle({ ...letterheadBase(lh, k), family: "LF-noto" }, lh.text_styles?.[k]);
+  const size = fitSizeC(text, rs, width);
+  return <div data-testid={`pv-lh-${k}`} data-size={size}
+    style={rsCss(rs, size, { lineHeight: k === "party_name" ? 1.25 : undefined, textAlign: lh.text_styles?.[k]?.align || align, whiteSpace: rs.wrap ? "pre-wrap" : "pre", ...style })}>{text}</div>;
+}
+
+const FONT_SIZES = [5, 6, 7, 7.5, 8, 9, 9.5, 10, 10.5, 11, 12, 13, 14, 16, 17, 18, 20, 22, 24, 26, 28, 32, 36];
+// Formatting control for ONE element (Ref. No., Dated, a Title, a table heading, SRL numbers, a letterhead line…).
+// value = the element's own overrides; base = what it looks like without them. Changes affect only this element.
+function StyleEditor({ label, value, base, onChange, testId, noColor = false, aligns = ["left", "center", "right"], children }) {
+  const v = value || {};
+  const eff = {
+    size: v.size ?? base.size, bold: v.bold ?? !!base.bold, italic: v.italic ?? !!base.italic, underline: v.underline ?? !!base.underline,
+    color: v.color ?? base.color ?? "#111111", align: v.align ?? base.align, wrap: v.wrap ?? (base.wrap ?? true), font: v.font ?? "",
+  };
+  const set = (p) => onChange({ ...v, ...p });
+  const sizes = [...new Set([...FONT_SIZES, eff.size])].sort((a, b) => a - b);
+  const btn = (on) => `w-7 h-7 shrink-0 rounded-md border inline-flex items-center justify-center ${on ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`;
+  const step = (d) => set({ size: Math.max(5, Math.min(72, Math.round((eff.size + d) * 2) / 2)) });
+  return (
+    <div className="rounded-lg border border-gray-100 p-2 space-y-1.5" data-testid={testId}>
+      <div className="flex items-center gap-1.5">
+        <span className="text-xs font-semibold text-gray-700 flex-1 min-w-0 truncate">{label}</span>
+        {Object.keys(v).length > 0 && <button type="button" onClick={() => onChange({})} className="text-[11px] text-gray-500 hover:text-gray-800 inline-flex items-center gap-1" data-testid={`${testId}-reset`}><RotateCcw size={11} /> Reset</button>}
+      </div>
+      <div className="flex items-center gap-1 flex-wrap">
+        <button type="button" onClick={() => step(-0.5)} className={btn(false)} title="Smaller" data-testid={`${testId}-dec`}>−</button>
+        <select className={`${inpBase} h-7 w-[66px] shrink-0 px-1 text-xs`} value={eff.size} onChange={(e) => set({ size: Number(e.target.value) })} data-testid={`${testId}-size`} aria-label={`${label} size`}>
+          {sizes.map((n) => <option key={n} value={n}>{n} pt</option>)}
+        </select>
+        <button type="button" onClick={() => step(0.5)} className={btn(false)} title="Bigger" data-testid={`${testId}-inc`}>+</button>
+        <button type="button" onClick={() => set({ bold: !eff.bold })} className={btn(eff.bold)} title="Bold" aria-pressed={eff.bold} data-testid={`${testId}-bold`}><Bold size={13} /></button>
+        <button type="button" onClick={() => set({ italic: !eff.italic })} className={btn(eff.italic)} title="Italic" aria-pressed={eff.italic} data-testid={`${testId}-italic`}><Italic size={13} /></button>
+        <button type="button" onClick={() => set({ underline: !eff.underline })} className={btn(eff.underline)} title="Underline" aria-pressed={eff.underline} data-testid={`${testId}-underline`}><Underline size={13} /></button>
+        {!noColor && <input type="color" value={eff.color} onChange={(e) => set({ color: e.target.value })} className="w-7 h-7 rounded border border-gray-200 shrink-0" title="Text colour" data-testid={`${testId}-color`} />}
+        {aligns && aligns.map((a) => {
+          const Icon = ALIGN_ICON[a];
+          return <button key={a} type="button" onClick={() => set({ align: a })} className={btn(eff.align === a)} title={`Align ${a}`} aria-pressed={eff.align === a} data-testid={`${testId}-${a}`}><Icon size={13} /></button>;
+        })}
+        <button type="button" onClick={() => set({ wrap: !eff.wrap })} aria-pressed={eff.wrap} data-testid={`${testId}-wrap`}
+          title={eff.wrap ? "Wrap text ON — long text continues on the next line" : "Wrap text OFF — kept on one line, shrunk to fit"}
+          className={`h-7 px-1.5 shrink-0 rounded-md border inline-flex items-center gap-1 text-[11px] font-semibold ${eff.wrap ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+          <WrapText size={13} /> Wrap {eff.wrap ? "on" : "off"}</button>
+      </div>
+      <select className={`${inpBase} h-7 w-full px-1.5 text-xs`} value={eff.font} onChange={(e) => set({ font: e.target.value })} data-testid={`${testId}-font`} aria-label={`${label} font`}>
+        <option value="">Default font</option>
+        {FONTS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+      </select>
+      {children}
+    </div>
+  );
+}
+
 // Letterhead preview in the chosen design (mirrors the PDF's Letterhead).
 function LetterheadPreview({ lh }) {
+  useFontsReady();
   const m = headerMetrics(lh);
   const L = lh.layout;
   const font = { fontFamily: "'LF-noto', sans-serif" };
+  const symW = L === "centered" ? 80 : 110;
   const symbol = (
     <div className="flex flex-col items-end">
       {lh.symbol_img ? <img src={lh.symbol_img} alt="" style={{ width: 70, height: 26, objectFit: "contain" }} />
         : <img src="/letter/broom.png" alt="Broom" data-testid="pv-broom" style={{ width: 76, height: 24, objectFit: "contain" }} />}
-      {lh.symbol_label && <div style={{ fontSize: 6, marginTop: 3 }}>{lh.symbol_label}</div>}
+      <LhText lh={lh} k="symbol_label" text={lh.symbol_label} width={symW} align={undefined} style={{ marginTop: 3, maxWidth: symW }} />
     </div>
   );
   const footerY = PAGE_H - m.bottom + 6;
@@ -180,24 +286,24 @@ function LetterheadPreview({ lh }) {
       </svg>
       {L === "classic" && (<>
         <div className="absolute" style={{ top: 8, left: 20, width: 400, ...font }}>
-          <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.25 }}>{lh.party_name}</div>
-          {lh.address && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.address}</div>}
-          {lh.contact && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.contact}</div>}
+          <LhText lh={lh} k="party_name" text={lh.party_name} width={400} />
+          <LhText lh={lh} k="address" text={lh.address} width={400} style={{ marginTop: 1 }} />
+          <LhText lh={lh} k="contact" text={lh.contact} width={400} style={{ marginTop: 1 }} />
         </div>
         <div className="absolute" style={{ top: 14, right: 16, width: 110, ...font }}>{symbol}</div>
       </>)}
       {L === "centered" && (<>
         <div className="absolute text-center" style={{ top: 10, left: 90, width: PAGE_W - 180, ...font }}>
-          <div style={{ fontSize: 24, fontWeight: 700, lineHeight: 1.25 }}>{lh.party_name}</div>
-          {lh.address && <div style={{ fontSize: 7.5, marginTop: 2 }}>{lh.address}</div>}
-          {lh.contact && <div style={{ fontSize: 7.5, marginTop: 1 }}>{lh.contact}</div>}
+          <LhText lh={lh} k="party_name" text={lh.party_name} width={PAGE_W - 180} align="center" />
+          <LhText lh={lh} k="address" text={lh.address} width={PAGE_W - 180} align="center" style={{ marginTop: 2 }} />
+          <LhText lh={lh} k="contact" text={lh.contact} width={PAGE_W - 180} align="center" style={{ marginTop: 1 }} />
         </div>
         <div className="absolute" style={{ top: 16, right: 16, width: 80, ...font }}>{symbol}</div>
       </>)}
       {L === "minimal" && (<>
         <div className="absolute" style={{ top: 10, left: 20, width: 420, ...font }}>
-          <div style={{ fontSize: 18, fontWeight: 700, lineHeight: 1.25 }}>{lh.party_name}</div>
-          <div style={{ fontSize: 7, marginTop: 2 }}>{[lh.address, lh.contact].filter(Boolean).join("  ·  ")}</div>
+          <LhText lh={lh} k="party_name" text={lh.party_name} width={420} />
+          <LhText lh={lh} k="address" text={[lh.address, lh.contact].filter(Boolean).join("  ·  ")} width={420} style={{ marginTop: 2 }} />
         </div>
         <div className="absolute" style={{ top: 10, right: 16, width: 110, ...font }}>{symbol}</div>
       </>)}
@@ -206,8 +312,9 @@ function LetterheadPreview({ lh }) {
         : <div className="absolute top-2 left-0 right-0 text-center text-[11px] text-gray-400">Upload your header image in “Letterhead & header”</div>)}
       {lh.show_footer && (lh.footer_img
         ? <img src={lh.footer_img} alt="Footer" className="absolute left-0" style={{ top: PAGE_H - m.fImgH, width: PAGE_W, height: m.fImgH, objectFit: "fill" }} />
-        : <div className="absolute text-center" style={{ top: footerY + 6, left: 20, width: PAGE_W - 40, fontSize: 7.5, color: "#333", ...font }}>
-          {lh.footer1 && <div>{lh.footer1}</div>}{lh.footer2 && <div style={{ marginTop: 2 }}>{lh.footer2}</div>}
+        : <div className="absolute" style={{ top: footerY + 6, left: 20, width: PAGE_W - 40, ...font }}>
+          <LhText lh={lh} k="footer1" text={lh.footer1} width={PAGE_W - 40} align="center" />
+          <LhText lh={lh} k="footer2" text={lh.footer2} width={PAGE_W - 40} align="center" style={{ marginTop: 2 }} />
         </div>)}
     </>
   );
@@ -266,7 +373,8 @@ function ItemsLayer({ items, scale, selId, onSelect, onChange }) {
 }
 
 // One A4 page preview (PDF points = CSS px, scaled to the available width).
-function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, onSelect, setPage, setCell, setBlock, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor, onBlock, selTableId, onSelectTable }) {
+function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, onSelect, setPage, setCell, setBlock, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor, onBlock, selTableId, onSelectTable, selSrl, onSrl }) {
+  useFontsReady();
   const isActive = (key, r, c) => !!active && active.page === index && active.key === key && (key !== "cell" || (active.r === r && active.c === c));
   const field = (key) => ({ active: isActive(key), onActivate: () => { onSelect(); setActive({ page: index, key }); }, onEditor });
   const pageRef = useRef(null);
@@ -278,7 +386,35 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
   const base = fontFamilyName(doc.font);
   const copy = doc.copy_to.filter((x) => x.trim());
   const title = st("title"), sub = st("subtitle"), to = st("to"), subj = st("subject"), body = st("body"), th = st("table_head"), td = st("table"), sig = st("signature"), cp = st("copy_to");
-  const titleJustify = { left: "flex-start", center: "center", right: "flex-end" }[title.align] || "center";
+  const JUST = { left: "flex-start", center: "center", right: "flex-end" };
+  // This page's own Title / Heading styles (independent of every other page and element).
+  const tRs = resolveTextStyle({ ...title, color: doc.title_color }, page.title_style);
+  const sRs = resolveTextStyle(sub, page.subtitle_style);
+  const titleJustify = JUST[tRs.align] || "center";
+  const tAvail = titleAvail(tRs.align);
+  const tSize = fitSizeC(page.title || " ", tRs, tAvail);
+  const titleW = tRs.wrap ? Math.min(tAvail, measureText(page.title || " ", famOf(tRs), tRs.bold, tRs.size) + 4) : measureText(page.title || " ", famOf(tRs), tRs.bold, tSize) + 4;
+  // Ref. No. / Dated — own label, place and style each (same layout maths as the PDF).
+  const slots = refSlots(doc);
+  const slotW = slots.center.length ? CONTENT_W / 3 : CONTENT_W / 2;
+  const refField = ([key, label, value], i) => {
+    const rs = resolveTextStyle(refBase(body), doc[`${key}_style`]);
+    const lab = `${label} :`;
+    const labW0 = measureText(lab, rs.family, true, rs.size) + rs.size * 0.3;   // label + the gap after it (as the PDF)
+    const valW0 = measureText(value || " ", famOf(rs), rs.bold, rs.size);
+    let k = 1;
+    if (!rs.wrap) { const need = labW0 + Math.max(110, valW0 + 4); if (need > slotW) k = Math.max(0.2, (slotW / need) * 0.995); }
+    const size = rs.size * k;
+    const minW = Math.max(20, Math.min(110 * k, slotW - labW0 * k - 1));
+    const vw = rs.wrap ? Math.max(minW, Math.min(slotW - labW0 - 1, valW0 + 4)) : Math.max(110, valW0 + 4) * k;
+    return (
+      <span key={key} className="flex items-end" style={{ maxWidth: slotW, marginTop: i ? 4 : 0 }} data-testid={`pv-${key}-field-${index}`}>
+        <b style={rsCss({ ...rs, bold: true, italic: false, underline: false }, size, { whiteSpace: "pre", marginRight: size * 0.3, flexShrink: 0 })} data-testid={`pv-${key}-label-${index}`}>{lab}</b>
+        <EditText value={value} onChange={(v) => setDoc({ [key === "ref" ? "ref_no" : "dated"]: v })} rs={{ ...rs, size, align: "left" }} width={vw}
+          className="border-b border-black" style={{ padding: "0 2px", boxSizing: "border-box" }} testId={`pv-${key}-${index}`} />
+      </span>
+    );
+  };
   return (
     <div onMouseDown={onSelect} className="w-full">
       <div className="flex items-center gap-2 mb-1.5 text-xs">
@@ -294,21 +430,22 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
 
           <div className="relative" style={{ padding: `${hm.top}px 38px ${hm.bottom}px` }}>
             {page.show_ref && (
-              <div className="flex justify-between items-end" style={{ marginTop: 6, fontSize: 10.5 }}>
-                <span className="flex items-end"><b>Ref. No. :&nbsp;</b><Inline value={doc.ref_no} onChange={(v) => setDoc({ ref_no: v })} className="border-b border-black" style={{ width: 120, fontSize: 10 }} testId={`pv-ref-${index}`} /></span>
-                <span className="flex items-end"><b>Dated :&nbsp;</b><Inline value={doc.dated} onChange={(v) => setDoc({ dated: v })} className="border-b border-black" style={{ width: 120, fontSize: 10 }} testId={`pv-dated-${index}`} /></span>
+              <div className="flex" style={{ marginTop: 6 }} data-testid={`pv-refrow-${index}`}>
+                {["left", "center", "right"].filter((p) => p !== "center" || slots.center.length).map((p) => (
+                  <div key={p} className="flex flex-col min-w-0" style={{ flex: 1, alignItems: JUST[p] }} data-testid={`pv-slot-${index}-${p}`}>{slots[p].map(refField)}</div>
+                ))}
               </div>
             )}
             {page.title !== "" && (
               <div className="flex items-center" style={{ marginTop: 14, justifyContent: titleJustify }}>
-                {title.align === "center" && <span style={{ width: 90, height: 1.2, background: doc.title_bg }} />}
-                <span style={{ background: doc.title_bg, borderRadius: 5, padding: "2px 14px", margin: title.align === "center" ? "0 6px" : 0 }} data-testid={`pv-title-badge-${index}`}>
-                  <Inline value={page.title} onChange={(v) => setPage({ title: v })} className="text-center" style={css(title, { width: Math.max(60, page.title.length * title.size * 0.75), color: doc.title_color })} testId={`pv-title-${index}`} />
+                {tRs.align === "center" && <span style={{ width: 90, height: 1.2, background: doc.title_bg, flexShrink: 0 }} />}
+                <span style={{ background: doc.title_bg, borderRadius: 5, padding: "2px 14px", margin: tRs.align === "center" ? "0 6px" : 0, maxWidth: tAvail + 28 }} data-testid={`pv-title-badge-${index}`}>
+                  <EditText value={page.title} onChange={(v) => setPage({ title: v })} rs={{ ...tRs, align: "center" }} avail={tAvail} width={Math.max(20, titleW)} testId={`pv-title-${index}`} />
                 </span>
-                {title.align === "center" && <span style={{ width: 90, height: 1.2, background: doc.title_bg }} />}
+                {tRs.align === "center" && <span style={{ width: 90, height: 1.2, background: doc.title_bg, flexShrink: 0 }} />}
               </div>
             )}
-            {page.subtitle !== "" && <Inline value={page.subtitle} onChange={(v) => setPage({ subtitle: v })} className="block w-full" style={css(sub, { marginTop: 8, textAlign: sub.align })} testId={`pv-subtitle-${index}`} />}
+            {page.subtitle !== "" && <EditText value={page.subtitle} onChange={(v) => setPage({ subtitle: v })} rs={sRs} avail={CONTENT_W} width="100%" className="block" style={{ marginTop: 8 }} testId={`pv-subtitle-${index}`} />}
             {page.show_to && <RichField {...field("to")} doc={page.to_doc} onChange={(d) => setPage({ to_doc: d })} style={css(to, { marginTop: 14 })} align={to.align} lineHeight={1.5}
               testId={`pv-to-${index}`} emptyHint="Click here to write the address (To)…" placeholder="To…" />}
             {page.show_subject && <RichField {...field("subject")} doc={page.subject_doc} onChange={(d) => setPage({ subject_doc: d })} style={css(subj, { marginTop: 10 })} align={subj.align} lineHeight={1.4}
@@ -346,6 +483,11 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                 const cols = b.columns;
                 const totalW = (b.serial ? 0.9 : 0) + cols.reduce((sum, c) => sum + c.width, 0) || 1;
                 const pct = (w) => `${(w / totalW) * 100}%`;
+                // This table's own heading / SRL-number styles (same fit-to-cell maths as the PDF).
+                const cellAvail = (flex) => Math.max(10, ((CONTENT_W - 16) * flex) / totalW - 9);
+                const hRs = resolveTextStyle({ ...th, color: b.head_color, wrap: true }, b.head_style);
+                const sRsT = resolveTextStyle({ ...td, bold: true, align: "center", wrap: false }, b.serial_style);
+                const hCss = (text, flex, align) => rsCss(hRs, fitSizeC(text, hRs, cellAvail(flex)), { width: pct(flex), border: "0.8px solid #111", padding: "3px 4px", textAlign: align, whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" });
                 const sfx = no === 0 ? "" : `t${no}-`;
                 return (
                   <div key={b.id} className="relative group" style={{ marginTop: 14 }} data-testid={`pv-block-${index}-${k}`} data-type="table"
@@ -356,14 +498,32 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                       data-testid={no === 0 ? `pv-table-${index}` : `pv-table-${index}-t${no}`}>
                       <thead>
                         <tr style={{ background: b.head_bg, color: b.head_color }} data-testid={`pv-thead-${index}-${no}`}>
-                          {b.serial && <th style={css(th, { width: pct(0.9), border: "0.8px solid #111", padding: "3px 4px", textAlign: "center", color: b.head_color })}>{b.serial_label}</th>}
-                          {cols.map((c, i) => <th key={i} style={css(th, { width: pct(c.width), border: "0.8px solid #111", padding: "3px 4px", textAlign: th.align, color: b.head_color })}>{c.label}</th>)}
+                          {b.serial && <th style={hCss(b.serial_label, 0.9, "center")} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
+                          {cols.map((c, i) => <th key={i} style={hCss(c.label, c.width, hRs.align)} data-testid={`pv-th-${index}-${no}-${i}`}>{c.label}</th>)}
                         </tr>
                       </thead>
                       <tbody>
                         {b.rows.map((r, ri) => (
                           <tr key={ri} style={{ height: 18 }}>
-                            {b.serial && <td style={css(td, { border: "0.8px solid #111", textAlign: "center", fontWeight: 700 })}>{ri + 1}</td>}
+                            {b.serial && (() => {
+                              const r1 = { ...sRsT, size: b.serial_sizes?.[ri] ?? sRsT.size };
+                              const size = fitSizeC(String(ri + 1), r1, cellAvail(0.9));
+                              const on = !!selSrl && selSrl.t === b.id && selSrl.r === ri;
+                              const bump = (d) => onSrl(b.id, ri, d);
+                              return (
+                                <td className="relative group/srl cursor-pointer" title="Click to select this number — change its size here or in Tables"
+                                  onMouseDown={(e) => { e.stopPropagation(); onSelect(); onSelectTable(b.id); onSrl(b.id, ri, 0); }}
+                                  style={rsCss(r1, size, { border: "0.8px solid #111", textAlign: r1.align, whiteSpace: "nowrap", boxShadow: on ? "inset 0 0 0 2px rgba(22,79,163,0.55)" : undefined })}
+                                  data-testid={`pv-srl-${index}-${sfx}${ri}`} data-size={size}>
+                                  {ri + 1}
+                                  <span className={`absolute -top-2.5 left-0 z-20 ${on ? "flex" : "hidden group-hover/srl:flex"} bg-white border border-gray-200 rounded shadow-sm text-[9px] leading-none font-semibold text-gray-600`}
+                                    style={{ fontFamily: "sans-serif", fontWeight: 600, textDecoration: "none", color: "#4b5563" }} onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}>
+                                    <button type="button" className="px-1 py-0.5 hover:text-[#164FA3]" onClick={() => bump(-0.5)} data-testid={`pv-srl-dec-${index}-${sfx}${ri}`}>−</button>
+                                    <button type="button" className="px-1 py-0.5 hover:text-[#164FA3]" onClick={() => bump(0.5)} data-testid={`pv-srl-inc-${index}-${sfx}${ri}`}>+</button>
+                                  </span>
+                                </td>
+                              );
+                            })()}
                             {rowCells(b.merges, ri, cols.length).map(({ c, n }) => {
                               const inSel = cellSel && cellSel.page === index && cellSel.t === b.id && cellSel.r === ri && c >= cellSel.c1 && c + n - 1 <= cellSel.c2;
                               const act = !!active && active.page === index && active.key === "cell" && active.t === b.id && active.r === ri && active.c === c;
@@ -536,6 +696,7 @@ export default function LetterEditor() {
   const [open, setOpen] = useState({ pages: true, doc: true, table: true, text: false, items: false, style: false, sign: false, copy: false, lh: false });
   const [picker, setPicker] = useState(false);
   const [selTable, setSelTable] = useState(null);   // selected table (id) — the Table section edits it
+  const [selSrl, setSelSrl] = useState(null);       // { page, t, r } — the SRL number chosen (its own size)
   const [cellSel, setCellSel] = useState(null);     // { page, r, c1, c2 } — table cells chosen for merging
   const [selItem, setSelItem] = useState(null);     // selected photo / shape id
   const [ready, setReady] = useState(null);         // last exported PDF: { url, name, kb } — Download / Open buttons
@@ -703,6 +864,20 @@ export default function LetterEditor() {
   const tbl = tables.find((t) => t.id === selTable) || tables[0] || null;
   const T = tbl || { columns: [], rows: [], merges: [], cell_bg: {}, cell_nowrap: {}, serial: true, serial_label: "क्रम संख्या", head_bg: TABLE_HEAD_BG, head_color: "#ffffff" };
   const setTable = (patch) => { if (tbl) setBlockAt(pageIdx, tbl.id, patch); };
+  // SRL numbers: one number's own size (d = step in pt; 0 = just select it). null size = back to the table's SRL size.
+  const srlBase = (t) => t.serial_style?.size ?? blockStyle(doc, "table").size;
+  const setSrlSize = (i, t, r, size) => {
+    const sizes = { ...(t.serial_sizes || {}) };
+    if (size == null) delete sizes[r]; else sizes[r] = Math.max(5, Math.min(48, Math.round(size * 2) / 2));
+    setBlockAt(i, t.id, { serial_sizes: sizes });
+  };
+  const onSrl = (i, tid, r, d) => {
+    setSelSrl({ page: i, t: tid, r });
+    if (!d) return;
+    const t = doc.pages[i]?.flow.find((b) => b.id === tid);
+    if (t) setSrlSize(i, t, r, (t.serial_sizes?.[r] ?? srlBase(t)) + d);
+  };
+  const srlSel = selSrl && tbl && selSrl.page === pageIdx && selSrl.t === tbl.id && selSrl.r < tbl.rows.length ? selSrl.r : null;
   // Add / move / delete content blocks (text, tables) on a page — from the page preview or the Content section.
   function blockAction(pageI, action, id) {
     const pg = doc.pages[pageI]; if (!pg) return;
@@ -940,6 +1115,21 @@ export default function LetterEditor() {
           <Section title={`Heading · Page ${pageIdx + 1}`} open={open.doc} onToggle={() => tog("doc")}>
             <Toggle checked={page.show_ref} onChange={(v) => setPage({ show_ref: v })} label="Show Ref. No. / Dated on this page" testId="letter-show-ref" />
             {page.show_ref && <div className="grid grid-cols-2 gap-2"><Field label="Ref. No."><input className={inp} value={doc.ref_no} onChange={(e) => set({ ref_no: e.target.value })} /></Field><Field label="Dated"><input className={inp} value={doc.dated} onChange={(e) => set({ dated: e.target.value })} /></Field></div>}
+            {page.show_ref && [["ref", "Ref. No."], ["dated", "Dated"]].map(([k, name]) => (
+              <StyleEditor key={k} label={`${name} — style`} value={doc[`${k}_style`]} base={refBase(blockStyle(doc, "body"))} aligns={null}
+                onChange={(v) => set({ [`${k}_style`]: v })} testId={`style-${k}`}>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <input className={`${inpBase} h-7 flex-1 min-w-0 text-xs`} value={doc[`${k}_label`]} onChange={(e) => set({ [`${k}_label`]: e.target.value })} aria-label={`${name} label`} data-testid={`${k}-label`} />
+                  {["left", "center", "right"].map((p) => {
+                    const Icon = ALIGN_ICON[p];
+                    const on = doc[`${k}_pos`] === p;
+                    return <button key={p} type="button" onClick={() => set({ [`${k}_pos`]: p })} title={`Place on the ${p}`} aria-pressed={on} data-testid={`${k}-pos-${p}`}
+                      className={`w-7 h-7 shrink-0 rounded-md border inline-flex items-center justify-center ${on ? "bg-emerald-600 border-emerald-600 text-white" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}><Icon size={13} /></button>;
+                  })}
+                </div>
+                <p className="text-[10px] text-gray-400">Label · place on the line (left / centre / right). The label is always bold.</p>
+              </StyleEditor>
+            ))}
             <Field label="Title (blue badge) — leave empty to hide"><input className={inp} value={page.title} onChange={(e) => setPage({ title: e.target.value })} data-testid="letter-title" /></Field>
             <Field label="Line under the title — leave empty to hide"><input className={inp} value={page.subtitle} onChange={(e) => setPage({ subtitle: e.target.value })} data-testid="letter-subtitle" /></Field>
             <div className="flex items-center gap-3 text-xs flex-wrap" data-testid="title-colours">
@@ -948,6 +1138,10 @@ export default function LetterEditor() {
               <label className="inline-flex items-center gap-1.5"><input type="color" value={doc.title_color} onChange={(e) => set({ title_color: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="title-fg" /> Text</label>
               <button type="button" onClick={() => set({ title_bg: TABLE_HEAD_BG.toLowerCase(), title_color: "#ffffff" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Default</button>
             </div>
+            {page.title !== "" && <StyleEditor label={`Title — Page ${pageIdx + 1} only`} value={page.title_style} base={{ ...blockStyle(doc, "title"), wrap: true }} noColor
+              onChange={(v) => setPage({ title_style: v })} testId="style-page-title" />}
+            {page.subtitle !== "" && <StyleEditor label={`Heading under title — Page ${pageIdx + 1} only`} value={page.subtitle_style} base={{ ...blockStyle(doc, "subtitle"), color: "#111111", wrap: true }}
+              onChange={(v) => setPage({ subtitle_style: v })} testId="style-page-subtitle" />}
           </Section>
 
           <Section title={`Content · Page ${pageIdx + 1} · ${page.flow.length} block${page.flow.length === 1 ? "" : "s"}`} open={open.text} onToggle={() => tog("text")} testId="letter-text-section">
@@ -992,6 +1186,22 @@ export default function LetterEditor() {
                 <label className="inline-flex items-center gap-1.5"><input type="color" value={T.head_color} onChange={(e) => setTable({ head_color: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="table-head-fg" /> Text</label>
                 <button type="button" onClick={() => setTable({ head_bg: TABLE_HEAD_BG.toLowerCase(), head_color: "#ffffff" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Default</button>
               </div>
+              <StyleEditor label="This table’s heading — size, style, wrap" value={T.head_style} base={{ ...blockStyle(doc, "table_head"), wrap: true }} noColor
+                onChange={(v) => setTable({ head_style: v })} testId="style-table-head" />
+              {T.serial && (
+                <StyleEditor label="SRL numbers — all" value={T.serial_style} base={{ ...blockStyle(doc, "table"), bold: true, align: "center", wrap: false }}
+                  onChange={(v) => setTable({ serial_style: v })} testId="style-table-srl">
+                  <div className="flex items-center gap-1.5 text-xs flex-wrap" data-testid="srl-one">
+                    {srlSel == null ? <span className="text-[11px] text-gray-400">Click an SRL number on the page to give it its own size.</span> : (<>
+                      <span className="font-semibold text-gray-700">SRL no. {srlSel + 1}</span>
+                      <button type="button" onClick={() => onSrl(pageIdx, T.id, srlSel, -0.5)} className="w-7 h-7 rounded-md border border-gray-200 hover:bg-gray-50" data-testid="srl-one-dec">−</button>
+                      <span className="w-12 text-center" data-testid="srl-one-size">{T.serial_sizes?.[srlSel] ?? srlBase(T)} pt</span>
+                      <button type="button" onClick={() => onSrl(pageIdx, T.id, srlSel, 0.5)} className="w-7 h-7 rounded-md border border-gray-200 hover:bg-gray-50" data-testid="srl-one-inc">+</button>
+                      {T.serial_sizes?.[srlSel] != null && <button type="button" onClick={() => setSrlSize(pageIdx, T, srlSel, null)} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1" data-testid="srl-one-reset"><RotateCcw size={11} /> Same as all</button>}
+                    </>)}
+                  </div>
+                </StyleEditor>
+              )}
               <div className="flex items-center gap-3">
                 <Toggle checked={T.serial} onChange={(v) => setTable({ serial: v })} label="Serial no. column" />
                 {T.serial && <input className={`${inpBase} h-8 flex-1 min-w-0`} value={T.serial_label} onChange={(e) => setTable({ serial_label: e.target.value })} aria-label="Serial column heading" />}
@@ -1282,6 +1492,15 @@ export default function LetterEditor() {
             </div>
             <Field label="Footer line 1"><input className={inp} value={doc.letterhead.footer1} onChange={(e) => setLh({ footer1: e.target.value })} /></Field>
             <Field label="Footer line 2"><input className={inp} value={doc.letterhead.footer2} onChange={(e) => setLh({ footer2: e.target.value })} /></Field>
+            <details className="rounded-lg border border-gray-100" data-testid="lh-text-styles">
+              <summary className="cursor-pointer px-2 py-1.5 text-xs font-semibold text-gray-700">Letterhead text sizes &amp; style (each line separately)</summary>
+              <div className="p-1.5 space-y-1.5">
+                {LETTERHEAD_LINES.map(({ key, label }) => (
+                  <StyleEditor key={key} label={label} value={doc.letterhead.text_styles?.[key]} base={letterheadBase(doc.letterhead, key)}
+                    onChange={(v) => setLh({ text_styles: { ...(doc.letterhead.text_styles || {}), [key]: v } })} testId={`style-lh-${key}`} />
+                ))}
+              </div>
+            </details>
             <button type="button" onClick={saveDefaultLetterhead} disabled={!!busy} className="w-full h-9 rounded-lg border border-gray-200 text-sm font-medium hover:bg-gray-50 disabled:opacity-50" data-testid="letter-lh-default">
               {busy === "lh" ? <Loader2 size={14} className="animate-spin inline" /> : "Use this letterhead for all new documents"}</button>
           </Section>
@@ -1303,6 +1522,7 @@ export default function LetterEditor() {
               onSelect={() => setPi(i)} setPage={(patch) => setPageAt(i, patch)} setCell={(t, ri, ci, v) => setCellAt(i, t, ri, ci, v)} setDoc={set}
               setBlock={(id, patch) => setBlockAt(i, id, patch)} onBlock={(action, id) => blockAction(i, action, id)}
               selTableId={i === pageIdx ? (tbl?.id || null) : null} onSelectTable={(t) => { setPi(i); setSelTable(t); }}
+              selSrl={selSrl && selSrl.page === i ? selSrl : null} onSrl={(t, r, d) => onSrl(i, t, r, d)}
               cellSel={cellSel} onCell={(t, r, c, n, ext) => onCell(i, t, r, c, n, ext)}
               selItem={i === pageIdx ? selItem : null} onSelectItem={setSelItem} onItemChange={updateItemAt(i)}
               active={active} setActive={(a) => { setActive(a); setSelItem(null); }} onEditor={setEditor}
