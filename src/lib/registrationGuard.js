@@ -107,6 +107,7 @@ export function parseRegFilters(searchParams) {
     search: str("search"),
     // Worker-wise Performance location filters (unique master-data ids).
     lokSabhaId: num("lok_sabha_id"),
+    districtId: num("district_id"),
     assemblyId: num("assembly_id"),
     // Worker-wise Performance order by Worker Count: "desc" (default — most workers first) or "asc" (0 first, then 1, 2, 3…).
     workerSort: searchParams.get("wsort") === "asc" ? "asc" : "desc",

@@ -126,7 +126,8 @@ const workerPerfCols = () => pdfWorkerColumns().map((c) => ({ key: c.key, label:
 // SAME rows, so groups and totals always reconcile with the worker table.
 export function groupWorkerRows(rows, group) {
   const list = uniqueById(rows);
-  const idKey = group === "lok_sabha" ? "lok_sabha_id" : "assembly_id", nameKey = group === "lok_sabha" ? "lok_sabha_name" : "assembly_name";
+  const idKey = group === "lok_sabha" ? "lok_sabha_id" : group === "district" ? "district_id" : "assembly_id";
+  const nameKey = group === "lok_sabha" ? "lok_sabha_name" : group === "district" ? "district_name" : "assembly_name";
   const map = new Map();
   for (const r of list) {
     const id = r[idKey] || null, k = id ?? "none";
@@ -142,8 +143,8 @@ export function groupWorkerRows(rows, group) {
 export async function buildWorkerPerformancePdf(rows, { criteria = [], group = null } = {}) {
   const title = "Worker-wise Performance";
   let summary = null;
-  if (group === "lok_sabha" || group === "assembly") {
-    const groupLabel = group === "lok_sabha" ? "Lok Sabha" : "Assembly";
+  if (group === "lok_sabha" || group === "district" || group === "assembly") {
+    const groupLabel = group === "lok_sabha" ? "Lok Sabha" : group === "district" ? "District" : "Assembly";
     const { groups, totals } = groupWorkerRows(rows, group);
     const num = (v) => Number(v).toLocaleString("en-IN");
     summary = {

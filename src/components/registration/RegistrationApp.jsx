@@ -462,34 +462,42 @@ function DashboardTab({ filterQs, onWard, onError }) {
   // exports, so the rows, their totals and the PDF/Excel are all the same filtered dataset.
   const [lsF, setLsF] = useState("");
   const [asmF, setAsmF] = useState("");
-  const [locOpts, setLocOpts] = useState({ lok_sabhas: [], assemblies: [] });
+  const [disF, setDisF] = useState("");
+  const [locOpts, setLocOpts] = useState({ lok_sabhas: [], districts: [], assemblies: [] });
   useEffect(() => {
     fetch("/api/registration/location-options", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) setLocOpts(d); }).catch(() => {});
   }, []);
   // Assemblies follow the chosen Lok Sabha (assembly -> district -> Lok Sabha); with none chosen all are offered.
-  const asmOptions = lsF ? locOpts.assemblies.filter((a) => String(a.lok_sabha_id) === String(lsF)) : locOpts.assemblies;
+  // Lok Sabha → District → Assembly: each list follows the choices above it.
+  const disOptions = lsF ? (locOpts.districts || []).filter((d) => String(d.lok_sabha_id) === String(lsF)) : (locOpts.districts || []);
+  const asmOptions = locOpts.assemblies.filter((a) => (!lsF || String(a.lok_sabha_id) === String(lsF)) && (!disF || String(a.district_id) === String(disF)));
   const onLs = (v) => {
     setLsF(v);
-    // An Assembly that no longer belongs to the new Lok Sabha is cleared; a still-valid one is kept.
+    // A District / Assembly that no longer belongs to the new Lok Sabha is cleared; a still-valid one is kept.
+    if (v && disF && !(locOpts.districts || []).some((d) => String(d.id) === String(disF) && String(d.lok_sabha_id) === String(v))) setDisF("");
     if (v && asmF && !locOpts.assemblies.some((a) => String(a.id) === String(asmF) && String(a.lok_sabha_id) === String(v))) setAsmF("");
+  };
+  const onDis = (v) => {
+    setDisF(v);
+    if (v && asmF && !locOpts.assemblies.some((a) => String(a.id) === String(asmF) && String(a.district_id) === String(v))) setAsmF("");
   };
   // Worker Count order (default: most workers first) and the table's own search box (debounced).
   const [wsort, setWsort] = useState("desc");
   const [wq, setWq] = useState("");
   const [wSearch, setWSearch] = useState("");
   useEffect(() => { const t = setTimeout(() => setWSearch(wq.trim()), 350); return () => clearTimeout(t); }, [wq]);
-  const wpQs = (extra = {}) => filterQs({ ...extra, lok_sabha_id: lsF, assembly_id: asmF, wsort, wsearch: wSearch });
+  const wpQs = (extra = {}) => filterQs({ ...extra, lok_sabha_id: lsF, district_id: disF, assembly_id: asmF, wsort, wsearch: wSearch });
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await fetch(`/api/registration/dashboard?${filterQs({ worker_limit: 200, block_limit: 100, lok_sabha_id: lsF, assembly_id: asmF, wsort, wsearch: wSearch })}`, { cache: "no-store" });
+      const r = await fetch(`/api/registration/dashboard?${filterQs({ worker_limit: 200, block_limit: 100, lok_sabha_id: lsF, district_id: disF, assembly_id: asmF, wsort, wsearch: wSearch })}`, { cache: "no-store" });
       if (!r.ok) throw new Error();
       setData(await r.json());
     } catch {
       onError("Could not load the dashboard. Please try again.");
     } finally { setLoading(false); }
-  }, [filterQs, onError, lsF, asmF, wsort, wSearch]);
+  }, [filterQs, onError, lsF, disF, asmF, wsort, wSearch]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -543,10 +551,11 @@ function DashboardTab({ filterQs, onWard, onError }) {
 
       <WorkerPerformance
         data={data} loading={loading} wsort={wsort} setWsort={setWsort} wq={wq} setWq={setWq}
-        lsF={lsF} onLs={onLs} asmF={asmF} setAsmF={setAsmF} locOpts={locOpts} asmOptions={asmOptions}
+        lsF={lsF} onLs={onLs} disF={disF} onDis={onDis} disOptions={disOptions} asmF={asmF} setAsmF={setAsmF} locOpts={locOpts} asmOptions={asmOptions}
         exportHref={`/api/registration/export?${wpQs({ report: "workers", format: "xlsx" })}`}
         pdfHref={`/api/registration/export?${wpQs({ report: "workers", format: "pdf" })}`}
         lsPdfHref={`/api/registration/export?${wpQs({ report: "workers", format: "pdf", group: "lok_sabha" })}`}
+        disPdfHref={`/api/registration/export?${wpQs({ report: "workers", format: "pdf", group: "district" })}`}
         asmPdfHref={`/api/registration/export?${wpQs({ report: "workers", format: "pdf", group: "assembly" })}`}
       />
 
@@ -578,7 +587,7 @@ function DashboardTab({ filterQs, onWard, onError }) {
 // Designation, Lok Sabha, Assembly and their Worker Count (with a bar against the best). Sorted by Worker Count: most first by
 // default; clicking the "Workers" heading switches to 0 first (ascending), and again back. Search + Lok Sabha / Assembly filters
 // go to the server, so the list, its totals and the Excel / PDF exports are always the same rows in the same order.
-function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onLs, asmF, setAsmF, locOpts, asmOptions, exportHref, pdfHref, lsPdfHref, asmPdfHref }) {
+function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onLs, disF, onDis, disOptions, asmF, setAsmF, locOpts, asmOptions, exportHref, pdfHref, lsPdfHref, disPdfHref, asmPdfHref }) {
   const rows = data.workers || [];
   const t = data.worker_totals || {};
   const max = Math.max(1, ...rows.map((w) => Number(w.new_workers) || 0));
@@ -604,6 +613,7 @@ function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onL
           <a href={exportHref} data-testid="export-csv" className={btn}><FileSpreadsheet size={14} className="text-emerald-600" /> Excel</a>
           <a href={pdfHref} data-testid="export-pdf" className={btn}><FileText size={14} className="text-red-600" /> PDF</a>
           <a href={lsPdfHref} data-testid="export-pdf-ls" className={btn}><FileText size={14} /> Lok Sabha-wise PDF</a>
+          <a href={disPdfHref} data-testid="export-pdf-dis" className={btn}><FileText size={14} /> District-wise PDF</a>
           <a href={asmPdfHref} data-testid="export-pdf-asm" className={btn}><FileText size={14} /> Assembly-wise PDF</a>
         </div>
       </div>
@@ -624,6 +634,10 @@ function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onL
           <option value="">All Lok Sabhas</option>
           {locOpts.lok_sabhas.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
+        <select value={disF} onChange={(e) => onDis(e.target.value)} aria-label="District" data-testid="wp-filter-dis" className="h-9 border border-gray-200 rounded-lg px-2 text-sm bg-white max-w-[12rem]">
+          <option value="">All Districts</option>
+          {disOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
         <select value={asmF} onChange={(e) => setAsmF(e.target.value)} aria-label="Assembly" data-testid="wp-filter-asm" className="h-9 border border-gray-200 rounded-lg px-2 text-sm bg-white max-w-[12rem]">
           <option value="">All Assemblies</option>
           {asmOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -631,7 +645,7 @@ function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onL
         <button type="button" onClick={toggle} data-testid="wp-sort" className={`${btn} ml-auto`} title="Sort by Worker Count">
           <SortIcon size={14} /> Worker Count: {wsort === "desc" ? "High → Low" : "Low → High"}
         </button>
-        {(lsF || asmF || wq) && <button type="button" onClick={() => { onLs(""); setAsmF(""); setWq(""); }} data-testid="wp-filter-clear" className="text-xs text-gray-500 hover:underline">Clear</button>}
+        {(lsF || disF || asmF || wq) && <button type="button" onClick={() => { onLs(""); onDis(""); setAsmF(""); setWq(""); }} data-testid="wp-filter-clear" className="text-xs text-gray-500 hover:underline">Clear</button>}
         {loading && <Loader2 size={15} className="animate-spin text-[#164FA3]" />}
       </div>
       <div className="overflow-x-auto">
@@ -642,6 +656,7 @@ function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onL
               <th className="px-3 py-2.5 font-semibold">Worker</th>
               <th className="px-3 py-2.5 font-semibold">Designation</th>
               <th className="px-3 py-2.5 font-semibold">Lok Sabha</th>
+              <th className="px-3 py-2.5 font-semibold">District</th>
               <th className="px-3 py-2.5 font-semibold">Assembly</th>
               <th className="px-4 py-2.5 font-semibold w-56">
                 <button type="button" onClick={toggle} data-testid="wp-sort-head" aria-sort={wsort === "desc" ? "descending" : "ascending"}
@@ -653,7 +668,7 @@ function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onL
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-500">{wq || lsF || asmF ? "No workers match the search / filters." : "No workers yet — add them in the Workers & Links tab."}</td></tr>
+              <tr><td colSpan={7} className="px-4 py-10 text-center text-gray-500">{wq || lsF || disF || asmF ? "No workers match the search / filters." : "No workers yet — add them in the Workers & Links tab."}</td></tr>
             ) : rows.map((w) => {
               const n = Number(w.new_workers) || 0;
               return (
@@ -670,6 +685,7 @@ function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onL
                   </td>
                   <td className="px-3 py-2.5 text-gray-700" data-testid="wp-designation">{w.designation || <span className="text-gray-300">—</span>}</td>
                   <td className="px-3 py-2.5 text-gray-700">{w.lok_sabha_name || <span className="text-gray-300">—</span>}</td>
+                  <td className="px-3 py-2.5 text-gray-700" data-testid="wp-district">{w.district_name || <span className="text-gray-300">—</span>}</td>
                   <td className="px-3 py-2.5 text-gray-700">{w.assembly_name || <span className="text-gray-300">—</span>}</td>
                   <td className="px-4 py-2.5">
                     <span className="flex items-center gap-2">

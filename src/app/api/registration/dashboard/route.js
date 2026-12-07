@@ -33,7 +33,7 @@ export async function GET(req) {
     const blockLimit = Math.min(100, Math.max(1, parseInt(searchParams.get("block_limit") || "100", 10) || 100));
 
     // Worker-wise Performance Lok Sabha / Assembly filter: resolved to worker ids, then applied to the ranking AND its totals.
-    const workerIds = await workerIdsForLocation({ campaignId: f.campaignId, lokSabhaId: f.lokSabhaId, assemblyId: f.assemblyId, workerScope });
+    const workerIds = await workerIdsForLocation({ campaignId: f.campaignId, lokSabhaId: f.lokSabhaId, districtId: f.districtId, assemblyId: f.assemblyId, workerScope });
     const [summary, workers, worker_totals, blocks, wardOptions, assemblies] = await Promise.all([
       getRegSummary({ ...f, scope }),
       getWorkerRanking({ ...f, limit: workerLimit, workerScope, workerIds }),
