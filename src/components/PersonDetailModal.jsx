@@ -459,7 +459,10 @@ function UserBody({ u, onClose }) {
     <div>
       <Hero name={u?.username || u?.name} photo={u?.photo_url} subtitle={subtitle} onClose={onClose} />
       <div className="p-5 space-y-3">
-        {u?.home_district_name && <MiniDetail icon={MapPin} label="District">{u.home_district_name}</MiniDetail>}
+        {u?.zone_name && <MiniDetail icon={MapPin} label="Zone">{u.zone_name}</MiniDetail>}
+        {u?.lok_sabha_names?.length > 0 && <MiniDetail icon={MapPin} label="Lok Sabha">{u.lok_sabha_names.join(", ")}</MiniDetail>}
+        {u?.district_names?.length > 0 ? <MiniDetail icon={MapPin} label="District">{u.district_names.join(", ")}</MiniDetail>
+          : u?.home_district_name && <MiniDetail icon={MapPin} label="District">{u.home_district_name}</MiniDetail>}
         {"is_active" in (u || {}) && (
           <MiniDetail icon={Activity} label="Status">
             <span className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${u.is_active ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>
@@ -470,7 +473,7 @@ function UserBody({ u, onClose }) {
         {u?.calls != null && <MiniDetail icon={Phone} label="Calls">{u.calls}</MiniDetail>}
         {u?.connected != null && <MiniDetail icon={Activity} label="Connected">{u.connected}</MiniDetail>}
         {u?.follow_ups != null && <MiniDetail icon={User} label="Follow-ups">{u.follow_ups}</MiniDetail>}
-        {!u?.home_district_name && !("is_active" in (u || {})) && u?.calls == null && (
+        {!u?.home_district_name && !u?.district_names?.length && !u?.zone_name && !("is_active" in (u || {})) && u?.calls == null && (
           <p className="text-sm text-gray-400">No further details available.</p>
         )}
       </div>

@@ -7,6 +7,7 @@ import { Loader2 } from "lucide-react";
 import { ROLES, roleOf, normalizeRole } from "@/lib/permissions";
 import { usePageGuard } from "@/components/usePageGuard";
 import LetterEditor from "@/components/letters/LetterEditor";
+import AnnouncementTabs from "@/components/letters/AnnouncementTabs";
 
 // Announcement — party-letterhead announcements / letters / forms with PDF export. Super Admin and State Admin by role;
 // anyone else through a Page Access grant of "announcement_letters" (the API enforces the same key).
@@ -20,5 +21,5 @@ export default function Page() {
     else if (ready && !allowed) router.push("/dashboard");
   }, [status, ready, allowed, router]);
   if (!ready || !allowed) return <div className="flex h-64 items-center justify-center"><Loader2 className="animate-spin text-[#164FA3]" /></div>;
-  return <LetterEditor />;
+  return <div className="space-y-3"><AnnouncementTabs /><LetterEditor /></div>;
 }

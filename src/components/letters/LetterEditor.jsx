@@ -753,13 +753,33 @@ export default function LetterEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // AUTOMATIC REFERENCE NO. — every new announcement starts with the next number (AAP/DL/<serial>/<month>/<FY>); it stays
+  // editable. The server checks it again on save and never lets two announcements share a number.
+  const refReq = useRef(0);
+  async function fillNextRef() {
+    const n = ++refReq.current;
+    try {
+      const r = await fetch("/api/letters/next-ref", { cache: "no-store" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ref_no || n !== refReq.current) return;
+      setDoc((cur) => (String(cur.ref_no || "").trim() ? cur : { ...cur, ref_no: d.ref_no }));
+    } catch { /* offline: the number can still be typed */ }
+  }
+  useEffect(() => {
+    // ?doc=<id> (from the Announcement Register) opens that saved letter; otherwise a new letter gets the next number.
+    const want = Number(new URLSearchParams(window.location.search).get("doc"));
+    if (want > 0) openDoc(want); else fillNextRef();
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+
   const confirmDiscard = () => !dirty || window.confirm("You have unsaved changes. Discard them?");
   function startTemplate(key) {
     if (!confirmDiscard()) return;
     loadDoc(newDocument(key, defaultLh)); setDocId(null); setDirty(false); setErr("");
+    fillNextRef();
   }
   async function openDoc(id) {
     if (!id || !confirmDiscard()) return;
+    refReq.current++;   // an opened letter keeps its own number
     setBusy("open");
     try {
       const r = await fetch(`/api/letters/${id}`, { cache: "no-store" });
@@ -768,15 +788,28 @@ export default function LetterEditor() {
       loadDoc(d.doc); setDocId(d.id); setDirty(false); setErr("");
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   }
+  // Save (also adds / updates the letter in the Announcement Register). Returns the saved id, or null.
+  async function persist(asNew = false, { quiet = false } = {}) {
+    let body = doc;
+    // "Save as new" of a letter with an automatic number → the copy gets the next number.
+    if (asNew && docId && /^AAP\/DL\/\d+\//i.test(String(doc.ref_no || "").trim())) {
+      const nr = await fetch("/api/letters/next-ref", { cache: "no-store" }).then((x) => x.json()).catch(() => ({}));
+      if (nr?.ref_no) body = { ...doc, ref_no: nr.ref_no };
+    }
+    const r = await sendLetter(docId && !asNew ? `/api/letters/${docId}` : "/api/letters", { doc: body }, docId && !asNew ? "PUT" : "POST");
+    if (!r.ok) throw new Error(await failText(r, "Could not save"));
+    const d = await r.json().catch(() => ({}));
+    if (d.ref_no != null && d.ref_no !== doc.ref_no) setDoc((cur) => ({ ...cur, ref_no: d.ref_no }));
+    setDocId(d.id); setDirty(false);
+    if (!quiet || d.renumbered) {
+      flash(`${quiet ? "Saved to the Announcement Register." : asNew || !docId ? "Saved as a new document." : "Saved."}${d.renumbered ? ` Reference No. ${body.ref_no} was already used — this announcement is now ${d.ref_no}.` : ""}`);
+    }
+    loadList();
+    return d;
+  }
   async function save(asNew = false) {
     setBusy("save"); setErr("");
-    try {
-      const r = await sendLetter(docId && !asNew ? `/api/letters/${docId}` : "/api/letters", { doc }, docId && !asNew ? "PUT" : "POST");
-      if (!r.ok) throw new Error(await failText(r, "Could not save"));
-      const d = await r.json().catch(() => ({}));
-      setDocId(d.id); setDirty(false); flash(asNew || !docId ? "Saved as a new document." : "Saved.");
-      loadList();
-    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+    try { await persist(asNew); } catch (e) { setErr(e.message); } finally { setBusy(""); }
   }
   async function remove() {
     if (!docId || !window.confirm("Delete this saved document? This cannot be undone.")) return;
@@ -790,8 +823,11 @@ export default function LetterEditor() {
   async function exportPdf() {
     setBusy("pdf"); setErr("");
     try {
-      const fname = `${(docHeadline(doc) || "announcement").trim()}${doc.ref_no ? `-${doc.ref_no}` : ""}`;
-      const r = await sendLetter("/api/letters/pdf", { doc, filename: fname });
+      // Every exported announcement is kept in the Announcement Register: an unsaved letter is saved first.
+      let out = doc;
+      if (!docId || dirty) { const d = await persist(false, { quiet: true }); if (d?.ref_no != null) out = { ...doc, ref_no: d.ref_no }; }
+      const fname = `${(docHeadline(out) || "announcement").trim()}${out.ref_no ? `-${out.ref_no}` : ""}`;
+      const r = await sendLetter("/api/letters/pdf", { doc: out, filename: fname });
       if (!r.ok) throw new Error(await failText(r, "PDF export failed"));
       const type = r.headers.get("content-type") || "";
       const blob = await r.blob();
@@ -1004,7 +1040,9 @@ export default function LetterEditor() {
   async function printDoc() {
     setBusy("print"); setErr("");
     try {
-      const r = await sendLetter("/api/letters/pdf", { doc, filename: "print" });
+      let out = doc;   // printed = kept in the Announcement Register (an unsaved letter is saved first)
+      if (!docId || dirty) { const d = await persist(false, { quiet: true }); if (d?.ref_no != null) out = { ...doc, ref_no: d.ref_no }; }
+      const r = await sendLetter("/api/letters/pdf", { doc: out, filename: "print" });
       if (!r.ok) throw new Error(await failText(r, "Could not prepare printing"));
       const url = URL.createObjectURL(await r.blob());
       const frame = document.createElement("iframe");

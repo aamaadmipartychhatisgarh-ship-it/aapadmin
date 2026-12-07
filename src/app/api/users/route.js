@@ -6,6 +6,7 @@ import { pageAllowed, setUserPages } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import bcrypt from "bcryptjs";
+import { ensureTerritoryColumns, saveTerritory, parseIds, namesFor } from "@/lib/userTerritory";
 
 export async function POST(req) {
   try {
@@ -16,7 +17,7 @@ export async function POST(req) {
       return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    const { username, password, role, home_district_id, scope_zone_id, scope_assembly_id, page_keys } = await req.json();
+    const { username, password, role, home_district_id, scope_zone_id, scope_assembly_id, page_keys, lok_sabha_ids, district_ids } = await req.json();
 
     if (!username || !password) {
       return Response.json({ message: "Username and password are required" }, { status: 400 });
@@ -51,6 +52,10 @@ export async function POST(req) {
     // starts with ZERO pages until an admin assigns some via Page Access.
     // setUserPages marks the user managed and stores exactly this set.
     await setUserPages(ins.insertId, initialPages, session.user.id);
+    // One or more Lok Sabhas / Districts (the first District becomes the user's District).
+    if (lok_sabha_ids !== undefined || district_ids !== undefined) {
+      await saveTerritory(ins.insertId, { lok_sabha_ids, district_ids: district_ids !== undefined ? district_ids : undefined });
+    }
 
     await logAudit(session, { action: "user.create", entityType: "user", entityId: ins.insertId, details: { username, role: userRole, pages: initialPages } });
 
@@ -73,14 +78,28 @@ export async function GET() {
       return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
 
+    await ensureTerritoryColumns();
     const users = await query(
       `SELECT u.id, u.username, u.role, u.created_at, u.last_seen_at, u.is_active,
               u.home_district_id, l.name AS home_district_name,
-              u.scope_zone_id, u.scope_assembly_id, u.photo_url
+              u.scope_zone_id, z.name AS zone_name, u.scope_assembly_id, u.photo_url,
+              u.scope_lok_sabha_id, u.scope_lok_sabha_ids, u.scope_district_ids
          FROM users u
          LEFT JOIN locations l ON l.id = u.home_district_id
+         LEFT JOIN locations z ON z.id = u.scope_zone_id
         WHERE u.role <> 'worker'`  // Worker accounts are listed in Member Accounts only
     );
+    // Assigned Lok Sabhas / Districts as id lists + names (an older user with only the single District / Lok Sabha shows that).
+    const names = await namesFor(users.flatMap((u) => [...parseIds(u.scope_lok_sabha_ids), ...parseIds(u.scope_district_ids), u.scope_lok_sabha_id, u.home_district_id]));
+    for (const u of users) {
+      const ls = parseIds(u.scope_lok_sabha_ids);
+      const d = parseIds(u.scope_district_ids);
+      u.lok_sabha_ids = ls.length ? ls : parseIds(u.scope_lok_sabha_id);
+      u.district_ids = d.length ? d : parseIds(u.home_district_id);
+      u.lok_sabha_names = u.lok_sabha_ids.map((id) => names.get(id)).filter(Boolean);
+      u.district_names = u.district_ids.map((id) => names.get(id)).filter(Boolean);
+      delete u.scope_lok_sabha_ids; delete u.scope_district_ids;
+    }
     return Response.json({ users }, { status: 200 });
   } catch (error) {
     console.error("Error fetching users:", error);

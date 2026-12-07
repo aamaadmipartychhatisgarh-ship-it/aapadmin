@@ -166,6 +166,49 @@ export const ASSIGNABLE_ROLES = [
   ROLES.PRESS_MEDIA, ROLES.SOCIAL_MEDIA, ROLES.MEDIA_USER,
 ];
 
+// --- Assigned Lok Sabhas / Districts (User Management) ----------------------
+// user.territory = { ls: [lok sabha ids], d: [district ids], all: [every district id of the territory] } or null.
+// When set, a user only reaches data of that territory:
+//   District Admin / Caller / Worker → their District (home) PLUS every assigned district / Lok Sabha district;
+//   any other limited role (Zone Admin, Assembly Admin, Supervisor…) → their existing area AND the territory.
+// Super Admin / State Admin are never limited. No territory → the old single Zone / District rules, unchanged.
+const TERRITORY_EXEMPT = () => [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN];
+export function territoryDistricts(user) {
+  const t = user?.territory;
+  if (!t || (!t.ls?.length && !t.d?.length)) return null;
+  if (TERRITORY_EXEMPT().includes(normalizeRole(user?.role))) return null;
+  return (t.all || []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+}
+const inList = (ids) => ids.map(() => "?").join(",");
+// SQL limiting rows to a list of districts, through whichever geo column the table has.
+function districtsClause(ids, tag, has) {
+  if (!ids.length) return { where: "AND 1 = 0", params: [] };
+  if (has("district_id")) return { where: `AND ${tag}district_id IN (${inList(ids)})`, params: ids };
+  if (has("assembly_id")) {
+    return { where: `AND ${tag}assembly_id IN (SELECT id FROM locations WHERE type = 'assembly' AND parent_id IN (${inList(ids)}))`, params: ids };
+  }
+  if (has("zone_id")) {
+    return {
+      where: `AND ${tag}zone_id IN (SELECT ls.parent_id FROM locations d JOIN locations ls ON ls.id = d.parent_id WHERE d.id IN (${inList(ids)}))`,
+      params: ids,
+    };
+  }
+  return { where: "AND 1 = 0", params: [] };
+}
+const DISTRICT_ROLES = () => [ROLES.DISTRICT_ADMIN, ROLES.CALLER, ROLES.WORKER];
+// Apply the territory on top of a role's base filter (see the rules above).
+function withTerritory(base, user, tag, has) {
+  const ids = territoryDistricts(user);
+  if (!ids) return base;
+  const role = normalizeRole(user?.role);
+  if (DISTRICT_ROLES().includes(role)) {
+    const all = [...new Set([...(user.home_district_id ? [Number(user.home_district_id)] : []), ...ids])];
+    return districtsClause(all, tag, has);
+  }
+  const t = districtsClause(ids, tag, has);
+  return { where: `${base.where} ${t.where}`.trim(), params: [...base.params, ...t.params] };
+}
+
 // --- Scope SQL helpers ----------------------------------------------------
 //
 // Given a session and a row alias (the table that has zone_id/district_id/
@@ -180,9 +223,13 @@ export const ASSIGNABLE_ROLES = [
 //   const f = await scopeFilter(session, "w", { kind: "worker" });
 //   query(`SELECT * FROM workers w ${f.where} ORDER BY ...`, [...f.params, ...]);
 export async function scopeFilter(session, alias = "", _opts = {}) {
-  const role = roleOf(session);
   const u = session?.user || {};
   const tag = alias ? `${alias}.` : "";
+  return withTerritory(baseScopeFilter(session, tag), { ...u, role: roleOf(session) }, tag, () => true);
+}
+function baseScopeFilter(session, tag) {
+  const role = roleOf(session);
+  const u = session?.user || {};
 
   // Top-level admins + supervisor see everything by default.
   if (role === ROLES.SUPER_ADMIN || role === ROLES.STATE_ADMIN || role === ROLES.SUPERVISOR) {
@@ -218,10 +265,13 @@ export async function scopeFilter(session, alias = "", _opts = {}) {
 // territory through the location hierarchy when the exact column is missing.
 // Hierarchy: assembly → district → lok_sabha → zone.
 export function scopeFilterSync(user, alias = "", opts = {}) {
-  const role = normalizeRole(user?.role);
   const tag = alias ? `${alias}.` : "";
   const cols = opts.cols || ["zone_id", "district_id", "assembly_id"];
   const has = (c) => cols.includes(c);
+  return withTerritory(baseScopeFilterSync(user, tag, has), user, tag, has);
+}
+function baseScopeFilterSync(user, tag, has) {
+  const role = normalizeRole(user?.role);
 
   // Top-level admins + supervisor see everything by default.
   if (role === ROLES.SUPER_ADMIN || role === ROLES.STATE_ADMIN || role === ROLES.SUPERVISOR) {
@@ -321,12 +371,24 @@ export function scopeFilterSync(user, alias = "", opts = {}) {
 // loadUserScope() fetches them once and caches on the session-shaped object.
 export async function loadUserScope(session, query) {
   if (!session?.user?.id) return null;
-  if (session.user.home_district_id !== undefined) return session.user; // already loaded
+  if (session.user.home_district_id !== undefined && session.user.territory !== undefined) return session.user; // already loaded
   const rows = await query(
     `SELECT home_district_id, scope_zone_id, scope_lok_sabha_id, scope_assembly_id FROM users WHERE id = ?`,
     [session.user.id]
   );
   if (rows[0]) Object.assign(session.user, rows[0]);
+  if (session.user.territory === undefined) {
+    // Assigned Lok Sabhas / Districts (columns may not exist yet on an old database → no territory).
+    try {
+      const [t] = await query("SELECT scope_lok_sabha_ids, scope_district_ids, home_district_id FROM users WHERE id = ?", [session.user.id]);
+      const ls = String(t?.scope_lok_sabha_ids || "").split(",").map(Number).filter((n) => n > 0);
+      const d = String(t?.scope_district_ids || "").split(",").map(Number).filter((n) => n > 0);
+      if (ls.length || d.length) {
+        const lsd = ls.length ? (await query(`SELECT id FROM locations WHERE type = 'district' AND parent_id IN (${ls.map(() => "?").join(",")})`, ls)).map((r) => Number(r.id)) : [];
+        session.user.territory = { ls, d, all: [...new Set([...d, ...lsd])] };
+      } else session.user.territory = null;
+    } catch { session.user.territory = null; }
+  }
   return session.user;
 }
 

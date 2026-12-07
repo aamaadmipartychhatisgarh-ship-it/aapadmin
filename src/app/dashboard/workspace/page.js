@@ -240,6 +240,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   // assembly). Block/Ward is a free-text field, not a cascade.
   const [editLokSabhas, setEditLokSabhas] = useState([]);
   const [editAssemblies, setEditAssemblies] = useState([]);
+  // Block dropdown: ONLY the Blocks of the selected Assembly (Master Data → Assembly-wise Blocks). null = loading.
+  const [editBlocks, setEditBlocks] = useState([]);
 
   useEffect(() => {
     // Apply this caller's standing assignment rules (reclaim stale + top up to
@@ -299,6 +301,17 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     if (!edit.district_id) { setEditAssemblies([]); return; }
     fetch(`/api/locations?parent_id=${edit.district_id}`).then((r) => r.json()).then((d) => setEditAssemblies(d.locations || []));
   }, [edit.district_id]);
+  // Block options follow the chosen Assembly (re-read whenever the Assembly changes; never another Assembly's blocks).
+  useEffect(() => {
+    if (!edit.assembly_id) { setEditBlocks([]); return undefined; }
+    let alive = true;
+    setEditBlocks(null);
+    fetch(`/api/assemblies/${edit.assembly_id}/blocks`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { blocks: [] }))
+      .then((d) => { if (alive) setEditBlocks((d.blocks || []).filter((b) => b.status !== "inactive")); })
+      .catch(() => { if (alive) setEditBlocks([]); });
+    return () => { alive = false; };
+  }, [edit.assembly_id]);
 
   // Restore active lock if the user reloaded mid-call
   useEffect(() => {
@@ -412,8 +425,10 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     if (qCallHistory) params.set("call_history", qCallHistory);
     const qs = params.toString();
     const r = await fetch(`/api/workspace/queue${qs ? `?${qs}` : ""}`);
-    if (r.ok) setQueue(await r.json());
+    let data = null;
+    if (r.ok) { data = await r.json(); setQueue(data); }
     if (!silent) setLoading(false);
+    return data;
   }
 
   // Auto-refresh the queue so newly (re)assigned calls surface on their own —
@@ -526,6 +541,14 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     };
   }
 
+  // FOLLOW-UP RUN: a call opened from the Follow-up section (a worked card in the queue, or the Follow-up Calls list) is
+  // part of a follow-up run - after it is saved the NEXT pending follow-up opens by itself (never a fresh call), until
+  // none is left. fuRun = { src: "due" | "scheduled", ids: [the list order when it was opened], done: Set } | null.
+  const fuRunRef = useRef(null);
+  const startFollowUpRun = (src, ids) => {
+    const prev = fuRunRef.current;
+    fuRunRef.current = { src, ids: (ids || []).map(Number), done: prev && prev.src === src ? prev.done : new Set() };
+  };
   const lastClaimMsg = useRef("");
   const claimingRef = useRef(false);
   const claimBrokeRef = useRef(false); // the last claim FAILED (network / wrong contact) - as opposed to "nothing available"
@@ -584,6 +607,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   // edit no longer shows "missing details/error": the record is always loaded
   // from the database by id, not gated behind claimability.
   async function openContactForEdit(cid) {
+    fuRunRef.current = null;
     const claimed = await claim(cid);
     if (claimed) return;
     try {
@@ -750,9 +774,38 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         }
       }
       // Reset the active state, then immediately auto-claim the next contact.
+      const savedId = Number(active.id);
       setActive(null);
       setForm(initialForm());
       setElapsed(0);
+      // A follow-up run continues with the next PENDING follow-up of the same list (never a fresh call, never the one just
+      // saved); when none is left the caller is told so and nothing else opens.
+      const run = fuRunRef.current;
+      if (run) {
+        run.done.add(savedId);
+        const q = await loadQueue({ silent: true });
+        let candidates;
+        if (run.src === "due") {
+          // The due Follow-up / Recall section, in its order (as refreshed now).
+          candidates = (q?.assigned || []).filter((c) => c.is_worked).map((c) => Number(c.id));
+        } else {
+          // The Follow-up Calls list as it was shown: the ones after the saved call first, then any earlier one still pending.
+          const pending = new Set((q?.scheduled || []).map((c) => Number(c.id)));
+          const at = run.ids.indexOf(savedId);
+          const order = at >= 0 ? [...run.ids.slice(at + 1), ...run.ids.slice(0, at)] : run.ids;
+          candidates = order.filter((id) => pending.has(id));
+        }
+        candidates = candidates.filter((id) => !run.done.has(id));
+        for (const id of candidates) {
+          if (await claim(id)) { setMessage(`Saved (${savedDuration}s).${followMsg} Next follow-up call opened.`); return; }
+          if (claimBrokeRef.current) break;
+          run.done.add(id);   // not claimable right now (held by someone else / no longer pending) - try the next one
+        }
+        fuRunRef.current = null;
+        setError("");
+        setMessage(`Saved (${savedDuration}s).${followMsg} No more pending follow-up calls — all follow-ups are done. Use Start Next Call for new contacts.`);
+        return;
+      }
       const claimed = await claim();
       if (claimed) {
         setMessage(`Saved (${savedDuration}s).${followMsg} Next contact ready.`);
@@ -779,6 +832,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
 
   function next() {
     setMessage("");
+    fuRunRef.current = null;   // Start Next Call = the normal queue order
     claim();
   }
 
@@ -1097,7 +1151,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                   <li key={c.id}>
                     <button
                       disabled={!!active || claiming}
-                      onClick={() => claim(c.id)}
+                      onClick={() => { if (c.is_worked) startFollowUpRun("due", followup.map((x) => x.id)); else fuRunRef.current = null; claim(c.id); }}
+                      data-testid={`queue-card-${c.id}`} data-followup={c.is_worked ? "1" : "0"}
                       className={`w-full text-left p-3 rounded-lg border disabled:opacity-60 flex items-center gap-2 ${c.is_daily ? "bg-amber-50 border-amber-300 hover:bg-amber-100" : "border-gray-100 hover:bg-blue-50 disabled:hover:bg-white"}`}
                     >
                       <Avatar name={c.person_name} src={c.photo_url} size={36} className="bg-[#164FA3]/10" textClassName="text-[#164FA3]" />
@@ -1181,14 +1236,14 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
 
         {/* The contacts this user added — each already in the Contact List, with an Edit link. */}
         <MySubmittedContacts refreshKey={submissionsKey} />
-        <FollowUpCalls scheduled={queue.scheduled || []} disabled={!!active || claiming} onOpen={(id) => claim(id)} />
+        <FollowUpCalls scheduled={queue.scheduled || []} disabled={!!active || claiming} onOpen={(id, ids) => { startFollowUpRun("scheduled", ids); claim(id); }} />
 
         <ProgressPanel refreshKey={progressKey} />
       </div>
 
       {/* RIGHT: active call */}
       <div className="lg:col-span-2 space-y-4">
-        {message && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl p-3 flex items-center gap-2"><CheckCircle2 size={18} />{message}</div>}
+        {message && <div data-testid="ws-message" className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl p-3 flex items-center gap-2"><CheckCircle2 size={18} />{message}</div>}
         {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3">{error}</div>}
 
         {active && (
@@ -1225,7 +1280,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                       Calling
                       {history.length > 0 && <span className="bg-[#FCB712] text-[#164FA3] text-[10px] font-bold px-2 py-0.5 rounded-full">RETRY ×{history.length}</span>}
                     </div>
-                    <h2 className="text-3xl font-bold">{active.person_name}</h2>
+                    <h2 className="text-3xl font-bold" data-testid="ws-active-name" data-id={active.id}>{active.person_name}</h2>
                     {active.designation_id && (
                       <div className="text-sm font-semibold text-[#FCB712] mt-1">
                         {designations.find((d) => String(d.id) === String(active.designation_id))?.name || ""}
@@ -1322,7 +1377,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                         <label className="block text-[11px] uppercase tracking-wide text-blue-200 mb-1">Assembly</label>
                         <select
                           value={edit.assembly_id || ""}
-                          onChange={(e) => setEdit({ ...edit, assembly_id: e.target.value })}
+                          onChange={(e) => setEdit({ ...edit, assembly_id: e.target.value, ward_name: "" })}
+                          data-testid="edit-assembly"
                           disabled={!edit.district_id}
                           className={editSelectCls}
                         >
@@ -1331,14 +1387,28 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[11px] uppercase tracking-wide text-blue-200 mb-1">Block (Ward)</label>
-                        <input
-                          type="text"
-                          value={edit.ward_name}
-                          onChange={(e) => setEdit({ ...edit, ward_name: e.target.value })}
-                          placeholder="Type block / ward name"
-                          className="w-full bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-white placeholder-blue-200 text-sm outline-none focus:bg-white/20"
-                        />
+                        <label className="block text-[11px] uppercase tracking-wide text-blue-200 mb-1">Block</label>
+                        {/* Appears once an Assembly is chosen and lists ONLY that Assembly's Blocks. A block name saved earlier that is
+                            not in the master list stays selectable (marked) so it is never lost by just opening the form. */}
+                        {edit.assembly_id ? (
+                          <select
+                            value={edit.ward_name || ""}
+                            onChange={(e) => setEdit({ ...edit, ward_name: e.target.value })}
+                            disabled={editBlocks === null}
+                            data-testid="edit-block"
+                            className={editSelectCls}
+                          >
+                            <option className="text-gray-900" value="">{editBlocks === null ? "Loading blocks…" : editBlocks.length ? "Select block" : "No blocks for this assembly"}</option>
+                            {(editBlocks || []).map((b) => (
+                              <option key={b.id} value={b.name_en} className="text-gray-900">{b.name_en}{b.name_hi ? ` (${b.name_hi})` : ""}</option>
+                            ))}
+                            {edit.ward_name && editBlocks && !editBlocks.some((b) => String(b.name_en).toLowerCase() === String(edit.ward_name).toLowerCase()) && (
+                              <option value={edit.ward_name} className="text-gray-900">{edit.ward_name} (saved earlier — not in the block list)</option>
+                            )}
+                          </select>
+                        ) : (
+                          <div className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-blue-200 text-sm" data-testid="edit-block-hint">Select an Assembly first</div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1350,7 +1420,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                     <button onClick={release} className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2">
                       <X size={16} /> Release (no log)
                     </button>
-                    <button onClick={() => setEditing(true)} className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2">
+                    <button onClick={() => setEditing(true)} data-testid="ws-edit" className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2">
                       <Pencil size={16} /> Edit details
                     </button>
                     <button onClick={() => setShowComplaint(true)} className="bg-[#FCB712] text-[#164FA3] font-bold px-4 py-2 rounded-lg text-sm flex items-center gap-2">
@@ -1537,6 +1607,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                               ...(keepFu ? {} : { is_follow_up_required: false, follow_up_date: "", follow_up_time: "" }) });
                           }}
                           className={inputCls}
+                          data-testid="ws-status"
                         >
                           <option value="">Select…</option>
                           {statuses.filter((s) => isMember ? !MEMBER_HIDDEN_STATUSES.includes(s.name) : !MEMBER_ONLY_STATUSES.includes(s.name)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -1633,7 +1704,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
               </div>
 
               <div className="mt-6 flex gap-3 justify-end">
-                <button onClick={submit} disabled={submitting} className="bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl">
+                <button onClick={submit} disabled={submitting} data-testid="ws-save" className="bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl">
                   {submitting ? "Saving…" : "Save & Next"}
                 </button>
               </div>
@@ -1748,7 +1819,8 @@ function FollowUpCalls({ scheduled, disabled, onOpen }) {
             <li key={c.id}>
               <button
                 disabled={disabled}
-                onClick={() => onOpen(c.id)}
+                onClick={() => onOpen(c.id, list.slice(0, 50).map((x) => x.id))}
+                data-testid={`fu-call-${c.id}`}
                 title="Call back now — reopens this contact so you can log the call and update the reminder"
                 className="w-full text-left p-3 rounded-lg border border-gray-100 hover:bg-blue-50 disabled:opacity-60 disabled:hover:bg-white"
               >

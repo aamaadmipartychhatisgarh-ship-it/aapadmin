@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { normalizeRole, ROLES, roleLabel } from "@/lib/permissions";
 import { query } from "@/lib/db";
+import { ensureTerritoryColumns, parseIds, namesFor } from "@/lib/userTerritory";
 
 // Returns the current user's scope as a human label, e.g.
 //   { level: "zone", name: "Raipur", role: "zone_admin", roleLabel: "Zone Admin" }
@@ -29,7 +30,22 @@ export async function GET() {
       name = r?.name || "(unset assembly)";
     }
 
-    return NextResponse.json({ level, name, id, role, roleLabel: roleLabel(role) });
+    // Everything assigned in User Management (for the profile's "Assigned area").
+    let assigned = null;
+    try {
+      await ensureTerritoryColumns();
+      const [r] = await query("SELECT scope_zone_id, scope_lok_sabha_id, home_district_id, scope_lok_sabha_ids, scope_district_ids FROM users WHERE id = ?", [u.id]);
+      if (r) {
+        const ls = parseIds(r.scope_lok_sabha_ids).length ? parseIds(r.scope_lok_sabha_ids) : parseIds(r.scope_lok_sabha_id);
+        const d = parseIds(r.scope_district_ids).length ? parseIds(r.scope_district_ids) : parseIds(r.home_district_id);
+        const z = parseIds(r.scope_zone_id);
+        const names = await namesFor([...ls, ...d, ...z]);
+        const nm = (ids) => ids.map((x) => names.get(x)).filter(Boolean);
+        assigned = { whole_state: role === ROLES.SUPER_ADMIN || role === ROLES.STATE_ADMIN, zones: nm(z), lok_sabhas: nm(ls), districts: nm(d) };
+      }
+    } catch (e) { console.error("me/scope assigned:", e?.message || e); }
+
+    return NextResponse.json({ level, name, id, role, roleLabel: roleLabel(role), assigned });
   } catch (err) {
     console.error("me/scope error:", err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

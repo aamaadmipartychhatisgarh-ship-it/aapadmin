@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { ensureLetterTables, letterSession, docTitle, readLetterBody } from "@/lib/letters";
+import { saveLetterWithRegister } from "@/lib/letterRegister";
 import { normalizeDocument } from "@/lib/letterTemplates";
 
 export const dynamic = "force-dynamic";
@@ -18,16 +19,15 @@ export async function GET() {
   return NextResponse.json({ docs }, { headers: NO_STORE });
 }
 
-// POST /api/letters { doc } — save a new document.
+// POST /api/letters { doc } — save a new document (and add it to the Announcement Register). The reference number is
+// checked: never the same as another announcement's.
 export async function POST(req) {
   const session = await letterSession();
   if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
   const { body, error, status } = await readLetterBody(req);
   if (error) return NextResponse.json({ message: error }, { status });
   const doc = normalizeDocument(body?.doc);
-  await ensureLetterTables();
-  const r = await query(
-    "INSERT INTO letter_docs (title, template, data, created_by_user_id, updated_by_user_id) VALUES (?, ?, ?, ?, ?)",
-    [docTitle(doc), String(doc.template || "custom").slice(0, 40), JSON.stringify(doc), session.user.id, session.user.id]);
-  return NextResponse.json({ id: r.insertId, message: "Saved." }, { status: 201 });
+  const r = await saveLetterWithRegister({ doc, title: docTitle, template: String(doc.template || "custom").slice(0, 40), userId: session.user.id });
+  if (r.error) return NextResponse.json({ message: r.error }, { status: r.status });
+  return NextResponse.json({ id: r.id, ref_no: r.ref_no, renumbered: r.renumbered, message: "Saved." }, { status: 201 });
 }

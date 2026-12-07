@@ -161,11 +161,12 @@ export default function ContactsModule({ session, mode }) {
   // Active count-card filter: "" | "has_address" | "has_photo". Clicking the
   // Address / Photo Update count card filters the list to EXACTLY the records
   // that card counts (same backend flag), so the count and the list always match.
-  // Photo / Address checkboxes (Search & Filters) — both TICKED by default. Ticked = only contacts WITH an address / an uploaded
-  // photo; unticked = only contacts WITHOUT one. Independent: both ticked = contacts with both. (Not applied in the Wrong # /
-  // Duplicates clean-up views.)
-  const [hasAddressF, setHasAddressF] = useState(true);
-  const [hasPhotoF, setHasPhotoF] = useState(true);
+  // Photo / No Photo / Address / No Address checkboxes (Search & Filters). NONE ticked by default = ALL contacts. Each pair is
+  // opposite (ticking Photo unticks No Photo and vice versa; the same for Address / No Address); the two pairs work alone or
+  // together. Values: "" = not applied, "1" = only WITH, "0" = only WITHOUT. (Not applied in the Wrong # / Duplicates views.)
+  const [hasAddressF, setHasAddressF] = useState("");
+  const [hasPhotoF, setHasPhotoF] = useState("");
+  const mediaParams = () => ({ ...(hasAddressF ? { has_address: hasAddressF } : {}), ...(hasPhotoF ? { has_photo: hasPhotoF } : {}) });
   // Initialise from a ?filter= deep-link (e.g. sidebar "Wrong Numbers") on the
   // very first render, so every load uses the right filter and none race in as
   // the default. This component only mounts client-side, so reading the URL
@@ -429,7 +430,7 @@ export default function ContactsModule({ session, mode }) {
             designation_ids: designationIds.length ? designationQueryIds.join(",") : undefined,
             search: search || undefined,
             // Photo / Address checkboxes — the same rule as the list.
-            ...(filter !== "duplicates" && filter !== "wrong" ? { has_address: hasAddressF ? "1" : "0", has_photo: hasPhotoF ? "1" : "0" } : {}),
+            ...(filter !== "duplicates" && filter !== "wrong" ? mediaParams() : {}),
           }),
         }),
       });
@@ -512,7 +513,7 @@ export default function ContactsModule({ session, mode }) {
   useEffect(() => {
     // Locked only when a CONFIGURED supervisor sits below the zone level. An
     // unconfigured supervisor (territory === null) cascades freely, like admin.
-    if (cfg.territoryScoped && territory && territory.level !== "zone") return;
+    if (cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi") return;
     const url = zoneId ? `/api/locations?parent_id=${zoneId}` : "/api/locations?type=lok_sabha";
     fetch(url).then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
     if (!cfg.territoryScoped) { setLokSabhaId(""); setDistrictId(""); setAssemblyIds([]); }
@@ -522,11 +523,13 @@ export default function ContactsModule({ session, mode }) {
     // Skip only for a CONFIGURED supervisor whose anchor locks the district
     // (district/assembly level). Zone-level and unconfigured both cascade.
     if (cfg.territoryScoped && territory) {
-      if (territory.level !== "zone" && territory.level !== "district") return;
+      if (territory.level !== "zone" && territory.level !== "multi" && territory.level !== "district") return;
       if (territory.level === "district") return; // district is the fixed anchor, no cascade needed
     }
     const url = lokSabhaId ? `/api/locations?parent_id=${lokSabhaId}` : "/api/locations?type=district";
-    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district")));
+    // Several assigned districts (multi): only those districts are offered.
+    const own = territory?.level === "multi" ? new Set((territory.districts || []).map((x) => String(x.id))) : null;
+    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))))));
     if (!cfg.territoryScoped) setDistrictId("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lokSabhaId, territory]);
@@ -556,7 +559,7 @@ export default function ContactsModule({ session, mode }) {
   const addedActive = addedMode === "single" ? !!addedOn : !!(addedFrom || addedTo);
   // Any search / filter applied → a dot on the Search icon (the panel itself may be closed).
   const filtersApplied = !!(search.trim() || zoneId || lokSabhaId || districtId || assemblyIds.length || designationIds.length
-    || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || !hasAddressF || !hasPhotoF || (filter && filter !== "all"));
+    || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || !!hasAddressF || !!hasPhotoF || (filter && filter !== "all"));
   const clearAdded = () => { setAddedOn(""); setAddedFrom(""); setAddedTo(""); };
   const fmtDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const addedLabel = addedMode === "single" ? (addedOn ? `on ${fmtDay(addedOn)}` : "") : addedFrom && addedTo ? (addedFrom === addedTo ? `on ${fmtDay(addedFrom)}` : `from ${fmtDay(addedFrom)} to ${fmtDay(addedTo)}`) : addedFrom ? `since ${fmtDay(addedFrom)}` : addedTo ? `up to ${fmtDay(addedTo)}` : "";
@@ -587,8 +590,7 @@ export default function ContactsModule({ session, mode }) {
     // Count-card filter — the SAME flag the card's count is computed from, so the
     // filtered list matches the card total exactly (record-for-record).
     if (filter !== "duplicates" && filter !== "wrong") {
-      params.set("has_address", hasAddressF ? "1" : "0");
-      params.set("has_photo", hasPhotoF ? "1" : "0");
+      for (const [k, v] of Object.entries(mediaParams())) params.set(k, v);
     }
     // Active server-side sort (also carried into exports so file order == screen).
     if (sortKey) { params.set("sort", sortKey); params.set("dir", sortDir); }
@@ -952,18 +954,18 @@ export default function ContactsModule({ session, mode }) {
         ].map((s) => {
           // Total Contacts = back to the default view (both checkboxes ticked); the Address / Photo cards only show their counts —
           // the Photo / Address checkboxes in Search & Filters do the filtering.
-          const isActive = s.flag === "" && hasAddressF && hasPhotoF;
+          const isActive = s.flag === "" && !hasAddressF && !hasPhotoF;
           return (
             <button
               key={s.label}
               type="button"
               onClick={() => {
                 if (s.flag) return;          // Address / Photo cards: counts only
-                setHasAddressF(true); setHasPhotoF(true);
+                setHasAddressF(""); setHasPhotoF("");
               }}
               aria-pressed={isActive}
               data-testid={s.flag === "membership" ? "contacts-membership-card" : undefined}
-              title={s.flag === "membership" ? "All contacts (worker membership) — not affected by the Photo / Address filters" : s.flag ? `Contacts with ${s.flag === "has_photo" ? "an uploaded photo" : "an address"}` : "Reset the Photo / Address filters (both ticked)"}
+              title={s.flag === "membership" ? "All contacts (worker membership) — not affected by the Photo / Address filters" : s.flag ? `Contacts with ${s.flag === "has_photo" ? "an uploaded photo" : "an address"}` : "Show all contacts (clear the Photo / Address filters)"}
               className={`text-left bg-white rounded-2xl border shadow-sm px-4 py-3 flex items-center gap-3 transition-colors ${isActive ? "border-[#164FA3] ring-1 ring-[#164FA3]/30 bg-[#164FA3]/5" : "border-gray-200 hover:bg-gray-50"}`}
             >
               <span className={`w-9 h-9 rounded-lg bg-gray-50 border border-gray-100 flex items-center justify-center ${s.tint}`}><s.Icon size={18} /></span>
@@ -1007,17 +1009,18 @@ export default function ContactsModule({ session, mode }) {
       <div className="flex items-center gap-3 flex-wrap">
         <Search size={18} className="text-gray-400 ml-2" />
         <input type="text" placeholder="Search by name or phone" value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1 min-w-[180px] outline-none text-sm py-2" />
-        {/* Address / Photo — independent, ticked by default. Ticked = only WITH, unticked = only WITHOUT; both ticked = records with both. */}
-        <label className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${hasAddressF ? "border-emerald-500 bg-emerald-50 text-emerald-700" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
-          <input type="checkbox" checked={hasAddressF} onChange={(e) => setHasAddressF(e.target.checked)} data-testid="filter-has-address" className="accent-emerald-600"
-            title={hasAddressF ? "Showing contacts WITH an address — untick to show those without" : "Showing contacts WITHOUT an address — tick to show those with"} />
-          <MapPin size={14} /> {hasAddressF ? "Address" : "No address"}
-        </label>
-        <label className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${hasPhotoF ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
-          <input type="checkbox" checked={hasPhotoF} onChange={(e) => setHasPhotoF(e.target.checked)} data-testid="filter-has-photo" className="accent-amber-600"
-            title={hasPhotoF ? "Showing contacts WITH a photo — untick to show those without" : "Showing contacts WITHOUT a photo — tick to show those with"} />
-          <Camera size={14} /> {hasPhotoF ? "Photo" : "No photo"}
-        </label>
+        {/* Photo / No Photo / Address / No Address — none ticked = all contacts. Each pair is opposite; the pairs combine. */}
+        {[
+          ["photo", "1", "Photo", Camera, hasPhotoF, setHasPhotoF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts whose photo has been uploaded"],
+          ["no-photo", "0", "No Photo", Camera, hasPhotoF, setHasPhotoF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts without a photo"],
+          ["address", "1", "Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts whose address is available"],
+          ["no-address", "0", "No Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts without an address"],
+        ].map(([key, val, label, Icon, cur, setter, onCls, accent, title]) => (
+          <label key={key} title={title} className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${cur === val ? onCls : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+            <input type="checkbox" checked={cur === val} onChange={(e) => setter(e.target.checked ? val : "")} data-testid={`filter-${key}`} className={accent} />
+            <Icon size={14} /> {label}
+          </label>
+        ))}
         <select value={zoneId} disabled={cfg.territoryScoped && !!territory?.zone} onChange={(e) => setZoneId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
           {cfg.territoryScoped && territory?.zone ? (
             <option value={territory.zone.id}>{territory.zone.name}</option>
@@ -1028,16 +1031,16 @@ export default function ContactsModule({ session, mode }) {
             </>
           )}
         </select>
-        <select value={lokSabhaId} disabled={cfg.territoryScoped && territory && territory.level !== "zone"} onChange={(e) => setLokSabhaId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
-          {!cfg.territoryScoped || !territory || territory.level === "zone" ? (
+        <select value={lokSabhaId} disabled={cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi"} onChange={(e) => setLokSabhaId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
+          {!cfg.territoryScoped || !territory || (territory.level === "zone" || territory.level === "multi") ? (
             <>
               <option value="">All Lok Sabhas</option>
               {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </>
           ) : territory?.lok_sabha ? <option value={territory.lok_sabha.id}>{territory.lok_sabha.name}</option> : <option value="">—</option>}
         </select>
-        <select value={districtId} disabled={cfg.territoryScoped && territory && territory.level !== "zone"} onChange={(e) => setDistrictId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
-          {!cfg.territoryScoped || !territory || territory.level === "zone" ? (
+        <select value={districtId} disabled={cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi"} onChange={(e) => setDistrictId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
+          {!cfg.territoryScoped || !territory || (territory.level === "zone" || territory.level === "multi") ? (
             <>
               <option value="">All districts</option>
               {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -1855,7 +1858,9 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
   useEffect(() => {
     if (!canEditGeo) return;
     const url = form.lok_sabha_id ? `/api/locations?parent_id=${form.lok_sabha_id}` : "/api/locations?type=district";
-    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district")));
+    // Several assigned districts (multi): only those districts are offered.
+    const own = territory?.level === "multi" ? new Set((territory.districts || []).map((x) => String(x.id))) : null;
+    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))))));
   }, [canEditGeo, form.lok_sabha_id]);
   useEffect(() => {
     if (!canEditGeo || !form.district_id) { setAssemblies([]); return; }
@@ -2022,7 +2027,7 @@ function ChevronRightIcon() { return <svg width="16" height="16" viewBox="0 0 24
 // ward_id, designation_id, wing } of the vacant post, so only the person's own details need typing.
 export function AddContactModal({ addUrl, territory = null, territoryLabel = "", scopedDistricts = null, notice = "", onClose, onSaved, preset = null }) {
   const districtLocked = !!(territory && territory.district); // district/assembly anchor → fixed
-  const zoneLevel = !!(territory && territory.level === "zone"); // may pick a district in-zone
+  const zoneLevel = !!(territory && (territory.level === "zone" || territory.level === "multi")); // may pick a district in-zone
   const [form, setForm] = useState({
     person_name: "", phone_number: "", address: "", remarks: "",
     designation_rows: [{ designation_id: preset?.designation_id ? String(preset.designation_id) : "", wing: preset?.wing || "" }], photo_url: "",
@@ -2086,7 +2091,9 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
   useEffect(() => {
     if (!adminGeo) return;
     const url = form.lok_sabha_id ? `/api/locations?parent_id=${form.lok_sabha_id}` : "/api/locations?type=district";
-    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district")));
+    // Several assigned districts (multi): only those districts are offered.
+    const own = territory?.level === "multi" ? new Set((territory.districts || []).map((x) => String(x.id))) : null;
+    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))))));
   }, [adminGeo, form.lok_sabha_id]);
   // Assembly follows the district (admin AND supervisor).
   useEffect(() => {

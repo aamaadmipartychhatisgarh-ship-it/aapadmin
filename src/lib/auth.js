@@ -3,6 +3,11 @@ import { query } from "@/lib/db";
 import bcrypt from "bcryptjs";
 import { ensureWorkerDefaultPasswords } from "@/lib/workerCredentials";
 import { isOversight, isAdmin as isAdminRole, OVERSIGHT_ROLES } from "@/lib/permissions";
+import { loadScopeRow } from "@/lib/userTerritory";
+
+// A user's assigned area (Zone / Lok Sabhas / Districts / Assembly) is re-read from the database at most this often, so a
+// change made in User Management applies within a minute — without signing out.
+const SCOPE_REFRESH_MS = 60 * 1000;
 
 export const authOptions = {
   providers: [
@@ -75,6 +80,21 @@ export const authOptions = {
       if (trigger === "update" && session && "photo_url" in session) {
         token.photo_url = session.photo_url;
       }
+      if (token.id && (user || !token.scope_at || Date.now() - token.scope_at > SCOPE_REFRESH_MS)) {
+        try {
+          const sc = await loadScopeRow(token.id);
+          if (sc) {
+            token.home_district_id = sc.home_district_id;
+            token.scope_zone_id = sc.scope_zone_id;
+            token.scope_lok_sabha_id = sc.scope_lok_sabha_id;
+            token.scope_assembly_id = sc.scope_assembly_id;
+            token.territory = sc.territory;
+          }
+          token.scope_at = Date.now();
+        } catch (e) {
+          console.error("[auth] scope refresh failed:", e?.message || e);   // keep the last known scope
+        }
+      }
       return token;
     },
     async session({ session, token }) {
@@ -87,6 +107,7 @@ export const authOptions = {
         session.user.scope_zone_id = token.scope_zone_id ?? null;
         session.user.scope_lok_sabha_id = token.scope_lok_sabha_id ?? null;
         session.user.scope_assembly_id = token.scope_assembly_id ?? null;
+        session.user.territory = token.territory ?? null;   // { ls, d, all } — assigned Lok Sabhas / Districts, or null
       }
       return session;
     }

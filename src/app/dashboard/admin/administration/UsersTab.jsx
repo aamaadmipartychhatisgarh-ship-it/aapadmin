@@ -1,9 +1,56 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { ShieldAlert, Zap, Pencil, Trash2, Loader2 } from "lucide-react";
+import { ShieldAlert, Zap, Pencil, Trash2, Loader2, Search, X } from "lucide-react";
 import PersonDetailModal from "@/components/PersonDetailModal";
 import { isTopAdmin, ASSIGNABLE_ROLES as ALL_ASSIGNABLE_ROLES, roleLabel, normalizeRole } from "@/lib/permissions";
+
+// One or more Lok Sabhas / Districts for a user: a searchable checkbox list with the chosen ones as removable chips.
+function AssignList({ label, options, value, onChange, testId, hint, dark = false }) {
+  const [q, setQ] = useState("");
+  const sel = new Set((value || []).map(String));
+  const shown = q.trim() ? options.filter((o) => o.name.toLowerCase().includes(q.trim().toLowerCase())) : options;
+  const toggle = (id) => {
+    const k = String(id);
+    onChange(sel.has(k) ? (value || []).filter((x) => String(x) !== k) : [...(value || []), id]);
+  };
+  const chosen = (value || []).map((id) => options.find((o) => String(o.id) === String(id))).filter(Boolean);
+  return (
+    <div data-testid={testId}>
+      <div className="flex items-center justify-between mb-1">
+        <label className={`text-xs ${dark ? "text-blue-100" : "text-gray-500"}`}>{label} <span className="text-gray-400">({chosen.length} selected)</span></label>
+        {chosen.length > 0 && <button type="button" onClick={() => onChange([])} className="text-[11px] text-gray-400 hover:text-gray-700 underline">Clear</button>}
+      </div>
+      {chosen.length > 0 && (
+        <div className="flex flex-wrap gap-1 mb-1.5">
+          {chosen.map((o, i) => (
+            <span key={o.id} className="inline-flex items-center gap-1 text-[11px] font-semibold bg-blue-50 text-[#164FA3] border border-blue-100 rounded-full pl-2 pr-1 py-0.5">
+              {o.name}{i === 0 && hint ? <span className="text-[9px] uppercase text-blue-400">{hint}</span> : null}
+              <button type="button" onClick={() => toggle(o.id)} aria-label={`Remove ${o.name}`} className="rounded-full hover:bg-blue-100 p-0.5"><X size={10} /></button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="border border-gray-200 rounded-xl bg-white">
+        <div className="flex items-center gap-1.5 px-2.5 h-8 border-b border-gray-100">
+          <Search size={13} className="text-gray-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${label.toLowerCase()}…`} className="flex-1 text-xs outline-none bg-transparent text-gray-900" />
+        </div>
+        <div className="max-h-32 overflow-y-auto py-1">
+          {shown.length === 0 ? <div className="text-xs text-gray-400 px-2.5 py-1.5">No match</div> : shown.map((o) => (
+            <label key={o.id} className="flex items-center gap-2 px-2.5 py-1 text-xs text-gray-800 hover:bg-gray-50 cursor-pointer">
+              <input type="checkbox" checked={sel.has(String(o.id))} onChange={() => toggle(o.id)} className="accent-[#164FA3]" data-testid={testId ? `${testId}-opt-${o.id}` : undefined} />
+              {o.name}
+            </label>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// "Raipur, Durg" or "—".
+const listText = (names) => (names && names.length ? names.join(", ") : "—");
 
 // Worker accounts are created/managed only in Member Accounts.
 const ASSIGNABLE_ROLES = ALL_ASSIGNABLE_ROLES.filter((r) => r !== "worker");
@@ -14,11 +61,13 @@ export default function UsersTab({ session }) {
   const [users, setUsers] = useState([]);
   const [zones, setZones] = useState([]);
   const [districts, setDistricts] = useState([]);
+  const [lokSabhas, setLokSabhas] = useState([]);
+  const [lsIds, setLsIds] = useState([]);
+  const [districtIds, setDistrictIds] = useState([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("caller");
   const [zoneId, setZoneId] = useState("");
-  const [districtId, setDistrictId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -41,6 +90,7 @@ export default function UsersTab({ session }) {
     fetchUsers();
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
     fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
+    fetch("/api/locations?type=lok_sabha").then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
   }, []);
 
   const fetchUsers = async () => {
@@ -93,7 +143,7 @@ export default function UsersTab({ session }) {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ username, password, role, scope_zone_id: zoneId || null, home_district_id: districtId || null }),
+        body: JSON.stringify({ username, password, role, scope_zone_id: zoneId || null, lok_sabha_ids: lsIds, district_ids: districtIds }),
       });
 
       const data = await res.json();
@@ -104,7 +154,8 @@ export default function UsersTab({ session }) {
         setPassword("");
         setRole("caller");
         setZoneId("");
-        setDistrictId("");
+        setLsIds([]);
+        setDistrictIds([]);
         fetchUsers();
       } else {
         setError(data.message || "Failed to create user");
@@ -168,15 +219,9 @@ export default function UsersTab({ session }) {
               <option value="">— No zone —</option>
               {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </select>
-            <select
-              value={districtId}
-              onChange={(e) => setDistrictId(e.target.value)}
-              className="w-full bg-gray-100 border border-gray-200 h-12 rounded-2xl px-4 text-sm font-medium text-gray-900 focus:ring-2 focus:ring-[#164FA3] outline-none appearance-none"
-            >
-              <option value="">— No district —</option>
-              {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-            <p className="text-[11px] text-gray-400 -mt-2">District sets a Supervisor's or geo-scoped admin's territory — required for Supervisor Contacts to show any data.</p>
+            <AssignList label="Lok Sabha" options={lokSabhas} value={lsIds} onChange={setLsIds} testId="new-user-ls" />
+            <AssignList label="District" options={districts} value={districtIds} onChange={setDistrictIds} testId="new-user-districts" hint="main" />
+            <p className="text-[11px] text-gray-400 -mt-1">Choose one or more Lok Sabhas and Districts. The user can only reach data of these areas (the first District is their main District). Super Admin / State Admin always see the whole state.</p>
             <button type="submit" disabled={loading} className="w-full h-12 bg-[#164FA3] hover:bg-blue-800 text-white font-semibold rounded-2xl transition-all shadow-md mt-2">
               {loading ? "Adding..." : "Add Account"}
             </button>
@@ -230,6 +275,7 @@ export default function UsersTab({ session }) {
                   <th className="pb-3 font-semibold">User</th>
                   <th className="pb-3 font-semibold">Role</th>
                   <th className="pb-3 font-semibold">Zone</th>
+                  <th className="pb-3 font-semibold">Lok Sabha</th>
                   <th className="pb-3 font-semibold">District</th>
                   <th className="pb-3 font-semibold">Joined</th>
                   {canManage && <th className="pb-3 font-semibold text-right">Actions</th>}
@@ -269,16 +315,8 @@ export default function UsersTab({ session }) {
                         {zones.map((z) => <option key={z.id} value={z.id} className="text-gray-900">{z.name}</option>)}
                       </select>
                     </td>
-                    <td className="py-4">
-                      <select
-                        value={u.home_district_id || ""}
-                        onChange={(e) => updateUser(u.id, { home_district_id: e.target.value || null })}
-                        className="bg-white/10 text-white text-xs rounded px-2 py-1 border border-white/20"
-                      >
-                        <option className="text-gray-900" value="">—</option>
-                        {districts.map((d) => <option key={d.id} value={d.id} className="text-gray-900">{d.name}</option>)}
-                      </select>
-                    </td>
+                    <td className="py-4 text-xs text-blue-50 max-w-[160px]" data-testid={`user-ls-${u.id}`}>{listText(u.lok_sabha_names)}</td>
+                    <td className="py-4 text-xs text-blue-50 max-w-[200px]" data-testid={`user-districts-${u.id}`}>{listText(u.district_names)}</td>
                     <td className="py-4 text-blue-100 font-medium">
                       {new Date(u.created_at).toLocaleDateString(undefined, {
                         year: 'numeric',
@@ -302,7 +340,7 @@ export default function UsersTab({ session }) {
                 ))}
                 {users.length === 0 && (
                   <tr>
-                    <td colSpan={canManage ? 6 : 5} className="py-8 text-center text-blue-200 font-medium">
+                    <td colSpan={canManage ? 7 : 6} className="py-8 text-center text-blue-200 font-medium">
                       No users found
                     </td>
                   </tr>
@@ -318,6 +356,7 @@ export default function UsersTab({ session }) {
           user={editing}
           zones={zones}
           districts={districts}
+          lokSabhas={lokSabhas}
           onClose={() => setEditing(null)}
           onSaved={(msg) => { setEditing(null); setSuccess(msg); fetchUsers(); }}
         />
@@ -325,7 +364,8 @@ export default function UsersTab({ session }) {
       {viewingUser && (
         <PersonDetailModal
           type="user"
-          data={{ username: viewingUser.username, role: viewingUser.role, is_active: viewingUser.is_active !== 0 }}
+          data={{ username: viewingUser.username, role: viewingUser.role, is_active: viewingUser.is_active !== 0,
+            zone_name: viewingUser.zone_name || null, lok_sabha_names: viewingUser.lok_sabha_names || [], district_names: viewingUser.district_names || [] }}
           onClose={() => setViewingUser(null)}
         />
       )}
@@ -333,18 +373,23 @@ export default function UsersTab({ session }) {
   );
 }
 
-function EditUserModal({ user, zones, districts, onClose, onSaved }) {
+function EditUserModal({ user, zones, districts, lokSabhas, onClose, onSaved }) {
   const [username, setUsername] = useState(user.username || "");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState(normalizeRole(user.role));
   const [zoneId, setZoneId] = useState(user.scope_zone_id || "");
-  const [districtId, setDistrictId] = useState(user.home_district_id || "");
+  const [lsIds, setLsIds] = useState(user.lok_sabha_ids || []);
+  const [districtIds, setDistrictIds] = useState(user.district_ids || []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   async function save() {
     setSaving(true); setError("");
-    const patch = { username, role, scope_zone_id: zoneId || null, home_district_id: districtId || null };
+    const patch = { username, role, scope_zone_id: zoneId || null };
+    // Lok Sabha / District lists are sent only when changed, so saving a name / role never changes anyone's area.
+    const same = (a, b) => (a || []).map(String).join(",") === (b || []).map(String).join(",");
+    if (!same(lsIds, user.lok_sabha_ids)) patch.lok_sabha_ids = lsIds;
+    if (!same(districtIds, user.district_ids)) patch.district_ids = districtIds;
     if (password) patch.password = password; // only change password if a new one is typed
     const r = await fetch(`/api/users/${user.id}`, {
       method: "PUT",
@@ -359,7 +404,7 @@ function EditUserModal({ user, zones, districts, onClose, onSaved }) {
   const inp = "w-full bg-gray-100 border border-gray-200 h-11 rounded-xl px-3 text-sm font-medium text-gray-900 focus:ring-2 focus:ring-[#164FA3] outline-none";
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-3">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-3 max-h-[92vh] overflow-y-auto" data-testid="edit-user-modal">
         <h2 className="text-xl font-bold text-gray-900">Edit User</h2>
         {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-lg p-2 text-sm">{error}</div>}
         <div>
@@ -383,13 +428,9 @@ function EditUserModal({ user, zones, districts, onClose, onSaved }) {
             {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
           </select>
         </div>
-        <div>
-          <label className="text-xs text-gray-500">District <span className="text-gray-400">(a Supervisor's territory — Contacts shows no data without this)</span></label>
-          <select className={inp + " appearance-none"} value={districtId} onChange={(e) => setDistrictId(e.target.value)}>
-            <option value="">— No district —</option>
-            {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-        </div>
+        <AssignList label="Lok Sabha" options={lokSabhas} value={lsIds} onChange={setLsIds} testId="edit-user-ls" />
+        <AssignList label="District" options={districts} value={districtIds} onChange={setDistrictIds} testId="edit-user-districts" hint="main" />
+        <p className="text-[11px] text-gray-400">The user can only reach data of the chosen Lok Sabhas / Districts (applies within a minute). Zone stays as set above.</p>
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
           <button onClick={save} disabled={saving || !username.trim()} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">

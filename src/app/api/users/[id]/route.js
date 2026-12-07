@@ -5,6 +5,7 @@ import { isTopAdmin } from "@/lib/permissions";
 import { query, getPool } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import bcrypt from "bcryptjs";
+import { saveTerritory } from "@/lib/userTerritory";
 
 export async function PUT(req, { params }) {
   try {
@@ -56,9 +57,19 @@ export async function PUT(req, { params }) {
       vals.push(bcrypt.hashSync(data.password, 10));
     }
 
-    if (sets.length === 0) return NextResponse.json({ message: "No fields to update" }, { status: 400 });
-    vals.push(id);
-    await query(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, vals);
+    const terr = "lok_sabha_ids" in data || "district_ids" in data;
+    if (sets.length === 0 && !terr) return NextResponse.json({ message: "No fields to update" }, { status: 400 });
+    if (sets.length) {
+      vals.push(id);
+      await query(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, vals);
+    }
+    // One or more Lok Sabhas / Districts — saved after the plain columns so the District list decides the user's District.
+    if (terr) {
+      await saveTerritory(Number(id), {
+        lok_sabha_ids: "lok_sabha_ids" in data ? data.lok_sabha_ids : undefined,
+        district_ids: "district_ids" in data ? data.district_ids : undefined,
+      });
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("users PUT error:", err);

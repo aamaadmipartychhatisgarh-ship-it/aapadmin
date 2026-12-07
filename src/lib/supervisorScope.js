@@ -18,8 +18,19 @@
 // carries only district_id, so `c.zone_id = <zone>` matched nothing. Resolving
 // the zone down to its districts fixes it. Precedence: assembly > district >
 // zone (most specific wins).
+// Assigned Lok Sabhas / Districts (User Management) widen a supervisor's area to EXACTLY those districts (plus their own
+// District): district ids, or null when none are assigned.
+function assignedDistricts(user) {
+  const t = user?.territory;
+  if (!t || (!t.ls?.length && !t.d?.length)) return null;
+  return [...new Set([...(user.home_district_id ? [Number(user.home_district_id)] : []), ...(t.all || []).map(Number)])].filter((n) => n > 0);
+}
+const ph = (ids) => ids.map(() => "?").join(",");
+
 export function supervisorScopeFilter(user, alias = "") {
   const tag = alias ? `${alias}.` : "";
+  const many = assignedDistricts(user);
+  if (many) return many.length ? { where: `AND ${tag}district_id IN (${ph(many)})`, params: many } : { where: "AND 1 = 0", params: [] };
   if (user?.scope_assembly_id) {
     // Contacts have no reliable assembly_id, so an assembly supervisor is
     // scoped to that assembly's parent district (the finest grain the data
@@ -58,6 +69,8 @@ export function supervisorScopeFilter(user, alias = "") {
 // matches on that, same hierarchy-descent approach scopeFilterSync uses.
 export function supervisorCallerScopeFilter(user, alias = "") {
   const tag = alias ? `${alias}.` : "";
+  const many = assignedDistricts(user);
+  if (many) return many.length ? { where: `AND ${tag}home_district_id IN (${ph(many)})`, params: many } : { where: "AND 1 = 0", params: [] };
   if (user?.scope_assembly_id) {
     return {
       where: `AND ${tag}home_district_id = (SELECT parent_id FROM locations WHERE id = ?)`,
@@ -86,7 +99,7 @@ export function supervisorCallerScopeFilter(user, alias = "") {
 // UI so an unconfigured supervisor gets a clear "ask your admin to set your
 // territory" message instead of a silently-empty page.
 export function supervisorHasScope(user) {
-  return !!(user?.scope_assembly_id || user?.home_district_id || user?.scope_zone_id);
+  return !!(user?.scope_assembly_id || user?.home_district_id || user?.scope_zone_id || user?.territory?.ls?.length || user?.territory?.d?.length);
 }
 
 // Resolve the supervisor's territory into human-readable names for the page
@@ -94,6 +107,14 @@ export function supervisorHasScope(user) {
 // Returns null if no scope is configured.
 export async function supervisorTerritory(user, query) {
   if (!supervisorHasScope(user)) return null;
+
+  // Several assigned districts / Lok Sabhas → nothing is pre-locked (the supervisor picks among them); the server filter
+  // above keeps them inside their districts.
+  const many = assignedDistricts(user);
+  if (many && many.length > 1) {
+    const rows = await query(`SELECT id, name FROM locations WHERE id IN (${ph(many)}) ORDER BY name`, many);
+    return { level: "multi", zone: null, lok_sabha: null, district: null, assembly: null, districts: rows.map((r) => ({ id: r.id, name: r.name })) };
+  }
 
   if (user.scope_assembly_id) {
     const rows = await query(

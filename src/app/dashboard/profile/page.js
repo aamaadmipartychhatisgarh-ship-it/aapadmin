@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { Loader2, UserRound, Check } from "lucide-react";
+import { Loader2, UserRound, Check, MapPin } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import ProfilePhoto from "@/components/ProfilePhoto";
 import { roleLabel } from "@/lib/permissions";
@@ -87,7 +87,36 @@ function Body({ session, update }) {
         </p>
       </div>
 
+      <AssignedArea />
       <MemberDetails />
+    </div>
+  );
+}
+
+// The areas this account is assigned (User Management): Zone, Lok Sabha(s), District(s). The user reaches only these areas'
+// data (Super Admin / State Admin: the whole state).
+function AssignedArea() {
+  const [a, setA] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/me/scope", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => { if (alive) setA(d?.assigned || null); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  if (!a) return null;
+  const rows = [["Zone", a.zones], ["Lok Sabha", a.lok_sabhas], ["District", a.districts]];
+  return (
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6" data-testid="profile-assigned-area">
+      <h3 className="font-bold text-gray-900 flex items-center gap-2 mb-3"><MapPin size={16} className="text-[#164FA3]" /> Assigned area</h3>
+      {a.whole_state ? <p className="text-sm text-gray-600">Whole state (all Zones, Lok Sabhas and Districts).</p> : (
+        <dl className="grid grid-cols-[110px_1fr] gap-y-2 text-sm">
+          {rows.map(([label, list]) => (
+            <div key={label} className="contents">
+              <dt className="text-gray-500">{label}</dt>
+              <dd className="text-gray-900 font-medium" data-testid={`assigned-${label.toLowerCase().replace(/ /g, "-")}`}>{list?.length ? list.join(", ") : "—"}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   );
 }

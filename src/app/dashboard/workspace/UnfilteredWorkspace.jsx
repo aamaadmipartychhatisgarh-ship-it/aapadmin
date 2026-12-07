@@ -3,6 +3,7 @@
 import { PHONE_PICKED_OPTIONS, NOT_ACTIVE_REASONS, UNFILTERED_FOLLOWUP_STATUSES, UNFILTERED_HIDDEN_STATUSES, UNFILTERED_FINAL_STATUSES, phonePickedLabel } from "@/lib/unfilteredPhonePicked";
 import { UNFILTERED_WRONG_REASONS, unfilteredWrongReasonLabel } from "@/lib/unfilteredWrongReasons";
 import { useCallback, useEffect, useRef, useState } from "react";
+import AssemblyBlockSelect from "@/components/AssemblyBlockSelect";
 import { useRouter } from "next/navigation";
 import { Play, Square, ListChecks, Users, Loader2, CheckCircle2, History, ChevronRight, Pencil, X, Search } from "lucide-react";
 import CallActionIcons from "@/components/CallActionIcons";
@@ -203,6 +204,7 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
     return () => clearInterval(timerRef.current);
   }, [active]);
 
+  const fuRunRef = useRef(null);   // { done: Set } while working through the Follow-ups list
   function start(call, { keepMessage = false } = {}) {
     if (!call) return;
     if (!keepMessage) setMessage("");
@@ -256,6 +258,23 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
         return;
       }
       setActive(null);
+      // Follow-up run: open the next pending follow-up (same Follow-ups list and date filter), never the one just saved.
+      if (fuRunRef.current) {
+        const run = fuRunRef.current;
+        run.done.add(savedId);
+        const fu = await load("followups");
+        if (view !== "followups") setView("followups");
+        const nextFu = (fu?.calls || []).find((c) => !run.done.has(c.id));
+        const what = d.completed ? "call completed" : form.follow_up_date && isBusy ? `follow-up scheduled for ${form.follow_up_date}${form.follow_up_time ? ` at ${form.follow_up_time}` : ""}` : "kept pending for a retry";
+        if (nextFu) {
+          setMessage(`Saved (${savedDuration}s) — ${what}. Next follow-up call opened.`);
+          start(nextFu, { keepMessage: true });
+        } else {
+          fuRunRef.current = null;
+          setMessage(`Saved (${savedDuration}s) — ${what}. ${fu ? "No more pending follow-up calls — all follow-ups are done." : "Could not refresh the follow-ups."}`);
+        }
+        return;
+      }
       const fresh = await load("pending");
       if (view !== "pending") setView("pending");
       // Same rhythm as Regular Calls: move straight on to the next call.
@@ -355,7 +374,12 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
   const renderRow = (c, v) => (
                 <li key={c.id}>
                   <button
-                    onClick={() => (v === "pending" || v === "followups" ? start(c) : v === "completed" ? openCompleted(c) : null)}
+                    onClick={() => {
+                      // A follow-up opened from the Follow-ups list starts a follow-up run: after saving, the next pending
+                      // follow-up opens by itself. Anything else ends the run.
+                      if (v === "followups") fuRunRef.current = { done: fuRunRef.current?.done || new Set() }; else fuRunRef.current = null;
+                      return v === "pending" || v === "followups" ? start(c) : v === "completed" ? openCompleted(c) : null;
+                    }}
                     disabled={!!active}
                     data-testid="uw-row"
                     title={v === "completed" ? "Open to edit this completed call" : undefined}
@@ -395,7 +419,7 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
             <h2 className="font-bold">Your Unfiltered Queue</h2>
           </div>
           <button
-            onClick={() => { const fresh = calls.find((c) => !attemptedRef.current.has(c.id)); if (!fresh) attemptedRef.current.clear(); start(fresh || firstPending); }}
+            onClick={() => { fuRunRef.current = null; const fresh = calls.find((c) => !attemptedRef.current.has(c.id)); if (!fresh) attemptedRef.current.clear(); start(fresh || firstPending); }}
             disabled={!!active || !firstPending}
             data-testid="uw-start-next"
             className="w-full bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white font-semibold py-3 rounded-xl flex items-center justify-center gap-2"
@@ -578,14 +602,15 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">Assembly</label>
-                    <select value={edit.assembly_id} onChange={(e) => setEdit({ ...edit, assembly_id: e.target.value })} disabled={!edit.district_id} className={`${inputCls} disabled:opacity-60`} aria-label="Assembly" data-testid="uw-edit-assembly">
+                    <select value={edit.assembly_id} onChange={(e) => setEdit({ ...edit, assembly_id: e.target.value, ward_name: e.target.value === edit.assembly_id ? edit.ward_name : "" })} disabled={!edit.district_id} className={`${inputCls} disabled:opacity-60`} aria-label="Assembly" data-testid="uw-edit-assembly">
                       <option value="">Select…</option>
                       {editAssemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </select>
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">Block</label>
-                    <input value={edit.ward_name} onChange={(e) => setEdit({ ...edit, ward_name: e.target.value })} className={inputCls} aria-label="Block" data-testid="uw-edit-block" maxLength={150} />
+                    <AssemblyBlockSelect assemblyId={edit.assembly_id} value={edit.ward_name} onChange={(v) => setEdit({ ...edit, ward_name: v })} className={`${inputCls} disabled:opacity-60`} testId="uw-edit-block"
+                      hintClassName="text-sm text-gray-400 border border-dashed border-gray-200 rounded-lg px-3 py-2" />
                   </div>
                 </div>
                 <p className="text-[11px] text-gray-500 mt-3">The photo is changed from the picture above. Only the fields you change are saved; empty fields never clear existing data. Changes also update the linked Contact List record (never a new one).</p>
