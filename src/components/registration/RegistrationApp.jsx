@@ -1883,20 +1883,11 @@ function DrivesTab({ campaigns, sms, reload, onError }) {
                       {c.status === "active" ? "Live on /join" : "Off"}
                     </button>
                   </td>
-                  {/* Requiring OTP is only offered when an SMS provider is
-                      actually configured — a switch that silently rejects every
-                      registration is worse than no switch. */}
+                  {/* Mobile OTP was removed from the registration form — it is never asked. */}
                   <td className="px-3 py-2.5">
-                    <button onClick={() => setStatusFields(c, { otp_required: !c.otp_required })}
-                            disabled={!sms?.configured && !c.otp_required}
-                            title={sms?.configured
-                              ? (c.otp_required ? "Registrations require a verified mobile" : "Turn on mobile verification")
-                              : "No SMS provider configured"}
-                            className={`text-[11px] font-semibold px-2 py-1 rounded-md border inline-flex items-center gap-1.5 disabled:opacity-40 ${
-                              c.otp_required ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-gray-100 text-gray-500 border-gray-200"}`}>
-                      <span className={`w-2 h-2 rounded-full ${c.otp_required ? "bg-blue-500" : "bg-gray-400"}`} />
-                      {c.otp_required ? "Required" : "Off"}
-                    </button>
+                    <span className="text-[11px] font-semibold px-2 py-1 rounded-md border inline-flex items-center gap-1.5 bg-gray-100 text-gray-500 border-gray-200" title="Mobile OTP is not used on the registration form">
+                      <span className="w-2 h-2 rounded-full bg-gray-400" /> Not used
+                    </span>
                   </td>
                   <td className="px-3 py-2.5">
                     <div className="flex items-center gap-1">

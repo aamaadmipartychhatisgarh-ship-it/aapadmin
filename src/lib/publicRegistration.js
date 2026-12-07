@@ -162,7 +162,7 @@ export async function publicFormContext(token) {
         // Whether this drive demands a verified mobile. Both halves have to be
         // true — a drive can ask for OTP, but if no SMS provider is configured
         // the form must not render a verification step nobody can complete.
-        otp_required: !!link.otp_required && (await otpConfigured()),
+        otp_required: false,   // mobile OTP removed from the registration form
         constituencies,
         // On a karyakarta's link, the NAME of the person the entry is credited
         // to — reassuring for the voter, who was sent the link by that
@@ -206,15 +206,11 @@ export async function publicOwnList(req, token, type) {
     // drive links bind to whoever signed in for this campaign.
     let listWorkerId;
     if (link.mode === "worker") {
-      const s = readRegSession(req, token);
-      if (!s || String(s.rwid) !== String(link.worker_id)) {
-        return NextResponse.json({ message: "Please verify your mobile number with OTP to continue." }, { status: 401, headers: NO_STORE });
-      }
-      listWorkerId = link.worker_id;
+      listWorkerId = link.worker_id;   // a karyakarta's own link — no OTP
     } else {
       const s = readRegSession(req, null);
       if (!s || !s.rwid || String(s.cid) !== String(link.campaign_id)) {
-        return NextResponse.json({ message: "Please verify your mobile number with OTP to continue." }, { status: 401, headers: NO_STORE });
+        return NextResponse.json({ message: "Your sign-in has expired. Please sign in again to continue." }, { status: 401, headers: NO_STORE });
       }
       listWorkerId = s.rwid;
     }
@@ -274,10 +270,8 @@ export async function publicOwnList(req, token, type) {
 // accept any active karyakarta of that drive. Shared by create, list and edit so
 // all three apply the same rule.
 async function sessionWorkerId(req, token, link) {
-  if (link.mode === "worker") {
-    const s = readRegSession(req, token);
-    return s && String(s.rwid) === String(link.worker_id) ? link.worker_id : null;
-  }
+  // A karyakarta's own link needs no OTP: the link itself is whose registrations these are.
+  if (link.mode === "worker") return link.worker_id;
   const s = readRegSession(req, null);
   if (!s || !s.rwid || String(s.cid) !== String(link.campaign_id)) return null;
   const w = await resolveCampaignWorkerById(link.campaign_id, s.rwid);
@@ -400,7 +394,7 @@ export async function submitPublicRegistration(req, token) {
     //     the registration is credited to whoever signed in.
     const attributedWorkerId = await sessionWorkerId(req, token, link);
     if (!attributedWorkerId) {
-      return NextResponse.json({ message: "Please verify your mobile number with OTP to continue." }, { status: 401, headers: NO_STORE });
+      return NextResponse.json({ message: "Your sign-in has expired. Please sign in again to continue." }, { status: 401, headers: NO_STORE });
     }
 
     const ip = clientIp(req);
@@ -453,7 +447,7 @@ export async function submitPublicRegistration(req, token) {
       // Mobile verification, when the drive demands it. The proof is looked up in the database against THIS
       // number - never taken from a "verified: true" the client sent.
       let verificationId = null;
-      const needsOtp = !!link.otp_required && (await otpConfigured());
+      const needsOtp = false;   // mobile OTP removed from the registration form
       if (needsOtp) {
         verificationId = await isMobileVerified(mobile);
         if (!verificationId) return { otpMissing: true };
@@ -515,7 +509,7 @@ export async function updateOwnRegistration(req, token) {
     }
     const workerId = await sessionWorkerId(req, token, link);
     if (!workerId) {
-      return NextResponse.json({ message: "Please verify your mobile number with OTP to continue." }, { status: 401, headers: NO_STORE });
+      return NextResponse.json({ message: "Your sign-in has expired. Please sign in again to continue." }, { status: 401, headers: NO_STORE });
     }
     const ip = clientIp(req);
     if (rateLimited(`${ip}:${link.worker_id || link.campaign_id}`)) {
@@ -558,7 +552,7 @@ export async function updateOwnRegistration(req, token) {
     // registration); an unchanged mobile keeps its existing verification.
     const mobileChanged = String(v.mobile) !== String(rec.mobile);
     let verificationId = null;
-    if (mobileChanged && link.otp_required && (await otpConfigured())) {
+    if (false && mobileChanged) {   // mobile OTP removed from the registration form
       verificationId = await isMobileVerified(v.mobile);
       if (!verificationId) {
         return NextResponse.json({ message: "Please verify the mobile number first.", otp_required: true }, { status: 403, headers: NO_STORE });
@@ -603,7 +597,7 @@ export async function recordOwnContactAction(req, token) {
     const link = await resolveLink(token);
     if (!link) return NextResponse.json({ message: token ? INVALID_LINK : NO_OPEN_DRIVE }, { status: 404, headers: NO_STORE });
     const workerId = await sessionWorkerId(req, token, link);
-    if (!workerId) return NextResponse.json({ message: "Please verify your mobile number with OTP to continue." }, { status: 401, headers: NO_STORE });
+    if (!workerId) return NextResponse.json({ message: "Your sign-in has expired. Please sign in again to continue." }, { status: 401, headers: NO_STORE });
     const d = await req.json().catch(() => null);
     const id = /^\d+$/.test(String(d?.id || "")) ? Number(d.id) : null;
     const action = normalizeContactAction(d?.action);

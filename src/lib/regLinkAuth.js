@@ -2,7 +2,10 @@ import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { phoneKey, last10Sql } from "@/lib/phone";
-import { signPayload, verifySessionToken, maskPhone, SESSION_TTL_MS } from "@/lib/workerFormAuth";
+import { signPayload, verifySessionToken, maskPhone } from "@/lib/workerFormAuth";
+// The registration sign-in lasts 30 days and is renewed each time the form is opened, so a karyakarta is not asked to sign in
+// again in the middle of their work. (No OTP anywhere on the registration form.)
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 import { requestOtp, checkOtp, otpConfigured } from "@/lib/registrationOtp";
 import { resolveWorkerPhoto, registeredWorkerByMobile } from "@/lib/photoByMobile";
 import { toPublicRegistrationPhoto } from "@/lib/regPhotoUrl";
@@ -395,12 +398,9 @@ export async function handleRegSession(req, token) {
   if (!entry) return json({ required: false });
 
   if (entry.mode === "worker") {
-    const s = readRegSession(req, token);
-    if (s && String(s.rwid) === String(entry.worker_id)) {
-      const photo = await resolveWorkerPhoto({ contactId: entry.contact_id, mobile: entry.worker_mobile });
-      return json({ required: true, authenticated: true, handler: { name: entry.worker_name, mobile: maskPhone(phoneKey(entry.worker_mobile)), worker_code: entry.worker_code, photo_url: toPublicRegistrationPhoto(photo?.photo_url) } });
-    }
-    return json({ required: true, authenticated: false });
+    // A karyakarta's own link opens straight away — no OTP. The link itself identifies whose registrations these are.
+    const photo = await resolveWorkerPhoto({ contactId: entry.contact_id, mobile: entry.worker_mobile });
+    return json({ required: false, authenticated: true, handler: { name: entry.worker_name, mobile: maskPhone(phoneKey(entry.worker_mobile)), worker_code: entry.worker_code, photo_url: toPublicRegistrationPhoto(photo?.photo_url) } });
   }
 
   // Drive / join: OTP is ALWAYS required now (no anonymous access). Authenticated
@@ -411,7 +411,10 @@ export async function handleRegSession(req, token) {
     const w = await resolveCampaignWorkerById(entry.campaign_id, s.rwid);
     if (w) {
       const photo = await resolveWorkerPhoto({ contactId: w.contact_id, mobile: w.worker_mobile });
-      return json({ required: true, authenticated: true, handler: { name: w.worker_name, mobile: maskPhone(phoneKey(w.worker_mobile)), worker_code: w.worker_code, photo_url: toPublicRegistrationPhoto(photo?.photo_url) } });
+      const out = json({ required: true, authenticated: true, handler: { name: w.worker_name, mobile: maskPhone(phoneKey(w.worker_mobile)), worker_code: w.worker_code, photo_url: toPublicRegistrationPhoto(photo?.photo_url) } });
+      // Renew the sign-in (sliding 30 days) whenever the form is opened.
+      out.cookies.set(regSessionCookie(signPayload({ ...s, iat: Date.now(), exp: Date.now() + SESSION_TTL_MS })));
+      return out;
     }
   }
   return json({ required: true, authenticated: false });
