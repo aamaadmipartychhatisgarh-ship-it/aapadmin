@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { ensureShowForColumns } from "@/lib/taskShowFor";
 
 // Whether the checklist table exists yet (added by add-task-subtasks). Cached so
 // task reads don't hit information_schema every request; degrades gracefully to
@@ -59,9 +60,11 @@ export async function hasTaskDurationColumns() {
 // task_id and ordered by sort_order.
 export async function subtasksByTask(taskIds) {
   if (!taskIds.length || !(await hasSubtasksTable())) return {};
+  const sf = await ensureShowForColumns();   // each subtask's own Show For
   const ph = taskIds.map(() => "?").join(",");
   const rows = await query(
     `SELECT s.id, s.task_id, s.title, s.is_completed, s.sort_order, s.completed_at,
+            ${sf ? "s.show_for_users, s.show_for_designations," : "NULL AS show_for_users, NULL AS show_for_designations,"}
             u.username AS completed_by_name
        FROM task_subtasks s
        LEFT JOIN users u ON u.id = s.completed_by_user_id
@@ -74,6 +77,7 @@ export async function subtasksByTask(taskIds) {
     (map[r.task_id] ||= []).push({
       id: r.id, title: r.title, is_completed: !!r.is_completed,
       completed_at: r.completed_at, completed_by_name: r.completed_by_name,
+      show_for_users: r.show_for_users || null, show_for_designations: r.show_for_designations || null,
     });
   }
   return map;

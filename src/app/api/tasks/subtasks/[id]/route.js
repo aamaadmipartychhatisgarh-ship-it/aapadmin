@@ -6,6 +6,7 @@ import { query } from "@/lib/db";
 import { ensureUserTeamMembers } from "@/lib/teamSchema";
 import { recomputeTaskStatus } from "@/lib/tasks";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
+import { ensureShowForColumns, taskViewer, subtaskVisible } from "@/lib/taskShowFor";
 
 // PATCH /api/tasks/subtasks/[id]  { completed: boolean }
 // Toggle one checklist item, record who/when, then auto-recompute the master
@@ -19,8 +20,10 @@ export async function PATCH(req, { params }) {
     const { completed } = await req.json().catch(() => ({}));
 
     // Resolve the parent task + check the user may work it.
+    const sf = await ensureShowForColumns();
     const rows = await query(
-      `SELECT t.id, t.assigned_to_user_id, t.assigned_to_team_id
+      `SELECT t.id, t.assigned_to_user_id, t.assigned_to_team_id, t.created_by_user_id
+              ${sf ? ", s.show_for_users, s.show_for_designations" : ""}
          FROM task_subtasks s JOIN tasks t ON t.id = s.task_id
         WHERE s.id = ?`,
       [id]
@@ -38,6 +41,10 @@ export async function PATCH(req, { params }) {
       allowed = m.length > 0;
     }
     if (!allowed) return NextResponse.json({ message: "Unauthorized" }, { status: 403 });
+    // A subtask limited by Show For can only be ticked by those it is shown to.
+    if (sf && !subtaskVisible(task, await taskViewer(session), task.created_by_user_id)) {
+      return NextResponse.json({ message: "This subtask is not shown for you." }, { status: 403 });
+    }
 
     const done = completed ? 1 : 0;
     await query(

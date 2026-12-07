@@ -7,6 +7,7 @@ import { notifyTaskCreated } from "@/lib/notify";
 import { recomputeTaskStatus, hasSubtasksTable, hasTaskAssignedAt, hasTaskDurationColumns, ensureTaskVisibilityColumns, toDateTime } from "@/lib/tasks";
 import { addDays } from "@/lib/taskDuration";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
+import { ensureShowForColumns, showForColumns, taskViewer, subtaskVisible } from "@/lib/taskShowFor";
 
 export async function PUT(req, { params }) {
   try {
@@ -59,6 +60,12 @@ export async function PUT(req, { params }) {
       if ("visible_from" in d) { sets.push("visible_from = ?"); vals.push(vf); }
       if ("visible_until" in d) { sets.push("visible_until = ?"); vals.push(vu); }
     }
+    // Show For of THIS task (oversight only) — its subtasks keep their own.
+    const hasShowFor = await ensureShowForColumns();
+    if (isOversight(session) && hasShowFor && "show_for" in d) {
+      const sf = showForColumns(d.show_for);
+      sets.push("show_for_users = ?", "show_for_designations = ?"); vals.push(sf.show_for_users, sf.show_for_designations);
+    }
     if ("status" in d && d.status === "completed") sets.push("completed_at = NOW()");
     // Reassigning (changing the assignee/team) refreshes assigned_at to now, so
     // the list re-sorts the task to the top by latest assignment.
@@ -76,14 +83,21 @@ export async function PUT(req, { params }) {
     // then recompute the master status from the resulting checklist.
     if (isOversight(session) && Array.isArray(d.subtasks) && (await hasSubtasksTable())) {
       const incoming = d.subtasks
-        .map((s, i) => ({ id: s?.id ? Number(s.id) : null, title: String(s?.title || "").trim(), sort: i }))
+        .map((s, i) => ({ id: s?.id ? Number(s.id) : null, title: String(s?.title || "").trim(), sort: i, sfGiven: !!(s && typeof s === "object" && "show_for" in s), sf: showForColumns(s?.show_for) }))
         .filter((s) => s.title);
-      const existing = await query("SELECT id FROM task_subtasks WHERE task_id = ?", [id]);
+      const existing = await query(`SELECT id${hasShowFor ? ", show_for_users, show_for_designations" : ""} FROM task_subtasks WHERE task_id = ?`, [id]);
       const keep = new Set(incoming.filter((s) => s.id).map((s) => s.id));
-      const toDelete = existing.map((r) => r.id).filter((eid) => !keep.has(eid));
+      // A subtask hidden from this editor by its Show For never reached their form — it is not "removed", so it is kept.
+      const [own] = await query("SELECT created_by_user_id FROM tasks WHERE id = ?", [id]);
+      const editor = hasShowFor ? await taskViewer(session) : null;
+      const toDelete = existing.filter((r) => !editor || subtaskVisible(r, editor, own?.created_by_user_id)).map((r) => r.id).filter((eid) => !keep.has(eid));
       if (toDelete.length) await query(`DELETE FROM task_subtasks WHERE id IN (${toDelete.map(() => "?").join(",")})`, toDelete);
       for (const s of incoming) {
-        if (s.id) await query("UPDATE task_subtasks SET title = ?, sort_order = ? WHERE id = ? AND task_id = ?", [s.title, s.sort, s.id, id]);
+        // Each subtask's own Show For (only when sent — an edit that does not send it leaves it as it was).
+        if (s.id) {
+          if (hasShowFor && s.sfGiven) await query("UPDATE task_subtasks SET title = ?, sort_order = ?, show_for_users = ?, show_for_designations = ? WHERE id = ? AND task_id = ?", [s.title, s.sort, s.sf.show_for_users, s.sf.show_for_designations, s.id, id]);
+          else await query("UPDATE task_subtasks SET title = ?, sort_order = ? WHERE id = ? AND task_id = ?", [s.title, s.sort, s.id, id]);
+        } else if (hasShowFor) await query("INSERT INTO task_subtasks (task_id, title, sort_order, show_for_users, show_for_designations) VALUES (?, ?, ?, ?, ?)", [id, s.title, s.sort, s.sf.show_for_users, s.sf.show_for_designations]);
         else await query("INSERT INTO task_subtasks (task_id, title, sort_order) VALUES (?, ?, ?)", [id, s.title, s.sort]);
       }
       const recomputed = await recomputeTaskStatus(id);

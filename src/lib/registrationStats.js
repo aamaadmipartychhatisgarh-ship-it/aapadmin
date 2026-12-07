@@ -1,3 +1,4 @@
+import { ensureContactDesignationsSchema } from "@/lib/contactDesignations";
 import { query } from "@/lib/db";
 import { ensureRegistrationSchema, resolveRegPeriod, regDayBounds } from "@/lib/registrationSchema";
 import { UNCONTACTED_FIRST_SQL } from "@/lib/registrationContactAction";
@@ -161,7 +162,7 @@ export async function getWorkerPerformanceTotals(opts = {}) {
   await ensureRegistrationSchema();
   const { on, where, params } = workerRankingParts(opts);
   const [r] = await query(
-    `SELECT COUNT(DISTINCT w.id) AS workers,
+    `SELECT COUNT(DISTINCT w.id) AS workers, COUNT(DISTINCT p.worker_id) AS with_workers,
             COALESCE(SUM(p.person_type = 'voter'), 0) AS voters,
             COALESCE(SUM(p.person_type = 'worker'), 0) AS new_workers,
             COUNT(p.id) AS total
@@ -169,10 +170,14 @@ export async function getWorkerPerformanceTotals(opts = {}) {
       WHERE ${where.join(" AND ")}`,
     params
   );
-  return { workers: Number(r?.workers || 0), voters: Number(r?.voters || 0), new_workers: Number(r?.new_workers || 0), total: Number(r?.total || 0) };
+  const workers = Number(r?.workers || 0), withW = Number(r?.with_workers || 0);
+  // with_workers = users who added at least one worker; zero_workers = users who added none (same dataset).
+  return { workers, voters: Number(r?.voters || 0), new_workers: Number(r?.new_workers || 0), total: Number(r?.total || 0), with_workers: withW, zero_workers: Math.max(0, workers - withW) };
 }
 
-export async function getWorkerRanking({ campaignId, from, to, ward, limit = 10, offset = 0, search, workerScope, workerIds = null, createdFrom = null, createdTo = null } = {}) {
+// Order: by Worker Count (workers added) — workerSort "desc" (default: most first) or "asc" (0 first, then 1, 2, 3…); equal counts
+// A–Z by name. `rank` is always the worker's place in the DESCENDING ranking (1 = most workers), whichever way the list is shown.
+export async function getWorkerRanking({ campaignId, from, to, ward, limit = 10, offset = 0, search, workerScope, workerIds = null, createdFrom = null, createdTo = null, workerSort = "desc" } = {}) {
   await ensureRegistrationSchema();
 
   // People-side conditions live in the JOIN (not WHERE) to preserve the LEFT JOIN.
@@ -180,8 +185,11 @@ export async function getWorkerRanking({ campaignId, from, to, ward, limit = 10,
 
   const lim = Math.min(500, Math.max(1, Number(limit) || 10));
   const off = Math.max(0, Number(offset) || 0);
+  await ensureContactDesignationsSchema().catch(() => {});   // the worker's Designation is read from it
+  const dir = workerSort === "asc" ? "ASC" : "DESC";
   const rows = await query(
-    `SELECT w.id, w.name, w.mobile, w.worker_code, w.ward_number, w.area_booth, w.status, w.token, w.contact_id, w.created_at,
+    `SELECT t.*, ROW_NUMBER() OVER (ORDER BY t.new_workers DESC, t.name ASC, t.id ASC) AS perf_rank FROM (
+     SELECT w.id, w.name, w.mobile, w.worker_code, w.ward_number, w.area_booth, w.status, w.token, w.contact_id, w.created_at,
             MAX(cc.photo_url)   AS contact_photo_url,
             MAX(cc.person_name) AS contact_name,
             COALESCE(SUM(p.person_type = 'voter'), 0) AS voters,
@@ -191,8 +199,8 @@ export async function getWorkerRanking({ campaignId, from, to, ward, limit = 10,
        LEFT JOIN reg_people p ON ${on.join(" AND ")}
        LEFT JOIN contacts cc ON cc.id = w.contact_id
       WHERE ${where.join(" AND ")}
-      GROUP BY w.id
-      ORDER BY total DESC, voters DESC, w.name ASC, w.id ASC
+      GROUP BY w.id) t
+      ORDER BY t.new_workers ${dir}, t.name ASC, t.id ASC
       LIMIT ${lim} OFFSET ${off}`,
     params
   );
@@ -200,9 +208,10 @@ export async function getWorkerRanking({ campaignId, from, to, ward, limit = 10,
   // A worker generated FROM a Contact carries that Contact's id + live photo/name,
   // so the roster (Workers Link) shows the same Contact photo without a re-upload.
   const loc = await workerContactLocations(rows);
-  return rows.map((r, i) => ({
-    rank: off + i + 1,
+  return rows.map((r) => ({
+    rank: Number(r.perf_rank),
     id: r.id, name: r.name, mobile: r.mobile, worker_code: r.worker_code,
+    designation: loc.get(r.id)?.designation || null,
     // Lok Sabha / Assembly from the worker's Contact record (see workerContactLocations).
     lok_sabha_id: loc.get(r.id)?.lok_sabha_id || null,
     lok_sabha_name: loc.get(r.id)?.lok_sabha_name || null,
@@ -229,7 +238,9 @@ async function workerContactLocations(rows) {
   const out = new Map();
   if (!rows.length) return out;
   const LOC_SELECT = `c.id, COALESCE(cls.id, lls.id, als.id) AS lok_sabha_id, COALESCE(cls.name, lls.name, als.name) AS lok_sabha_name,
-         c.assembly_id AS assembly_id, la.name AS assembly_name
+         c.assembly_id AS assembly_id, la.name AS assembly_name,
+         COALESCE((SELECT GROUP_CONCAT(DISTINCT dz.name ORDER BY dz.name SEPARATOR ', ') FROM contact_designations cdz JOIN designations dz ON dz.id = cdz.designation_id WHERE cdz.contact_id = c.id),
+                  (SELECT dy.name FROM designations dy WHERE dy.id = c.designation_id)) AS designation
          FROM contacts c
          LEFT JOIN locations ld ON ld.id = c.district_id
          LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
@@ -259,7 +270,7 @@ async function workerContactLocations(rows) {
   }
   for (const r of rows) {
     const c = (r.contact_id && byId.get(Number(r.contact_id))) || byKey.get(phoneKey(r.mobile));
-    if (c) out.set(r.id, { lok_sabha_id: c.lok_sabha_id ? Number(c.lok_sabha_id) : null, lok_sabha_name: c.lok_sabha_name || null, assembly_id: c.assembly_id && c.assembly_name ? Number(c.assembly_id) : null, assembly_name: c.assembly_name || null, contact_id: Number(c.id) });
+    if (c) out.set(r.id, { lok_sabha_id: c.lok_sabha_id ? Number(c.lok_sabha_id) : null, lok_sabha_name: c.lok_sabha_name || null, assembly_id: c.assembly_id && c.assembly_name ? Number(c.assembly_id) : null, assembly_name: c.assembly_name || null, contact_id: Number(c.id), designation: c.designation || null });
   }
   return out;
 }

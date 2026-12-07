@@ -62,10 +62,10 @@ export const isHexColor = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test
 // Fonts bundled in public/fonts — every one carries Hindi (Devanagari) + English and a real Bold. Same files are used by the
 // screen preview (@font-face) and the PDF, so what you see is what is exported.
 export const FONTS = [
-  { key: "noto", label: "Noto Sans (default)", regular: "NotoSansDevanagari_400Regular.ttf", bold: "NotoSansDevanagari_700Bold.ttf" },
+  { key: "noto", label: "Noto Sans", regular: "NotoSansDevanagari_400Regular.ttf", bold: "NotoSansDevanagari_700Bold.ttf" },
   { key: "hind", label: "Hind", regular: "Hind-Regular.ttf", bold: "Hind-Bold.ttf" },
   { key: "mukta", label: "Mukta", regular: "Mukta-Regular.ttf", bold: "Mukta-Bold.ttf" },
-  { key: "poppins", label: "Poppins", regular: "Poppins-Regular.ttf", bold: "Poppins-Bold.ttf" },
+  { key: "poppins", label: "Poppins (default)", regular: "Poppins-Regular.ttf", bold: "Poppins-Bold.ttf" },
   { key: "martel", label: "Martel (serif)", regular: "Martel-Regular.ttf", bold: "Martel-Bold.ttf" },
   { key: "laila", label: "Laila", regular: "Laila-Regular.ttf", bold: "Laila-Bold.ttf" },
   { key: "kalam", label: "Kalam (handwriting)", regular: "Kalam-Regular.ttf", bold: "Kalam-Bold.ttf" },
@@ -172,7 +172,12 @@ export const PAGE_KEYS = ["show_ref", "title", "subtitle", "show_to", "to", "sho
 // CONTENT BLOCKS — after the heading (Ref., title, To, Subject) every page has a FLOW: text blocks and tables in any order
 // and any number (table, text, table, text…). Each table is independent: columns, rows, merges, cell colours, wrap,
 // heading colours.
-export const TABLE_HEAD_BG = "#0B3A9A";
+export const TABLE_HEAD_BG = "#0B3A9A";      // blue — what letters saved before the grey default keep
+// NEW LETTER DEFAULTS (Announcement page): grey Title / Table-heading backgrounds, Poppins, size 12 everywhere. Saved letters
+// keep what they were saved with; every element can still be changed on its own.
+export const DEFAULT_GREY = "#6b7280";
+export const NEW_DOC_FONT = "poppins";
+export const NEW_DOC_SIZE = 12;
 const bid = () => Math.random().toString(36).slice(2, 10);
 export const newTextBlock = (doc = null) => ({ id: bid(), type: "text", doc: doc || { type: "doc", content: [{ type: "paragraph" }] } });
 export const newTable = (over = {}) => {
@@ -181,7 +186,7 @@ export const newTable = (over = {}) => {
   return {
     id: bid(), type: "table", serial: true, serial_label: "क्रम संख्या", columns,
     rows: Array.from({ length: n }, () => columns.map(() => "")), merges: [], cell_bg: {}, cell_nowrap: {},
-    head_bg: TABLE_HEAD_BG, head_color: "#ffffff",
+    head_bg: DEFAULT_GREY, head_color: "#ffffff",
     ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== "rowsCount")),
   };
 };
@@ -214,12 +219,12 @@ const baseDoc = () => ({
   signature_align: "left",
   copy_to_label: "Copy to:",
   copy_to: ["Hon'ble National Convenor, Aam Aadmi Party.", "National Secretary, Aam Aadmi Party."],
-  font: "noto",
-  styles: {},
+  font: NEW_DOC_FONT,
+  styles: Object.fromEntries(STYLE_BLOCKS.map((b) => [b.key, { size: NEW_DOC_SIZE }])),
   ref_label: "Ref. No.", dated_label: "Dated",
   ref_pos: "left", dated_pos: "right",          // left | center | right on the Ref./Dated line
-  ref_style: {}, dated_style: {},               // individual text style (size, bold, colour, wrap…)
-  title_bg: TABLE_HEAD_BG,     // Title heading (blue badge) background
+  ref_style: { size: NEW_DOC_SIZE }, dated_style: { size: NEW_DOC_SIZE },   // individual text style (size, bold, colour, wrap…)
+  title_bg: DEFAULT_GREY,      // Title heading (badge) background
   title_color: "#ffffff",      // and its text colour
 });
 const firstPage = (over) => blankPage({ show_ref: true, show_signature: true, show_copy_to: true, ...over });

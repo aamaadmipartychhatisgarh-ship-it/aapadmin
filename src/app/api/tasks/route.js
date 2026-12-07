@@ -11,6 +11,7 @@ import { notifyTaskCreated } from "@/lib/notify";
 import { subtasksByTask, hasSubtasksTable, hasTaskAssignedAt, hasTaskDurationColumns, hasTaskContactColumn,
   ensureTaskVisibilityColumns, nowIst, toDateTime, notExpiredSql, startedSql, expiredSql } from "@/lib/tasks";
 import { addDays } from "@/lib/taskDuration";
+import { ensureShowForColumns, taskViewer, taskVisibleSql, chosenSql, subtaskVisible, showForColumns, showForOf } from "@/lib/taskShowFor";
 
 // The task list must ALWAYS reflect the latest data — never a cached response.
 // Without this, a GET to the same URL (e.g. /api/tasks?view=all) can be served
@@ -45,6 +46,8 @@ export async function GET(req) {
     const where = [];
     const params = [];
     const hasWindow = await ensureTaskVisibilityColumns();
+    const hasShowFor = await ensureShowForColumns();
+    const viewer = await taskViewer(session, impersonating ? actingUserId : null);
     const now = nowIst();
     let assigneeView = false;
     // Tasks pinned to a specific contact are visible to whoever is working that
@@ -59,9 +62,16 @@ export async function GET(req) {
       // their own tasks — assigned directly or via a team they belong to.
       await ensureUserTeamMembers();
       const meId = impersonating ? actingUserId : session.user.id;
-      where.push("(t.assigned_to_user_id = ? OR t.assigned_to_team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = ?))");
-      params.push(meId, meId);
+      // …plus any task whose Show For chooses them (by user or by their designation).
+      const chosen = hasShowFor ? chosenSql(viewer, "t") : null;
+      where.push(`(t.assigned_to_user_id = ? OR t.assigned_to_team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = ?)${chosen ? ` OR ${chosen.sql}` : ""})`);
+      params.push(meId, meId, ...(chosen ? chosen.params : []));
       assigneeView = true;
+    }
+    // Show For: a task limited to chosen users / designations is seen only by them (and its creator / Super & State Admin).
+    if (hasShowFor) {
+      const vis = taskVisibleSql(viewer, "t");
+      if (vis) { where.push(vis.sql); params.push(...vis.params); }
     }
     // Visibility window: an ended window removes the task from every list/count
     // (admins can still review those under view=expired); a window that has not
@@ -144,7 +154,11 @@ export async function GET(req) {
     const todayStr = new Date().toISOString().slice(0, 10);
     const subMap = await subtasksByTask(tasks.map((t) => t.id));
     for (const t of tasks) {
-      t.subtasks = subMap[t.id] || [];
+      // Each subtask's own Show For: hidden ones are left out for this viewer (and from its progress count).
+      t.subtasks = (subMap[t.id] || []).filter((s) => subtaskVisible(s, viewer, t.created_by_user_id))
+        .map((s) => { const { show_for_users, show_for_designations, ...rest } = s; return { ...rest, show_for: showForOf(s) }; });
+      t.show_for = showForOf(t);
+      delete t.show_for_users; delete t.show_for_designations;
       t.subtask_total = t.subtasks.length;
       t.subtask_done = t.subtasks.filter((s) => s.is_completed).length;
       const dl = t.deadline ? String(t.deadline).slice(0, 10) : null;
@@ -237,9 +251,14 @@ export async function POST(req) {
 
     // Checklist: keep only non-empty titles (blank rows are ignored; a task with
     // no subtasks is valid). Same list applies to every fanned-out task.
-    const titles = (Array.isArray(d.subtasks) ? d.subtasks : [])
-      .map((s) => (typeof s === "string" ? s : s?.title) || "").map((t) => t.trim()).filter(Boolean);
+    const subItems = (Array.isArray(d.subtasks) ? d.subtasks : [])
+      .map((s) => ({ title: String((typeof s === "string" ? s : s?.title) || "").trim(), sf: showForColumns(typeof s === "object" ? s?.show_for : null) }))
+      .filter((s) => s.title);
+    const titles = subItems.map((s) => s.title);
     const subsTable = titles.length ? await hasSubtasksTable() : false;
+    // Show For (optional) — the task's own, and each subtask's own.
+    const hasShowFor = await ensureShowForColumns();
+    const taskSf = showForColumns(d.show_for);
 
     // Multi-assign fan-out: one task row per selected user (or a single
     // unassigned/team row when none). Each gets the same checklist.
@@ -254,23 +273,24 @@ export async function POST(req) {
       await conn.beginTransaction();
       for (const uid of targets) {
         const [res] = await conn.execute(
-          `INSERT INTO tasks (title, priority, status, deadline, assigned_to_user_id, assigned_to_team_id, district_id${hasContactCol ? ", contact_id" : ""}, created_by_user_id${stampAssigned ? ", assigned_at" : ""}${hasDuration ? ", start_date, duration_preset, duration_days" : ""}${hasWindow ? ", visible_from, visible_until" : ""})
-           VALUES (?, ?, 'pending', ?, ?, ?, ?${hasContactCol ? ", ?" : ""}, ?${stampAssigned ? ", NOW()" : ""}${hasDuration ? ", ?, ?, ?" : ""}${hasWindow ? ", ?, ?" : ""})`,
+          `INSERT INTO tasks (title, priority, status, deadline, assigned_to_user_id, assigned_to_team_id, district_id${hasContactCol ? ", contact_id" : ""}, created_by_user_id${stampAssigned ? ", assigned_at" : ""}${hasDuration ? ", start_date, duration_preset, duration_days" : ""}${hasWindow ? ", visible_from, visible_until" : ""}${hasShowFor ? ", show_for_users, show_for_designations" : ""})
+           VALUES (?, ?, 'pending', ?, ?, ?, ?${hasContactCol ? ", ?" : ""}, ?${stampAssigned ? ", NOW()" : ""}${hasDuration ? ", ?, ?, ?" : ""}${hasWindow ? ", ?, ?" : ""}${hasShowFor ? ", ?, ?" : ""})`,
           [title, priority, deadline,
            uid || null, teamId, d.district_id || null,
            ...(hasContactCol ? [d.contact_id || null] : []),
            session.user.id,
            ...(hasDuration ? [startDate, d.duration_preset || null, durationDays] : []),
-           ...(hasWindow ? [visibleFrom, visibleUntil] : [])]
+           ...(hasWindow ? [visibleFrom, visibleUntil] : []),
+           ...(hasShowFor ? [taskSf.show_for_users, taskSf.show_for_designations] : [])]
         );
         const taskId = res.insertId;
         created.push({ taskId, uid });
         // Subtasks in the SAME transaction — start incomplete (is_completed=0).
         if (subsTable) {
-          const values = titles.map(() => "(?, ?, ?)").join(", ");
+          const values = subItems.map(() => (hasShowFor ? "(?, ?, ?, ?, ?)" : "(?, ?, ?)")).join(", ");
           const params = [];
-          titles.forEach((t, i) => params.push(taskId, t, i));
-          await conn.execute(`INSERT INTO task_subtasks (task_id, title, sort_order) VALUES ${values}`, params);
+          subItems.forEach((s, i) => params.push(taskId, s.title, i, ...(hasShowFor ? [s.sf.show_for_users, s.sf.show_for_designations] : [])));
+          await conn.execute(`INSERT INTO task_subtasks (task_id, title, sort_order${hasShowFor ? ", show_for_users, show_for_designations" : ""}) VALUES ${values}`, params);
         }
       }
       await conn.commit();

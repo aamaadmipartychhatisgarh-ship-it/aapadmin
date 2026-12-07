@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { isOversight } from "@/lib/permissions";
 import { useCallerPreview } from "@/lib/useCallerPreview";
-import { ClipboardList, Plus, Loader2, Calendar, AlertTriangle, CheckCircle2, Clock, X, Pencil, Search, ChevronRight, ChevronDown, Users, Check, ClipboardPaste, Trash2 } from "lucide-react";
+import { ClipboardList, Plus, Loader2, Calendar, AlertTriangle, CheckCircle2, Clock, X, Pencil, Search, ChevronRight, ChevronDown, Users, Check, ClipboardPaste, Trash2, Eye } from "lucide-react";
 import SubtaskChecklist from "@/components/SubtaskChecklist";
 import Avatar from "@/components/Avatar";
 import { formatDate } from "@/lib/dateFormat";
@@ -250,6 +250,7 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
                 <div className="font-medium text-gray-900">{t.title}</div>
                 {t.district_name && <div className="text-xs text-gray-400">{t.district_name}</div>}
                 <WindowBadge t={t} />
+                {sfCount(t.show_for) > 0 && <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-[#164FA3]" title="Shown only for the chosen users / designations" data-testid="task-showfor-badge"><Eye size={11} /> Limited</span>}
                 {hasSubs && (
                   <div className="flex items-center gap-2 mt-1 max-w-[200px]">
                     <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden"><div className="h-full bg-emerald-500 rounded-full" style={{ width: `${pct}%` }} /></div>
@@ -558,7 +559,62 @@ function SumCard({ label, value, accent, danger }) {
 // once at creation and never derived from its value. `_k` is render-only and is
 // stripped out before the payload is built.
 let subKeySeq = 0;
-const newSub = (title = "", id = null) => ({ id, title, _k: `sk${++subKeySeq}` });
+const newSub = (title = "", id = null, show_for = null) => ({ id, title, show_for: show_for || { users: [], designations: [] }, _k: `sk${++subKeySeq}` });
+const sfCount = (sf) => (sf?.users?.length || 0) + (sf?.designations?.length || 0);
+
+// SHOW FOR picker — limits ONE task or ONE subtask to chosen users and/or designations (nothing chosen = everyone as usual).
+// Each task and each subtask has its own; changing one never changes another.
+function ShowForPicker({ value, onChange, users, designations, testId, compact = false }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const v = value || { users: [], designations: [] };
+  const n = sfCount(v);
+  const has = (list, id) => (list || []).map(String).includes(String(id));
+  const toggle = (k, id) => onChange({ ...v, [k]: has(v[k], id) ? v[k].filter((x) => String(x) !== String(id)) : [...(v[k] || []), Number(id)] });
+  const match = (s) => !q.trim() || String(s || "").toLowerCase().includes(q.trim().toLowerCase());
+  const summary = n ? [v.users.length ? `${v.users.length} user${v.users.length === 1 ? "" : "s"}` : "", v.designations.length ? `${v.designations.length} designation${v.designations.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ") : "Everyone";
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => setOpen((o) => !o)} data-testid={testId} title="Show For — who can see this"
+        className={`inline-flex items-center gap-1 rounded-lg border text-xs font-semibold ${compact ? "h-8 px-2" : "h-9 px-3"} ${n ? "border-[#164FA3] bg-blue-50 text-[#164FA3]" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+        <Eye size={13} /> {compact ? (n ? n : "") : `Show for: ${summary}`}
+      </button>
+      {open && (
+        <div className="absolute right-0 z-50 mt-1 w-[300px] rounded-xl border border-gray-200 bg-white shadow-xl p-2.5 space-y-2" data-testid={testId ? `${testId}-panel` : undefined}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-700">Show for {n ? `· ${summary}` : "· everyone"}</span>
+            <button type="button" onClick={() => setOpen(false)} className="text-gray-400 hover:text-gray-700" aria-label="Close"><X size={14} /></button>
+          </div>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search users or designations…" className="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-[#164FA3]" />
+          <div className="max-h-56 overflow-y-auto space-y-2">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400 px-1">Users</div>
+              {users.filter((u) => match(u.username)).map((u) => (
+                <label key={`u${u.id}`} className="flex items-center gap-2 px-1 py-1 text-xs hover:bg-gray-50 rounded cursor-pointer">
+                  <input type="checkbox" checked={has(v.users, u.id)} onChange={() => toggle("users", u.id)} className="accent-[#164FA3]" data-testid={testId ? `${testId}-user-${u.id}` : undefined} />
+                  <span className="truncate">{u.username}</span><span className="ml-auto text-[10px] text-gray-400">{String(u.role || "").replace(/_/g, " ")}</span>
+                </label>
+              ))}
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400 px-1">Designations</div>
+              {designations.filter((d) => match(d.name)).map((d) => (
+                <label key={`d${d.id}`} className="flex items-center gap-2 px-1 py-1 text-xs hover:bg-gray-50 rounded cursor-pointer">
+                  <input type="checkbox" checked={has(v.designations, d.id)} onChange={() => toggle("designations", d.id)} className="accent-[#164FA3]" data-testid={testId ? `${testId}-des-${d.id}` : undefined} />
+                  <span className="truncate">{d.name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center justify-between pt-1 border-t border-gray-100">
+            <span className="text-[10px] text-gray-400">Only the chosen ones will see it.</span>
+            {n > 0 && <button type="button" onClick={() => onChange({ users: [], designations: [] })} className="text-[11px] font-semibold text-gray-500 hover:text-gray-800 underline">Everyone</button>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Grouped section wrapper for the Create/Edit Task modal. MUST live at module
 // scope (not inside AddTaskModal): a component defined inside the render body
@@ -608,6 +664,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
         // most one assignee, so edit seeds a single-element array.
         assigned_user_ids: editing.assigned_to_user_id ? [String(editing.assigned_to_user_id)] : [],
         assigned_to_team_id: editing.assigned_to_team_id ? String(editing.assigned_to_team_id) : "",
+        show_for: editing.show_for || { users: [], designations: [] },
       };
     }
     return {
@@ -615,6 +672,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
       start_date: todayStr, duration_preset: "one_week", duration_days: DURATION_DAYS.one_week,
       show_mode: "always", visible_from: nowLocalInput(), visible_until: "",
       assigned_user_ids: [], assigned_to_team_id: "",
+      show_for: { users: [], designations: [] },
     };
   });
 
@@ -637,10 +695,11 @@ function AddTaskModal({ onClose, onSaved, editing }) {
   // completion state survives an edit; new rows have id null. Blank rows are
   // dropped at submit (never sent).
   const [subtasks, setSubtasks] = useState(
-    editing?.subtasks?.length ? editing.subtasks.map((s) => newSub(s.title, s.id)) : [newSub()]
+    editing?.subtasks?.length ? editing.subtasks.map((s) => newSub(s.title, s.id, s.show_for)) : [newSub()]
   );
   const [users, setUsers] = useState([]);
   const [teams, setTeams] = useState([]);
+  const [designations, setDesignations] = useState([]);
   const [loadingRefs, setLoadingRefs] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");        // top-level (backend / network) error
@@ -651,10 +710,12 @@ function AddTaskModal({ onClose, onSaved, editing }) {
     Promise.all([
       fetch("/api/users", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { users: [] })).catch(() => ({ users: [] })),
       fetch("/api/teams", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { teams: [] })).catch(() => ({ teams: [] })),
-    ]).then(([u, t]) => {
+      fetch("/api/designations", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { designations: [] })).catch(() => ({ designations: [] })),
+    ]).then(([u, t, d]) => {
       if (!alive) return;
       setUsers(u.users || []);
       setTeams(t.teams || []);
+      setDesignations(d.designations || []);
       setLoadingRefs(false);
     });
     return () => { alive = false; };
@@ -663,6 +724,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
   // Update by _k (not index) so the row's identity — and its mounted input —
   // is never affected by edits to other rows.
   const setSub = (k, title) => setSubtasks((s) => s.map((x) => (x._k === k ? { ...x, title } : x)));
+  const setSubShowFor = (k, show_for) => setSubtasks((s) => s.map((x) => (x._k === k ? { ...x, show_for } : x)));
   const addSub = () => setSubtasks((s) => [...s, newSub()]);
   const removeSub = (k) => setSubtasks((s) => (s.length === 1 ? [newSub()] : s.filter((x) => x._k !== k)));
 
@@ -703,7 +765,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
     // Build ONE payload whose keys match the /api/tasks contract exactly.
     // Dedup + stringify assignee ids so no duplicate/blank id is ever sent.
     const assignedToUserIds = [...new Set(form.assigned_user_ids.map((x) => String(x).trim()).filter(Boolean))];
-    const cleanSubs = subtasks.map((s) => ({ id: s.id ?? null, title: s.title.trim() })).filter((s) => s.title);
+    const cleanSubs = subtasks.map((s) => ({ id: s.id ?? null, title: s.title.trim(), show_for: s.show_for })).filter((s) => s.title);
     // Derive the (now hidden) title: keep the existing one on edit; for a new
     // task use its first checklist line, else a dated default. Never empty, so
     // the backend's required title is always satisfied.
@@ -721,6 +783,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
       subtasks: cleanSubs,
       visible_from: form.show_mode === "always" && !editing ? "" : showFrom,
       visible_until: showUntil,
+      show_for: form.show_for,
     };
     // Create fans out to every selected user (server makes one task each).
     // Edit keeps a single assignee, so it sends the first selected id.
@@ -902,6 +965,8 @@ function AddTaskModal({ onClose, onSaved, editing }) {
                     onChange={(e) => setSub(s._k, e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSub(); } }}
                   />
+                  {/* This subtask's own Show For. */}
+                  <ShowForPicker compact value={s.show_for} onChange={(v) => setSubShowFor(s._k, v)} users={users} designations={designations} testId={`sub-showfor-${i}`} />
                   <button type="button" onClick={() => removeSub(s._k)} className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg"><X size={15} /></button>
                 </div>
               ))}
@@ -931,6 +996,13 @@ function AddTaskModal({ onClose, onSaved, editing }) {
                 error={fieldErr.assignees}
               />
               {fieldErr.assignees && <p className="text-xs text-red-600 mt-1">{fieldErr.assignees}</p>}
+            </div>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <label className="text-xs text-gray-500 block">Show this task for</label>
+                <span className="text-[11px] text-gray-400">Only the chosen users / designations will see it. Each subtask has its own (eye icon).</span>
+              </div>
+              <ShowForPicker value={form.show_for} onChange={(v) => setForm((f) => ({ ...f, show_for: v }))} users={users} designations={designations} testId="task-showfor" />
             </div>
           </Section>
         </div>

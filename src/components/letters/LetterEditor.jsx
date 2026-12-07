@@ -11,7 +11,7 @@ import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichTex
 import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
-  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, newTable, newTextBlock, TABLE_HEAD_BG,
+  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
   resolveTextStyle, letterheadBase, LETTERHEAD_LINES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
@@ -898,7 +898,7 @@ export default function LetterEditor() {
   // Table editing — the SELECTED table of the selected page (a page can have several tables).
   const tables = page.flow.filter((b) => b.type === "table");
   const tbl = tables.find((t) => t.id === selTable) || tables[0] || null;
-  const T = tbl || { columns: [], rows: [], merges: [], cell_bg: {}, cell_nowrap: {}, serial: true, serial_label: "क्रम संख्या", head_bg: TABLE_HEAD_BG, head_color: "#ffffff" };
+  const T = tbl || { columns: [], rows: [], merges: [], cell_bg: {}, cell_nowrap: {}, serial: true, serial_label: "क्रम संख्या", head_bg: DEFAULT_GREY, head_color: "#ffffff" };
   const setTable = (patch) => { if (tbl) setBlockAt(pageIdx, tbl.id, patch); };
   // SRL numbers: one number's own size (d = step in pt; 0 = just select it). null size = back to the table's SRL size.
   const srlBase = (t) => t.serial_style?.size ?? blockStyle(doc, "table").size;
@@ -1174,7 +1174,7 @@ export default function LetterEditor() {
               <span className="font-semibold text-gray-600">Title heading colour</span>
               <label className="inline-flex items-center gap-1.5"><input type="color" value={doc.title_bg} onChange={(e) => set({ title_bg: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="title-bg" /> Background</label>
               <label className="inline-flex items-center gap-1.5"><input type="color" value={doc.title_color} onChange={(e) => set({ title_color: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="title-fg" /> Text</label>
-              <button type="button" onClick={() => set({ title_bg: TABLE_HEAD_BG.toLowerCase(), title_color: "#ffffff" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Default</button>
+              <button type="button" onClick={() => set({ title_bg: DEFAULT_GREY, title_color: "#ffffff" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Default</button>
             </div>
             {page.title !== "" && <StyleEditor label={`Title — Page ${pageIdx + 1} only`} value={page.title_style} base={{ ...blockStyle(doc, "title"), wrap: true }} noColor
               onChange={(v) => setPage({ title_style: v })} testId="style-page-title" />}
@@ -1222,7 +1222,7 @@ export default function LetterEditor() {
                 <span className="font-semibold text-gray-600">Table heading colour</span>
                 <label className="inline-flex items-center gap-1.5"><input type="color" value={T.head_bg} onChange={(e) => setTable({ head_bg: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="table-head-bg" /> Background</label>
                 <label className="inline-flex items-center gap-1.5"><input type="color" value={T.head_color} onChange={(e) => setTable({ head_color: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="table-head-fg" /> Text</label>
-                <button type="button" onClick={() => setTable({ head_bg: TABLE_HEAD_BG.toLowerCase(), head_color: "#ffffff" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Default</button>
+                <button type="button" onClick={() => setTable({ head_bg: DEFAULT_GREY, head_color: "#ffffff" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1"><RotateCcw size={12} /> Default</button>
               </div>
               <StyleEditor label="This table’s heading — size, style, wrap" value={T.head_style} base={{ ...blockStyle(doc, "table_head"), wrap: true }} noColor
                 onChange={(v) => setTable({ head_style: v })} testId="style-table-head" />

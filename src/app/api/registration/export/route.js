@@ -59,6 +59,7 @@ export async function GET(req) {
     let csv;
     let filename;
     if (report === "workers") {
+      if (searchParams.get("wsearch")) f.search = String(searchParams.get("wsearch")).trim().slice(0, 80) || null;   // the table's search box
       // The dashboard's Worker-wise Performance rows with the same filters, scope and ranking order — but EVERY matching
       // worker: a downloaded report is never cut to the on-screen Top-N (worker_limit only sizes the dashboard's own list).
       // The same Lok Sabha / Assembly filter as the screen (one resolution, applied in the query).

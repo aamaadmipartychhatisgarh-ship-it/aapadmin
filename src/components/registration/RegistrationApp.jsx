@@ -1,6 +1,5 @@
 "use client";
 
-import { screenWorkerColumns } from "@/lib/workerPerformanceColumns";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -8,7 +7,7 @@ import {
   BarChart3, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, Link2, Loader2,
   MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Shield, Trash2, Trophy,
   UserPlus, Users, Vote, X, UserCheck,
-  CalendarRange, FileSpreadsheet,
+  CalendarRange, FileSpreadsheet, ArrowDownWideNarrow, ArrowUpNarrowWide, UserX,
 } from "lucide-react";
 import { isTopAdmin, isCaller, isSuperAdmin, canManageRegistration, isAdmin } from "@/lib/permissions";
 import { usePageAccess } from "@/components/usePageAccess";
@@ -474,18 +473,23 @@ function DashboardTab({ filterQs, onWard, onError }) {
     // An Assembly that no longer belongs to the new Lok Sabha is cleared; a still-valid one is kept.
     if (v && asmF && !locOpts.assemblies.some((a) => String(a.id) === String(asmF) && String(a.lok_sabha_id) === String(v))) setAsmF("");
   };
-  const wpQs = (extra = {}) => filterQs({ ...extra, lok_sabha_id: lsF, assembly_id: asmF });
+  // Worker Count order (default: most workers first) and the table's own search box (debounced).
+  const [wsort, setWsort] = useState("desc");
+  const [wq, setWq] = useState("");
+  const [wSearch, setWSearch] = useState("");
+  useEffect(() => { const t = setTimeout(() => setWSearch(wq.trim()), 350); return () => clearTimeout(t); }, [wq]);
+  const wpQs = (extra = {}) => filterQs({ ...extra, lok_sabha_id: lsF, assembly_id: asmF, wsort, wsearch: wSearch });
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await fetch(`/api/registration/dashboard?${filterQs({ worker_limit: 200, block_limit: 100, lok_sabha_id: lsF, assembly_id: asmF })}`, { cache: "no-store" });
+      const r = await fetch(`/api/registration/dashboard?${filterQs({ worker_limit: 200, block_limit: 100, lok_sabha_id: lsF, assembly_id: asmF, wsort, wsearch: wSearch })}`, { cache: "no-store" });
       if (!r.ok) throw new Error();
       setData(await r.json());
     } catch {
       onError("Could not load the dashboard. Please try again.");
     } finally { setLoading(false); }
-  }, [filterQs, onError, lsF, asmF]);
+  }, [filterQs, onError, lsF, asmF, wsort, wSearch]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -537,58 +541,16 @@ function DashboardTab({ filterQs, onWard, onError }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <RankTable
-          title="Worker-wise Performance"
-          subtitle={`Top ${Math.min(200, data.workers.length)}${data.worker_totals && data.worker_totals.workers > data.workers.length ? ` of ${data.worker_totals.workers}` : ""}`}
-          exportHref={`/api/registration/export?${wpQs({ report: "workers", format: "xlsx" })}`}
-          exportLabel="Export Excel"
-          pdfHref={`/api/registration/export?${wpQs({ report: "workers", format: "pdf" })}`}
-          extraPdfs={[
-            { label: "Lok Sabha-wise PDF", testId: "export-pdf-ls", href: `/api/registration/export?${wpQs({ report: "workers", format: "pdf", group: "lok_sabha" })}` },
-            { label: "Assembly-wise PDF", testId: "export-pdf-asm", href: `/api/registration/export?${wpQs({ report: "workers", format: "pdf", group: "assembly" })}` },
-          ]}
-          filters={(
-            <div className="flex flex-wrap items-center gap-2" data-testid="wp-filters">
-              <select value={lsF} onChange={(e) => onLs(e.target.value)} aria-label="Lok Sabha" data-testid="wp-filter-ls" className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white max-w-[11rem]">
-                <option value="">All Lok Sabhas</option>
-                {locOpts.lok_sabhas.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-              </select>
-              <select value={asmF} onChange={(e) => setAsmF(e.target.value)} aria-label="Assembly" data-testid="wp-filter-asm" className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white max-w-[11rem]">
-                <option value="">All Assemblies</option>
-                {asmOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-              </select>
-              {(lsF || asmF) && <button type="button" onClick={() => { setLsF(""); setAsmF(""); }} data-testid="wp-filter-clear" className="text-xs text-gray-500 hover:underline">Clear</button>}
-            </div>
-          )}
-          meta={data.worker_totals ? (
-            <p className="px-4 py-2 text-xs text-gray-600 border-b border-gray-100 bg-gray-50/60" data-testid="wp-totals">
-              <span className="font-semibold text-gray-900">{data.worker_totals.workers}</span> user{data.worker_totals.workers === 1 ? "" : "s"} · Workers added{" "}
-              <span className="font-semibold text-gray-900">{data.worker_totals.new_workers}</span>
-            </p>
-          ) : null}
-          testId="worker-performance"
-          fit={screenWorkerColumns().map((c) => c.w)}
-          // Columns come from the shared configuration (lib/workerPerformanceColumns) - the same one the
-          // Excel and PDF exports use, so display and export can never drift apart.
-          head={screenWorkerColumns().map((c) => c.label)}
-          rows={data.workers.map((w) => screenWorkerColumns().map((c) => {
-            if (c.display === "rank") return <RankBadge key={c.key} rank={w.rank} compact />;
-            if (c.display === "name") return (
-              // The worker's own profile photo (the one already stored for this worker - same source as the Workers & Links roster, mapped by
-              // the worker's own record, never by name or phone) right before the name. Avatar falls back to initials for a missing or
-              // broken photo at the same fixed size, so the row never shifts.
-              <span key={c.key} className="flex items-center gap-2 min-w-0" data-testid="wp-name-cell">
-                <Avatar name={w.name} src={w.photo_url} size={28} className="bg-[#164FA3]/10 border border-gray-200 shrink-0" textClassName="text-[#164FA3] text-[10px]" />
-                <span className="font-semibold text-gray-900 min-w-0 break-words">{w.name}</span>
-              </span>
-            );
-            if (c.display === "total") return <span key={c.key} className="font-bold text-gray-900">{c.value(w)}</span>;
-            const v = c.value(w);
-            return v === "" ? "—" : v;
-          }))}
-          empty="No workers yet — add them in the Workers & Links tab."
-        />
+      <WorkerPerformance
+        data={data} loading={loading} wsort={wsort} setWsort={setWsort} wq={wq} setWq={setWq}
+        lsF={lsF} onLs={onLs} asmF={asmF} setAsmF={setAsmF} locOpts={locOpts} asmOptions={asmOptions}
+        exportHref={`/api/registration/export?${wpQs({ report: "workers", format: "xlsx" })}`}
+        pdfHref={`/api/registration/export?${wpQs({ report: "workers", format: "pdf" })}`}
+        lsPdfHref={`/api/registration/export?${wpQs({ report: "workers", format: "pdf", group: "lok_sabha" })}`}
+        asmPdfHref={`/api/registration/export?${wpQs({ report: "workers", format: "pdf", group: "assembly" })}`}
+      />
+
+      <div className="grid grid-cols-1 gap-3">
         <RankTable
           title="Block-wise Performance"
           subtitle={`Top ${Math.min(100, (data.blocks || []).length)}`}
@@ -609,6 +571,122 @@ function DashboardTab({ filterQs, onWard, onError }) {
           assembly is hidden on desktop or mobile (§8). */}
       <AssemblyRegistrationGraph assemblies={data.assemblies} />
     </div>
+  );
+}
+
+// WORKER-WISE PERFORMANCE — every worker (Top 200 on screen; the exports carry all) with photo, name, Worker ID, mobile,
+// Designation, Lok Sabha, Assembly and their Worker Count (with a bar against the best). Sorted by Worker Count: most first by
+// default; clicking the "Workers" heading switches to 0 first (ascending), and again back. Search + Lok Sabha / Assembly filters
+// go to the server, so the list, its totals and the Excel / PDF exports are always the same rows in the same order.
+function WorkerPerformance({ data, loading, wsort, setWsort, wq, setWq, lsF, onLs, asmF, setAsmF, locOpts, asmOptions, exportHref, pdfHref, lsPdfHref, asmPdfHref }) {
+  const rows = data.workers || [];
+  const t = data.worker_totals || {};
+  const max = Math.max(1, ...rows.map((w) => Number(w.new_workers) || 0));
+  const toggle = () => setWsort(wsort === "desc" ? "asc" : "desc");
+  const SortIcon = wsort === "desc" ? ArrowDownWideNarrow : ArrowUpNarrowWide;
+  const btn = "h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-semibold inline-flex items-center gap-1.5 text-gray-700 hover:bg-gray-50";
+  const statBox = (label, value, tone, testId) => (
+    <div className={`rounded-xl px-3 py-2 ${tone}`} data-testid={testId}>
+      <p className="text-[11px] font-medium opacity-80">{label}</p>
+      <p className="text-lg font-bold leading-tight">{Number(value || 0).toLocaleString("en-IN")}</p>
+    </div>
+  );
+  return (
+    <section className={cardCls} data-testid="worker-performance">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 pt-4">
+        <div>
+          <h3 className="text-base font-bold text-gray-900 flex items-center gap-2"><Trophy size={18} className="text-amber-500" /> Worker-wise Performance</h3>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {rows.length < (t.workers || 0) ? `Showing ${rows.length} of ${t.workers}` : `${rows.length} user${rows.length === 1 ? "" : "s"}`} · sorted by Worker Count, {wsort === "desc" ? "highest first" : "lowest first (0 at the top)"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2" data-testid="wp-exports">
+          <a href={exportHref} data-testid="export-csv" className={btn}><FileSpreadsheet size={14} className="text-emerald-600" /> Excel</a>
+          <a href={pdfHref} data-testid="export-pdf" className={btn}><FileText size={14} className="text-red-600" /> PDF</a>
+          <a href={lsPdfHref} data-testid="export-pdf-ls" className={btn}><FileText size={14} /> Lok Sabha-wise PDF</a>
+          <a href={asmPdfHref} data-testid="export-pdf-asm" className={btn}><FileText size={14} /> Assembly-wise PDF</a>
+        </div>
+      </div>
+      {/* Totals of the same filtered dataset (every matching user, not only the rows on screen). */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 px-4 pt-3" data-testid="wp-totals">
+        {statBox("Users", t.workers, "bg-blue-50 text-blue-900", "wp-total-users")}
+        {statBox("Workers added", t.new_workers, "bg-emerald-50 text-emerald-900", "wp-total-added")}
+        {statBox("Added at least 1", t.with_workers, "bg-amber-50 text-amber-900", "wp-total-active")}
+        {statBox("Added none (0)", t.zero_workers, "bg-gray-100 text-gray-700", "wp-total-zero")}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-gray-100" data-testid="wp-filters">
+        <div className="flex items-center gap-1.5 border border-gray-200 rounded-lg px-2.5 h-9 flex-1 min-w-[200px] max-w-sm bg-white">
+          <Search size={14} className="text-gray-400" />
+          <input value={wq} onChange={(e) => setWq(e.target.value)} placeholder="Search name, mobile or Worker ID" className="flex-1 text-sm outline-none bg-transparent" data-testid="wp-search" />
+          {wq && <button type="button" onClick={() => setWq("")} aria-label="Clear search" className="text-gray-400 hover:text-gray-700"><X size={14} /></button>}
+        </div>
+        <select value={lsF} onChange={(e) => onLs(e.target.value)} aria-label="Lok Sabha" data-testid="wp-filter-ls" className="h-9 border border-gray-200 rounded-lg px-2 text-sm bg-white max-w-[12rem]">
+          <option value="">All Lok Sabhas</option>
+          {locOpts.lok_sabhas.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
+        <select value={asmF} onChange={(e) => setAsmF(e.target.value)} aria-label="Assembly" data-testid="wp-filter-asm" className="h-9 border border-gray-200 rounded-lg px-2 text-sm bg-white max-w-[12rem]">
+          <option value="">All Assemblies</option>
+          {asmOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
+        <button type="button" onClick={toggle} data-testid="wp-sort" className={`${btn} ml-auto`} title="Sort by Worker Count">
+          <SortIcon size={14} /> Worker Count: {wsort === "desc" ? "High → Low" : "Low → High"}
+        </button>
+        {(lsF || asmF || wq) && <button type="button" onClick={() => { onLs(""); setAsmF(""); setWq(""); }} data-testid="wp-filter-clear" className="text-xs text-gray-500 hover:underline">Clear</button>}
+        {loading && <Loader2 size={15} className="animate-spin text-[#164FA3]" />}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm min-w-[760px]" data-testid="wp-table">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500 bg-gray-50">
+              <th className="px-4 py-2.5 font-semibold w-16">Rank</th>
+              <th className="px-3 py-2.5 font-semibold">Worker</th>
+              <th className="px-3 py-2.5 font-semibold">Designation</th>
+              <th className="px-3 py-2.5 font-semibold">Lok Sabha</th>
+              <th className="px-3 py-2.5 font-semibold">Assembly</th>
+              <th className="px-4 py-2.5 font-semibold w-56">
+                <button type="button" onClick={toggle} data-testid="wp-sort-head" aria-sort={wsort === "desc" ? "descending" : "ascending"}
+                  className="inline-flex items-center gap-1 uppercase tracking-wide font-semibold text-[#164FA3] hover:underline" title="Click to change the order">
+                  Workers <SortIcon size={13} />
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-500">{wq || lsF || asmF ? "No workers match the search / filters." : "No workers yet — add them in the Workers & Links tab."}</td></tr>
+            ) : rows.map((w) => {
+              const n = Number(w.new_workers) || 0;
+              return (
+                <tr key={w.id} className="border-t border-gray-100 hover:bg-blue-50/30" data-testid="wp-row" data-count={n}>
+                  <td className="px-4 py-2.5"><RankBadge rank={w.rank} compact /></td>
+                  <td className="px-3 py-2.5">
+                    <span className="flex items-center gap-2.5 min-w-0" data-testid="wp-name-cell">
+                      <Avatar name={w.name} src={w.photo_url} size={36} className="bg-[#164FA3]/10 border border-gray-200 shrink-0" textClassName="text-[#164FA3] text-xs" />
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-gray-900 break-words">{w.name}</span>
+                        <span className="block text-[11px] text-gray-500">{[w.worker_code, w.mobile].filter(Boolean).join(" · ")}</span>
+                      </span>
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 text-gray-700" data-testid="wp-designation">{w.designation || <span className="text-gray-300">—</span>}</td>
+                  <td className="px-3 py-2.5 text-gray-700">{w.lok_sabha_name || <span className="text-gray-300">—</span>}</td>
+                  <td className="px-3 py-2.5 text-gray-700">{w.assembly_name || <span className="text-gray-300">—</span>}</td>
+                  <td className="px-4 py-2.5">
+                    <span className="flex items-center gap-2">
+                      <span className="w-9 text-right font-bold text-gray-900" data-testid="wp-count">{n}</span>
+                      <span className="flex-1 h-2 rounded-full bg-gray-100 overflow-hidden" aria-hidden="true">
+                        <span className={`block h-full rounded-full ${n ? "bg-[#FCB712]" : ""}`} style={{ width: `${(n / max) * 100}%` }} />
+                      </span>
+                      {n === 0 && <UserX size={13} className="text-gray-300" title="No workers added" />}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

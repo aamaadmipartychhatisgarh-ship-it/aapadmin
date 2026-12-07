@@ -18,6 +18,7 @@ import PartySelect, { usePartyMaster, PartyLogo } from "@/components/PartySelect
 import { RatingScale, RatingBadge } from "@/components/KaryakartaRating";
 import InfluencerFollowUpReminders from "@/components/InfluencerFollowUpReminders";
 import InfluencerManagerModal from "@/components/InfluencerManagerModal";
+import PdfPrintButton from "@/components/PdfPrintButton";
 
 // Colour used across the dashboard.
 const BRAND = "#164FA3";
@@ -400,6 +401,8 @@ export default function InfluencersPage() {
             </span>
           )}
           <span className="ml-auto text-xs text-gray-400 hidden sm:inline">Grouped Lok Sabha → District · click an assembly to filter the list</span>
+          {/* Influencer-wise Count PDF — the cards + this table (download / print). */}
+          <PdfPrintButton url="/api/influencers/pdf?type=counts" title="Influencer-wise Count" fileName="AAP_Influencer_Count.pdf" testId="influencer-count-pdf" className="ml-2 sm:ml-0" />
         </div>
         <div className="overflow-x-auto max-h-[28rem] overflow-y-auto">
           <table className="w-full text-sm min-w-[520px]">
@@ -539,6 +542,13 @@ export default function InfluencersPage() {
 
       {/* Table */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+        {/* Influencer List PDF — separate from the count PDF: the influencers of the current search / filters, grouped by Joined By. */}
+        <div className="px-4 py-2.5 border-b border-gray-100 flex items-center gap-2">
+          <h2 className="text-sm font-bold text-gray-900">Influencer List</h2>
+          <span className="text-xs text-gray-400">{total.toLocaleString("en-IN")} shown</span>
+          <span className="ml-auto text-xs text-gray-400 hidden sm:inline">PDF: grouped by Joined By, with each one's total</span>
+          <PdfPrintButton url={`/api/influencers/pdf?type=list&${exportQs("pdf")}`} title="Influencer List" fileName="AAP_Influencer_List.pdf" testId="influencer-list-pdf" />
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>

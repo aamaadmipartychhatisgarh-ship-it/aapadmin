@@ -31,14 +31,25 @@ export default function AnnouncementRegister() {
   }
   useEffect(() => { load(); }, []);
 
-  // S.No. is the line's place in the whole register (oldest first) — it stays the same while searching.
+  // S.No. is each person's place in the whole register (oldest first) — it stays the same while searching.
   const all = useMemo(() => (rows || []).map((e, i) => ({ ...e, sno: i + 1 })), [rows]);
+  const lineMatch = (e, t) => [...COLS.map(([k]) => e[k]), e.title, e.subtitle].some((v) => String(v || "").toLowerCase().includes(t));
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
-    if (!t) return all;
-    return all.filter((e) => [...COLS.map(([k]) => e[k]), e.title, e.subtitle].some((v) => String(v || "").toLowerCase().includes(t)));
+    return t ? all.filter((e) => lineMatch(e, t)) : all;
   }, [all, q]);
-  const letters = useMemo(() => new Set(all.map((e) => e.doc_id)).size, [all]);
+  // One card per Announcement Letter (newest first), with its people in order.
+  const letters = useMemo(() => {
+    const m = new Map();
+    for (const e of shown) {
+      if (!m.has(e.doc_id)) m.set(e.doc_id, { doc_id: e.doc_id, ref_no: e.ref_no, dated: e.dated, title: e.title, subtitle: e.subtitle, deleted: !!e.doc_deleted, created_at: e.created_at, lines: [] });
+      m.get(e.doc_id).lines.push(e);
+    }
+    const order = [...new Set(all.map((e) => e.doc_id))];
+    return [...m.values()].map((l) => ({ ...l, no: order.indexOf(l.doc_id) + 1 })).sort((a, b) => b.no - a.no);
+  }, [shown, all]);
+  const letterCount = useMemo(() => new Set(all.map((e) => e.doc_id)).size, [all]);
+  const hasPeople = (l) => l.lines.some((e) => e.name || e.designation || e.lok_sabha || e.district || e.vidhan_sabha || e.block);
 
   async function exportXlsx() {
     const XLSX = await import("xlsx");
@@ -56,13 +67,13 @@ export default function AnnouncementRegister() {
     <div className="space-y-4">
       <PageHeader icon={BookOpenText} title="Announcement Register" description="Every announcement letter — filled in automatically from the letters (Reference No., Dated, the people announced and the Subject)."
         breadcrumb={[{ label: "Dashboard", href: "/dashboard" }, { label: "Announcement", href: "/dashboard/admin/announcement" }, { label: "Announcement Register" }]} />
-      <style>{`@media print{body *{visibility:hidden}#ann-register,#ann-register *{visibility:visible}#ann-register{position:absolute;left:0;top:0;width:100%}.no-print{display:none!important}}`}</style>
+      <style>{`@media print{body *{visibility:hidden}#ann-register,#ann-register *{visibility:visible}#ann-register{position:absolute;left:0;top:0;width:100%}.no-print{display:none!important}.reg-card{break-inside:avoid;page-break-inside:avoid;margin-bottom:14px}}`}</style>
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-3 flex flex-wrap items-center gap-2 no-print">
         <div className="flex items-center gap-1.5 border border-gray-200 rounded-lg px-2.5 h-9 flex-1 min-w-[220px] max-w-md">
           <Search size={15} className="text-gray-400" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search Ref. No., name, district, subject…" className="flex-1 outline-none text-sm bg-transparent" data-testid="reg-search" />
         </div>
-        <span className="text-xs text-gray-500" data-testid="reg-count">{all.length} entr{all.length === 1 ? "y" : "ies"} · {letters} letter{letters === 1 ? "" : "s"}{q.trim() ? ` · ${shown.length} shown` : ""}</span>
+        <span className="text-xs text-gray-500" data-testid="reg-count">{letterCount} letter{letterCount === 1 ? "" : "s"} · {all.length} entr{all.length === 1 ? "y" : "ies"}{q.trim() ? ` · ${letters.length} letter${letters.length === 1 ? "" : "s"} match` : ""}</span>
         <div className="ml-auto flex items-center gap-2">
           <button type="button" onClick={load} disabled={busy} className="h-9 px-3 rounded-lg border border-gray-200 text-sm inline-flex items-center gap-1.5 hover:bg-gray-50 disabled:opacity-50"><RefreshCw size={14} className={busy ? "animate-spin" : ""} /> Refresh</button>
           <button type="button" onClick={exportXlsx} disabled={!shown.length} className="h-9 px-3 rounded-lg border border-gray-200 text-sm inline-flex items-center gap-1.5 hover:bg-gray-50 disabled:opacity-50" data-testid="reg-xlsx"><Download size={14} /> Excel</button>
@@ -70,45 +81,69 @@ export default function AnnouncementRegister() {
         </div>
       </div>
       {err && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{err}</div>}
-      <div id="ann-register" className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
-        {rows === null ? <div className="py-16 flex justify-center"><Loader2 className="animate-spin text-[#164FA3]" /></div> : (
-          <table className="w-full text-sm border-collapse min-w-[1100px]" data-testid="reg-table">
-            <thead>
-              <tr className="bg-[#0B3A9A] text-white text-left">
-                <th className="px-2.5 py-2 font-semibold w-14">S.No.</th>
-                {COLS.map(([k, l]) => <th key={k} className="px-2.5 py-2 font-semibold whitespace-nowrap">{l}</th>)}
-                <th className="px-2.5 py-2 font-semibold min-w-[260px]">Subject</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.length === 0 ? (
-                <tr><td colSpan={COLS.length + 2} className="px-3 py-10 text-center text-gray-400">{all.length ? "No entries match your search." : "No announcements yet — save or export a letter on the Announcement page and it appears here."}</td></tr>
-              ) : shown.map((e, i) => {
-                const firstOfLetter = i === 0 || shown[i - 1].doc_id !== e.doc_id;
-                return (
-                  <tr key={e.id} data-testid="reg-row" className={`border-t ${firstOfLetter ? "border-gray-300" : "border-gray-100"} ${e.doc_deleted ? "bg-gray-50 text-gray-500" : "hover:bg-blue-50/40"}`}>
-                    <td className="px-2.5 py-2 text-gray-500">{e.sno}</td>
-                    <td className="px-2.5 py-2 font-medium whitespace-nowrap">
-                      {e.doc_deleted ? <span title="This letter was deleted — its record is kept">{e.ref_no || "—"} <span className="text-[10px] uppercase font-bold text-red-400">deleted</span></span>
-                        : <Link href={`/dashboard/admin/announcement?doc=${e.doc_id}`} className="text-[#164FA3] hover:underline" title="Open this letter">{e.ref_no || "—"}</Link>}
-                    </td>
-                    <td className="px-2.5 py-2 whitespace-nowrap">{e.dated}</td>
-                    <td className="px-2.5 py-2">{e.name}</td>
-                    <td className="px-2.5 py-2">{e.designation}</td>
-                    <td className="px-2.5 py-2">{e.lok_sabha}</td>
-                    <td className="px-2.5 py-2">{e.district}</td>
-                    <td className="px-2.5 py-2">{e.vidhan_sabha}</td>
-                    <td className="px-2.5 py-2">{e.block}</td>
-                    <td className="px-2.5 py-2" data-testid="reg-subject">
-                      {e.title && <div className="font-semibold text-gray-900">{e.title}</div>}
-                      {e.subtitle && <div className="underline underline-offset-2 text-gray-700">{e.subtitle}</div>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
+      <div id="ann-register" className="space-y-4" data-testid="reg-letters">
+        {rows === null ? <div className="py-16 flex justify-center bg-white rounded-2xl border border-gray-100"><Loader2 className="animate-spin text-[#164FA3]" /></div>
+          : letters.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-3 py-12 text-center text-gray-400">{all.length ? "No entries match your search." : "No announcements yet — save or export a letter on the Announcement page and it appears here."}</div>
+          ) : letters.map((l) => (
+            <section key={l.doc_id} data-testid="reg-letter" data-doc={l.doc_id}
+              className={`reg-card bg-white rounded-2xl border shadow-sm overflow-hidden ${l.deleted ? "border-gray-200 opacity-80" : "border-gray-200"}`}>
+              {/* Letter header: Reference No., Date and Subject stand out. */}
+              <header className="flex flex-wrap items-start gap-x-6 gap-y-2 px-4 py-3 bg-gradient-to-r from-[#164FA3]/[0.07] to-transparent border-b border-gray-200 border-l-4 border-l-[#164FA3]">
+                <div className="min-w-[180px]">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">Letter {l.no} · Reference No.</div>
+                  <div className="text-base font-bold text-gray-900 flex items-center gap-2" data-testid="reg-ref">
+                    {l.deleted ? <span>{l.ref_no || "—"}</span>
+                      : <Link href={`/dashboard/admin/announcement?doc=${l.doc_id}`} className="text-[#164FA3] hover:underline" title="Open this letter">{l.ref_no || "—"}</Link>}
+                    {l.deleted && <span className="text-[10px] uppercase font-bold text-red-500 bg-red-50 rounded px-1.5 py-0.5" title="This letter was deleted — its record is kept">deleted</span>}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">Dated</div>
+                  <div className="text-base font-bold text-gray-900" data-testid="reg-dated">{l.dated || "—"}</div>
+                </div>
+                <div className="flex-1 min-w-[220px]" data-testid="reg-subject">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">Subject</div>
+                  {l.title ? <div className="text-base font-bold text-gray-900">{l.title}</div> : null}
+                  {l.subtitle ? <div className="text-sm underline underline-offset-2 text-gray-700">{l.subtitle}</div> : null}
+                  {!l.title && !l.subtitle && <div className="text-sm text-gray-400">—</div>}
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">People</div>
+                  <div className="text-base font-bold text-[#164FA3]">{hasPeople(l) ? l.lines.length : 0}</div>
+                </div>
+              </header>
+              {hasPeople(l) ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full table-fixed text-sm border-collapse min-w-[860px]" data-testid="reg-table">
+                    {/* Same column widths in every card, so the letters line up one under another. */}
+                    <colgroup>{[6, 18, 22, 13, 13, 15, 13].map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}</colgroup>
+                    <thead>
+                      <tr className="bg-gray-50 text-gray-600 text-left text-[11px] uppercase tracking-wide">
+                        <th className="px-3 py-2 font-semibold w-16">S.No.</th>
+                        {COLS.filter(([k]) => k !== "ref_no" && k !== "dated").map(([k, lb]) => <th key={k} className="px-3 py-2 font-semibold whitespace-nowrap">{lb}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {l.lines.map((e) => (
+                        <tr key={e.id} data-testid="reg-row" className="border-t border-gray-100 hover:bg-blue-50/40">
+                          <td className="px-3 py-2 text-gray-500">{e.sno}</td>
+                          <td className="px-3 py-2 font-medium text-gray-900">{e.name}</td>
+                          <td className="px-3 py-2 break-words">{e.designation}</td>
+                          <td className="px-3 py-2">{e.lok_sabha}</td>
+                          <td className="px-3 py-2">{e.district}</td>
+                          <td className="px-3 py-2">{e.vidhan_sabha}</td>
+                          <td className="px-3 py-2">{e.block}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="px-4 py-3 text-sm text-gray-400" data-testid="reg-row">No people listed in this letter (S.No. {l.lines[0]?.sno}).</div>
+              )}
+            </section>
+          ))}
       </div>
     </div>
   );

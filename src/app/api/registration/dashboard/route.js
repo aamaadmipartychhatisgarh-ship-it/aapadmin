@@ -21,6 +21,8 @@ export async function GET(req) {
     await Promise.race([runAutoConvertBackfill(), new Promise((r) => setTimeout(r, 8000))]);
     const { searchParams } = new URL(req.url);
     const f = parseRegFilters(searchParams);
+    // Worker-wise Performance search box (name / mobile / Worker ID) — applies to that table and its totals only.
+    if (searchParams.get("wsearch")) f.search = String(searchParams.get("wsearch")).trim().slice(0, 80) || null;
     if (f.dateError) return NextResponse.json({ message: f.dateError }, { status: 400, headers: NO_STORE });
     // Zone-wise access control — a caller's whole dashboard is scoped to their
     // territory (counts, rankings, assembly graph, ward filter), enforced in SQL.
