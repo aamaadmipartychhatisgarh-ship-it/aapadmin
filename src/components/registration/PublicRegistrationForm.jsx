@@ -98,6 +98,7 @@ const STRINGS = {
     otpLabel: "OTP कोड", otpPh: "6 अंकों का कोड",
     verify: "जाँचें", verified: "नंबर सत्यापित ✓",
     verifyFirst: "कृपया पहले मोबाइल नंबर सत्यापित करें.",
+    reauthMsg: "आपका लॉगिन समाप्त हो गया. कृपया दोबारा सत्यापित करें — भरी गई जानकारी सुरक्षित है और सत्यापन के बाद अपने-आप सबमिट हो जाएगी.",
     changeNumber: "नंबर बदलें",
     errConstituency: "कृपया अपना विधानसभा क्षेत्र चुनें.",
     errSave: "सहेजा नहीं जा सका. कृपया दोबारा प्रयास करें.",
@@ -172,6 +173,7 @@ const STRINGS = {
     otpLabel: "OTP code", otpPh: "6-digit code",
     verify: "Verify", verified: "Number verified ✓",
     verifyFirst: "Please verify the mobile number first.",
+    reauthMsg: "Your sign-in has expired. Please verify again — what you typed is kept and will be submitted automatically after verification.",
     changeNumber: "Change number",
     errConstituency: "Please select your constituency.",
     errSave: "Could not save. Please try again.",
@@ -576,8 +578,13 @@ export default function PublicRegistrationForm({ token }) {
     finally { setOtpBusy(false); }
   }
 
+  // SIGN-IN EXPIRED WHILE FILLING (the karyakarta session lasts a few hours): instead of a dead-end "verify with OTP"
+  // message, the sign-in / OTP box opens right over the form (nothing typed is lost) and the entry is submitted again by
+  // itself once verified.
+  const [reauth, setReauth] = useState(false);
+  const resubmitRef = useRef(false);
   async function submit(e) {
-    e.preventDefault();
+    e?.preventDefault?.();
     setErr("");
     // The top question decides the record type: हाँ → worker, ना → voter.
     const isWorker = personType === "worker";
@@ -623,6 +630,7 @@ export default function PublicRegistrationForm({ token }) {
       // it carries detail the client cannot reconstruct, such as who already
       // registered that number. On failure we do NOT show success and keep the
       // form so the person can retry without losing what they typed.
+      if (r.status === 401) { setErr(t.reauthMsg); resubmitRef.current = true; setReauth(true); return; }
       if (!r.ok) { setErr(d?.message || t.errSave); return; }
       if (effectiveType === "worker") {
         // Worker Form: the form closes into a final success-only state (§9/§11).
@@ -640,6 +648,18 @@ export default function PublicRegistrationForm({ token }) {
       setSaving(false);
     }
   }
+
+  function onReauthed(handler) {
+    setSession({ required: true, authenticated: true, handler });
+    setReauth(false);
+  }
+  // After a successful re-sign-in, send the waiting entry again (once).
+  useEffect(() => {
+    if (!reauth && resubmitRef.current && session?.authenticated) {
+      resubmitRef.current = false;
+      submit();
+    }
+  }, [reauth, session]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const LangButton = (
     <button type="button" onClick={toggleLang}
@@ -1040,6 +1060,19 @@ export default function PublicRegistrationForm({ token }) {
 
         <p className="text-center text-[11px] text-gray-400 pb-4">{t.footer}</p>
       </main>
+      {reauth && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-50" data-testid="reg-reauth">
+          <div className="max-w-xl mx-auto px-4 pt-4">
+            <div className="text-sm rounded-xl border border-amber-200 bg-amber-50 text-amber-900 px-3 py-2">{t.reauthMsg}</div>
+          </div>
+          {token
+            ? <RegOtpGate base={otpBase} t={t} campaignName={boot?.campaign?.name} toggleLang={toggleLang} onVerified={onReauthed} />
+            : <RegLoginGate t={t} campaignName={boot?.campaign?.name} toggleLang={toggleLang} onLoggedIn={onReauthed} />}
+          <div className="max-w-xl mx-auto px-4 pb-6">
+            <button type="button" onClick={() => { resubmitRef.current = false; setReauth(false); }} className="w-full text-sm text-gray-500 underline">{t.cancel || "Cancel"}</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
