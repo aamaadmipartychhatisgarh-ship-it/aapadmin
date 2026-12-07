@@ -24,6 +24,7 @@ import { buildContactOrderBy, CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { callerZoneAccess, zoneContactClause } from "@/lib/callerZoneScope";
 import { ensureRfaSchema, RFA_STATUS_SQL, rfaStatusFilterClause } from "@/lib/rfa";
+import { ensureCallerTypeColumn, isTemporaryCaller } from "@/lib/callerType";
 
 // Cached feature-detect: does contacts.photo_verified exist yet? The Photo Update
 
@@ -62,6 +63,9 @@ export async function GET(req) {
     const canManage = await pageAllowed(session, "contacts", session && isSupervisor(session));
     const callerZone = canManage ? null : await callerZoneAccess(session);
     if (!canManage && !callerZone) {
+      if (session?.user && (await isTemporaryCaller(session.user.id))) {
+        return NextResponse.json({ message: "As a Temporary Caller you work only the contacts assigned to you — open My Workspace." }, { status: 401 });
+      }
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
     // The multi-designation join table must exist before the list query reads it.
@@ -288,6 +292,8 @@ export async function GET(req) {
     const countRows = await query(`SELECT COUNT(*) AS total FROM contacts c ${workerJoin} ${where}`, params);
     const total = Number(countRows[0]?.total || 0);
 
+    // Permanent / Temporary Caller: the assignee's Caller Type (a contact with a Temporary Caller is Disabled for Permanent Callers).
+    const hasCallerType = await ensureCallerTypeColumn();
     // Caller-submitted contacts stay identifiable after approval: who submitted them.
     const submittedBySql = (await hasApprovalStatusColumn())
       ? "(SELECT u2.username FROM users u2 WHERE u2.id = c.created_by_user_id) AS submitted_by_name,"
@@ -295,6 +301,7 @@ export async function GET(req) {
     const contacts = await query(
       `SELECT c.*,
               u.username AS assigned_to_username,
+              ${hasCallerType ? "u.caller_type" : "NULL"} AS assigned_caller_type,
               ld.name AS district_name,
               lw.name AS ward_name,
               -- Zone / Lok Sabha are shown from the contact's OWN column when set,

@@ -7,6 +7,7 @@ import { buildRuleMatch, zoneMatch } from "@/lib/assignmentRules";
 import { notWrongNumberClause, notNotInterestedClause, notPendingClause } from "@/lib/contactExtras";
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
+import { isTemporaryCaller } from "@/lib/callerType";
 
 // On-demand daily top-up for the signed-in caller. For each active rule, fill
 // the caller's queue up to the daily quota: first from the unassigned pool,
@@ -22,6 +23,8 @@ export async function POST() {
     }
     // Act as the impersonated caller when a Super Admin is viewing their board.
     const { userId } = await resolveActingUserId(session);
+    // A Temporary Caller gets ONLY what an Admin assigns by hand — never automatic daily top-ups from the Zone.
+    if (await isTemporaryCaller(userId)) return NextResponse.json({ assigned: 0, taken_from_others: 0, rules: 0, temporary: true });
 
     const pool = getPool();
     const conn = await pool.getConnection();

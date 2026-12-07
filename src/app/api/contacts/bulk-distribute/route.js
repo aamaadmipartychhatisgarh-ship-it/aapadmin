@@ -13,6 +13,7 @@ import { repeatOffExclusion } from "@/lib/repeatOff";
 import { ensureContactAssignmentsSchema, recordAssignments, completedAmong } from "@/lib/contactAssignments";
 import { logAudit } from "@/lib/audit";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
+import { ensureCallerTypeColumn, normalizeCallerType, tempEligibleSql } from "@/lib/callerType";
 
 // UPDATE ... WHERE id IN (...) is chunked at this size so one caller taking
 // thousands of contacts never builds a single enormous IN() list.
@@ -71,6 +72,15 @@ export async function POST(req) {
     if (callers.length !== callerIds.length) {
       return NextResponse.json({ message: "One or more selected users are not callers." }, { status: 400 });
     }
+    // Temporary Callers take only Member / no-designation contacts, so they are distributed on their own (never mixed with
+    // Permanent Callers in one run), and only eligible contacts are handed out to them.
+    await ensureCallerTypeColumn();
+    const typeRows = await query(`SELECT id, caller_type FROM users WHERE id IN (${callerIds.map(() => "?").join(",")})`, callerIds);
+    const tempCount = typeRows.filter((u) => normalizeCallerType(u.caller_type) === "temporary").length;
+    if (tempCount && tempCount !== callerIds.length) {
+      return NextResponse.json({ message: "Distribute to Temporary Callers separately from Permanent Callers — Temporary Callers only take Member / no-designation contacts." }, { status: 400 });
+    }
+    const tempOnly = tempCount > 0;
 
     // reassign (default FALSE — §8): existing assignments must stay intact unless
     // the caller EXPLICITLY opts in. Default preserves other callers' contacts —
@@ -140,6 +150,7 @@ export async function POST(req) {
 
     // How many to fetch. "even" mode takes every matching row (no cap); only
     // "perCaller" imposes a deliberate, admin-specified capacity.
+    if (tempOnly) where += ` AND ${tempEligibleSql("c")}`;   // only Member / no-designation contacts for Temporary Callers
     const capacity = mode === "perCaller" ? perCaller * callers.length : null;
     const limitSql = capacity ? " LIMIT " + capacity : "";
     const stampAssignedAt = await contactsHaveAssignedAt();

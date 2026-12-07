@@ -6,6 +6,7 @@ import { repeatOffExclusion } from "@/lib/repeatOff";
 import { logAudit } from "@/lib/audit";
 import { ensureContactAssignmentsSchema, recordAssignments, endAssignments, completedAmong } from "@/lib/contactAssignments";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
+import { ensureCallerTypeColumn, normalizeCallerType, ineligibleForTemporary, TEMP_ONLY_MESSAGE, heldByTemporarySql } from "@/lib/callerType";
 
 // SINGLE contact assignment (the Contacts page's per-row "Assigned to" control) - the same rules as the
 // bulk Distribute (api/contacts/bulk-distribute), applied to one contact:
@@ -32,11 +33,16 @@ export async function assignSingleContact(session, contactId, userId) {
     await conn.beginTransaction();
     let assignee = null;
     if (target !== null) {
-      const [[u]] = await conn.query("SELECT id, role, username, is_active FROM users WHERE id = ?", [target]);
+      await ensureCallerTypeColumn();
+      const [[u]] = await conn.query("SELECT id, role, username, is_active, caller_type FROM users WHERE id = ?", [target]);
       if (!u) { await conn.rollback(); return { status: 400, message: "That user does not exist." }; }
       if (normalizeRole(u.role) !== ROLES.CALLER) { await conn.rollback(); return { status: 400, message: "Contacts can only be assigned to a caller." }; }
       if (u.is_active != null && Number(u.is_active) === 0) { await conn.rollback(); return { status: 400, message: "That caller account is disabled." }; }
       assignee = u;
+      // A Temporary Caller may only be given a Member / no-designation contact.
+      if (normalizeCallerType(u.caller_type) === "temporary" && (await ineligibleForTemporary([cid], (sql, p) => conn.query(sql, p))).length) {
+        await conn.rollback(); return { status: 409, message: TEMP_ONLY_MESSAGE };
+      }
     }
     // The contact, inside the caller's geographic scope (as bulk), locked for this write.
     const scope = scopeFilterSync(session.user, "c");
@@ -226,4 +232,53 @@ export async function removeOwnAssignments(session, contactIds) {
       ? `Removed ${removed.length} assignment${removed.length === 1 ? "" : "s"}${parts.length ? `; not removed: ${parts.join(", ")}.` : "."}`
       : `No assignment was removed${parts.length ? `: ${parts.join(", ")}` : ""}.`,
   };
+}
+
+// PERMANENT CALLER removes a TEMPORARY Caller's assignment from contacts of their own Zone (Admins use the normal unassign). For each
+// contact, under a row lock: it must be in the caller's Zone and currently held by a Temporary Caller. It goes back to the Zone (pool)
+// at once — Enabled again for every Permanent Caller of the Zone, with no manual activation. Returns per-contact results.
+export async function removeTemporaryAssignments(session, zoneId, contactIds) {
+  const ids = [...new Set((Array.isArray(contactIds) ? contactIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length) return { status: 400, message: "Select at least one contact." };
+  if (ids.length > 500) return { status: 400, message: "Select at most 500 contacts at a time." };
+  if (!zoneId) return { status: 403, message: "You have no Zone assigned." };
+  await ensureCallerTypeColumn();
+  await ensureContactAssignmentsSchema();
+  const stampAt = await contactsHaveAssignedAt();
+  const stampBy = await contactsHaveAssignedBy();
+  const z = zoneMatch(zoneId, "c");
+  const conn = await getPool().getConnection();
+  const removed = [], skipped = [];
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query(
+      `SELECT c.id, c.assigned_to_user_id, tu.caller_type, tu.username
+         FROM contacts c LEFT JOIN users tu ON tu.id = c.assigned_to_user_id
+        WHERE c.id IN (${ids.map(() => "?").join(",")}) ${z.where} FOR UPDATE`, [...ids, ...z.params]);
+    const byId = new Map(rows.map((r) => [Number(r.id), r]));
+    for (const id of ids) {
+      const r = byId.get(id);
+      if (!r) { skipped.push({ id, reason: "Not in your Zone." }); continue; }
+      if (r.assigned_to_user_id == null || normalizeCallerType(r.caller_type) !== "temporary") { skipped.push({ id, reason: "Not assigned to a Temporary Caller." }); continue; }
+      removed.push({ id, from: r.username });
+    }
+    if (removed.length) {
+      const rid = removed.map((x) => x.id);
+      await conn.query(
+        `UPDATE contacts SET assigned_to_user_id = NULL${stampAt ? ", assigned_at = NULL" : ""}${stampBy ? ", assigned_by_user_id = NULL" : ""}, locked_by_user_id = NULL, locked_at = NULL
+          WHERE id IN (${rid.map(() => "?").join(",")})`, rid);
+      await endAssignments(conn, rid, "returned_to_pool");
+    }
+    await conn.commit();
+  } catch (e) {
+    await conn.rollback().catch(() => {});
+    throw e;
+  } finally {
+    conn.release();
+  }
+  if (removed.length) {
+    logAudit(session, { action: "contact.temp_unassign", entityType: "contact", entityId: removed.map((x) => x.id).join(","), details: { removed } }).catch(() => {});
+    emitLiveEvent(LIVE_EVENTS.CONTACT_ASSIGNED, { count: removed.length });
+  }
+  return { status: 200, removed: removed.length, skipped, message: removed.length ? `${removed.length} contact${removed.length === 1 ? "" : "s"} taken back from the Temporary Caller — available for calling again.` : "Nothing was changed." };
 }

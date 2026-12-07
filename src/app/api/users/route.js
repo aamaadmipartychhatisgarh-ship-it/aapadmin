@@ -7,6 +7,7 @@ import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import bcrypt from "bcryptjs";
 import { ensureTerritoryColumns, saveTerritory, parseIds, namesFor } from "@/lib/userTerritory";
+import { ensureCallerTypeColumn, normalizeCallerType } from "@/lib/callerType";
 
 export async function POST(req) {
   try {
@@ -17,7 +18,7 @@ export async function POST(req) {
       return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    const { username, password, role, home_district_id, scope_zone_id, scope_assembly_id, page_keys, lok_sabha_ids, district_ids } = await req.json();
+    const { username, password, role, home_district_id, scope_zone_id, scope_assembly_id, page_keys, lok_sabha_ids, district_ids, caller_type } = await req.json();
 
     if (!username || !password) {
       return Response.json({ message: "Username and password are required" }, { status: 400 });
@@ -52,6 +53,10 @@ export async function POST(req) {
     // starts with ZERO pages until an admin assigns some via Page Access.
     // setUserPages marks the user managed and stores exactly this set.
     await setUserPages(ins.insertId, initialPages, session.user.id);
+    // Caller Type (Permanent / Temporary) — callers only.
+    if (userRole === "caller" && (await ensureCallerTypeColumn())) {
+      await query("UPDATE users SET caller_type = ? WHERE id = ?", [normalizeCallerType(caller_type), ins.insertId]);
+    }
     // One or more Lok Sabhas / Districts (the first District becomes the user's District).
     if (lok_sabha_ids !== undefined || district_ids !== undefined) {
       await saveTerritory(ins.insertId, { lok_sabha_ids, district_ids: district_ids !== undefined ? district_ids : undefined });
@@ -79,11 +84,12 @@ export async function GET() {
     }
 
     await ensureTerritoryColumns();
+    const hasCt = await ensureCallerTypeColumn();
     const users = await query(
       `SELECT u.id, u.username, u.role, u.created_at, u.last_seen_at, u.is_active,
               u.home_district_id, l.name AS home_district_name,
               u.scope_zone_id, z.name AS zone_name, u.scope_assembly_id, u.photo_url,
-              u.scope_lok_sabha_id, u.scope_lok_sabha_ids, u.scope_district_ids
+              u.scope_lok_sabha_id, u.scope_lok_sabha_ids, u.scope_district_ids${hasCt ? ", u.caller_type" : ""}
          FROM users u
          LEFT JOIN locations l ON l.id = u.home_district_id
          LEFT JOIN locations z ON z.id = u.scope_zone_id
@@ -99,6 +105,7 @@ export async function GET() {
       u.lok_sabha_names = u.lok_sabha_ids.map((id) => names.get(id)).filter(Boolean);
       u.district_names = u.district_ids.map((id) => names.get(id)).filter(Boolean);
       delete u.scope_lok_sabha_ids; delete u.scope_district_ids;
+      u.caller_type = u.role === "caller" ? normalizeCallerType(u.caller_type) : null;
     }
     return Response.json({ users }, { status: 200 });
   } catch (error) {

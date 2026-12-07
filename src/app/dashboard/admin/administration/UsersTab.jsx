@@ -49,6 +49,29 @@ function AssignList({ label, options, value, onChange, testId, hint, dark = fals
   );
 }
 
+// Caller Type for a caller: Permanent (whole Zone's calling data) or Temporary (only contacts assigned to them; Member / blank
+// designation contacts only; no Zone needed).
+function CallerTypePick({ value, onChange, testId, light = false }) {
+  const opts = [
+    ["permanent", "Permanent Caller", "Works the complete calling data of their Zone."],
+    ["temporary", "Temporary Caller", "Only contacts assigned to them (Member / no designation). Zone not needed."],
+  ];
+  return (
+    <div data-testid={testId}>
+      <label className="text-xs text-gray-500">Caller Type</label>
+      <div className="grid grid-cols-2 gap-2 mt-1">
+        {opts.map(([k, label, hint]) => (
+          <button key={k} type="button" onClick={() => onChange(k)} aria-pressed={value === k} data-testid={`${testId}-${k}`}
+            className={`text-left rounded-xl border px-3 py-2 ${value === k ? "border-[#164FA3] bg-blue-50 ring-1 ring-[#164FA3]" : `border-gray-200 ${light ? "bg-white" : "bg-gray-100"} hover:bg-gray-50`}`}>
+            <span className="block text-sm font-semibold text-gray-900">{label}</span>
+            <span className="block text-[11px] text-gray-500 leading-snug">{hint}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // "Raipur, Durg" or "—".
 const listText = (names) => (names && names.length ? names.join(", ") : "—");
 
@@ -68,6 +91,7 @@ export default function UsersTab({ session }) {
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("caller");
   const [zoneId, setZoneId] = useState("");
+  const [callerType, setCallerType] = useState("permanent");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -143,7 +167,7 @@ export default function UsersTab({ session }) {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ username, password, role, scope_zone_id: zoneId || null, lok_sabha_ids: lsIds, district_ids: districtIds }),
+        body: JSON.stringify({ username, password, role, scope_zone_id: zoneId || null, lok_sabha_ids: lsIds, district_ids: districtIds, ...(role === "caller" ? { caller_type: callerType } : {}) }),
       });
 
       const data = await res.json();
@@ -154,6 +178,7 @@ export default function UsersTab({ session }) {
         setPassword("");
         setRole("caller");
         setZoneId("");
+        setCallerType("permanent");
         setLsIds([]);
         setDistrictIds([]);
         fetchUsers();
@@ -211,6 +236,7 @@ export default function UsersTab({ session }) {
                 <option key={r} value={r}>{roleLabel(r)}</option>
               ))}
             </select>
+            {role === "caller" && <CallerTypePick value={callerType} onChange={setCallerType} testId="new-user-caller-type" />}
             <select
               value={zoneId}
               onChange={(e) => setZoneId(e.target.value)}
@@ -304,6 +330,11 @@ export default function UsersTab({ session }) {
                       }`}>
                         {roleLabel(u.role)}
                       </span>
+                      {u.role === "caller" && (
+                        <span data-testid={`user-caller-type-${u.id}`} className={`ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${u.caller_type === "temporary" ? "bg-orange-200 text-orange-900" : "bg-white/15 text-blue-50"}`}>
+                          {u.caller_type === "temporary" ? "Temporary" : "Permanent"}
+                        </span>
+                      )}
                     </td>
                     <td className="py-4">
                       <select
@@ -378,6 +409,7 @@ function EditUserModal({ user, zones, districts, lokSabhas, onClose, onSaved }) 
   const [password, setPassword] = useState("");
   const [role, setRole] = useState(normalizeRole(user.role));
   const [zoneId, setZoneId] = useState(user.scope_zone_id || "");
+  const [callerType, setCallerType] = useState(user.caller_type || "permanent");
   const [lsIds, setLsIds] = useState(user.lok_sabha_ids || []);
   const [districtIds, setDistrictIds] = useState(user.district_ids || []);
   const [saving, setSaving] = useState(false);
@@ -385,7 +417,7 @@ function EditUserModal({ user, zones, districts, lokSabhas, onClose, onSaved }) 
 
   async function save() {
     setSaving(true); setError("");
-    const patch = { username, role, scope_zone_id: zoneId || null };
+    const patch = { username, role, scope_zone_id: zoneId || null, ...(role === "caller" ? { caller_type: callerType } : {}) };
     // Lok Sabha / District lists are sent only when changed, so saving a name / role never changes anyone's area.
     const same = (a, b) => (a || []).map(String).join(",") === (b || []).map(String).join(",");
     if (!same(lsIds, user.lok_sabha_ids)) patch.lok_sabha_ids = lsIds;
@@ -421,6 +453,7 @@ function EditUserModal({ user, zones, districts, lokSabhas, onClose, onSaved }) 
             {ASSIGNABLE_ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
           </select>
         </div>
+        {role === "caller" && <CallerTypePick value={callerType} onChange={setCallerType} testId="edit-user-caller-type" light />}
         <div>
           <label className="text-xs text-gray-500">Zone</label>
           <select className={inp + " appearance-none"} value={zoneId} onChange={(e) => setZoneId(e.target.value)}>

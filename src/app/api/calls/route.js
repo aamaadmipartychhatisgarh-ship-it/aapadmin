@@ -12,6 +12,7 @@ import { hasWrongNumberColumn, hasWrongNumberDetailColumns, hasFollowUpTimeColum
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
 import { normalizeDurationSeconds } from "@/lib/callDuration";
 import { callTextLimits, fitToColumn } from "@/lib/callColumns";
+import { ensureCallerTypeColumn, normalizeCallerType, isTemporaryCaller } from "@/lib/callerType";
 
 // One-time, idempotent cleanup of historical INVALID durations: any row whose
 // stored duration_seconds is negative (a legacy start/end pair that resolved
@@ -307,6 +308,20 @@ async function postOnce(req, body, canRetry) {
 
     const data = JSON.parse(body);
     ctx = { user: actingUserId, contact: data?.contact_id ?? null, status: data?.status_id ?? null };
+    // PERMANENT / TEMPORARY CALLER: a contact held by a Temporary Caller is Disabled for everyone else (no calling entry can be
+    // created for it), and a Temporary Caller can only log calls for the contacts assigned to them.
+    if (data?.contact_id) {
+      await ensureCallerTypeColumn();
+      const [held] = await query(
+        `SELECT c.assigned_to_user_id, tu.caller_type FROM contacts c LEFT JOIN users tu ON tu.id = c.assigned_to_user_id WHERE c.id = ?`, [data.contact_id]);
+      const holderTemp = held && held.assigned_to_user_id != null && normalizeCallerType(held.caller_type) === "temporary";
+      if (holderTemp && String(held.assigned_to_user_id) !== String(actingUserId)) {
+        return Response.json({ message: "This contact is assigned to a Temporary Caller, so it is disabled for you. It becomes available again when that assignment is removed." }, { status: 403 });
+      }
+      if (held && String(held.assigned_to_user_id ?? "") !== String(actingUserId) && (await isTemporaryCaller(actingUserId))) {
+        return Response.json({ message: "As a Temporary Caller you can only call the contacts assigned to you." }, { status: 403 });
+      }
+    }
     const {
       destination,
       designation_id,

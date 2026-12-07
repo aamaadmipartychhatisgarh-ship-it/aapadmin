@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { isSupervisorRole } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { supervisorCallerScopeFilter } from "@/lib/supervisorScope";
+import { ensureCallerTypeColumn } from "@/lib/callerType";
 
 // GET /api/supervisor/contacts/callers — caller accounts within this
 // supervisor's own territory only. Never leaks callers belonging to other
@@ -18,8 +19,9 @@ export async function GET() {
     // one gets all callers (full oversight) — supervisorCallerScopeFilter
     // returns an empty clause in that case.
     const scope = supervisorCallerScopeFilter(session.user, "u");
+    const hasCt = await ensureCallerTypeColumn();
     const users = await query(
-      `SELECT u.id, u.username, u.role, u.home_district_id, l.name AS home_district_name
+      `SELECT u.id, u.username, u.role, u.home_district_id, l.name AS home_district_name${hasCt ? ", u.caller_type" : ""}
          FROM users u
          LEFT JOIN locations l ON l.id = u.home_district_id
         WHERE u.role IN ('caller', 'user', 'agent') ${scope.where}

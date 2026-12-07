@@ -12,6 +12,7 @@ import { dueClause } from "@/lib/followup";
 import { buildAssignedFilters } from "@/lib/workspaceFilters";
 import { parseContactId } from "@/lib/contactId";
 import { isMemberContact } from "@/lib/memberWorkflow";
+import { isTemporaryCaller } from "@/lib/callerType";
 
 // Body: { contact_id?: number }
 // If contact_id given: claim that specific contact (must be assigned to user OR in pool with same district).
@@ -59,6 +60,9 @@ export async function POST(req) {
     // A reminder is due at its date + optional time (feature-detected).
     const dueSql = dueClause("", await hasFollowUpTimeColumn());
 
+    // A Temporary Caller works ONLY the contacts assigned to them: no Zone pool, no Zone needed.
+    const temporary = await isTemporaryCaller(userId);
+
     const pool = getPool();
     const conn = await pool.getConnection();
     try {
@@ -80,21 +84,21 @@ export async function POST(req) {
           `SELECT * FROM contacts WHERE id = ?
              AND is_completed = 0${notWrong}${notInterested}${repeatOff}${notPending}
              AND (locked_by_user_id IS NULL OR locked_by_user_id = ? OR locked_at < NOW() - INTERVAL 10 MINUTE)
-             AND (assigned_to_user_id = ?
+             AND (assigned_to_user_id = ?${temporary ? "" : `
                   OR (assigned_to_user_id IS NULL
-                       AND ${dueSql}))
+                       AND ${dueSql})`})
            FOR UPDATE`,
           [explicitId, userId, userId]
         );
         row = rows[0];
       } else {
         const [[me]] = await conn.execute(`SELECT home_district_id, scope_zone_id FROM users WHERE id = ?`, [userId]);
-        if (!me?.home_district_id && !me?.scope_zone_id) {
+        if (!temporary && !me?.home_district_id && !me?.scope_zone_id) {
           await conn.rollback();
           return NextResponse.json({ message: "No territory set. Ask an admin to assign a zone." }, { status: 400 });
         }
         // Territory: the caller's zone if set, otherwise their home district.
-        const terr = me.scope_zone_id
+        const terr = !me?.scope_zone_id && !me?.home_district_id ? { where: " AND 1 = 0", params: [] } : me.scope_zone_id
           ? zoneMatch(me.scope_zone_id, "")
           : { where: " AND district_id = ?", params: [me.home_district_id] };
         // Explicit assignments are NOT zone-restricted: a contact assigned to
@@ -153,7 +157,7 @@ export async function POST(req) {
           );
           if (assignedRows[0]) {
             row = assignedRows[0];
-          } else if (!af.active) {
+          } else if (!af.active && !temporary) {
             // TIER 3: territory pool fallback — ONLY when no filter is active.
             // With an active filter, Start Next Call must never leave the
             // caller's filtered "Assigned to You" dataset (no random/pool pick).

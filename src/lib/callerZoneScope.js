@@ -3,6 +3,7 @@ import { normalizeRole, ROLES } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { zoneMatch } from "@/lib/assignmentRules";
 import { callerOwnsContact } from "@/lib/callerContactAccess";
+import { isTemporaryCaller } from "@/lib/callerType";
 
 // CALLER ZONE CONTACTS — a caller may VIEW every contact of the Zone they are
 // currently assigned (users.scope_zone_id, set by an Admin), read-only. This is
@@ -32,6 +33,8 @@ export function zoneContactClause(zoneId, alias = "c") {
 export async function callerZoneAccess(session) {
   if (!session?.user || normalizeRole(session.user.role) !== ROLES.CALLER) return null;
   if (!(await pageAllowed(session, CALLER_ZONE_CONTACTS_PAGE, true))) return null;
+  // A Temporary Caller never sees the Zone's calling data — only the contacts assigned to them (My Workspace).
+  if (await isTemporaryCaller(session.user.id)) return null;
   const [u] = await query("SELECT scope_zone_id FROM users WHERE id = ?", [session.user.id]);
   return { zoneId: u?.scope_zone_id ?? null };
 }

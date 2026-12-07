@@ -1189,7 +1189,7 @@ export default function ContactsModule({ session, mode }) {
             return (
               <button key={u.id} onClick={() => toggleBulkCaller(u.id)}
                 className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${on ? "bg-[#164FA3] text-white border-[#164FA3]" : "bg-white text-gray-600 border-gray-200 hover:border-[#164FA3]"}`}>
-                {on ? "✓ " : ""}{u.username}
+                {on ? "✓ " : ""}{u.username}{u.caller_type === "temporary" ? " · Temporary" : ""}
               </button>
             );
           })}
@@ -1415,8 +1415,9 @@ export default function ContactsModule({ session, mode }) {
                       className="text-xs border border-gray-200 rounded px-2 py-1 bg-white"
                     >
                       <option value="">— pool —</option>
-                      {users.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
+                      {users.map((u) => <option key={u.id} value={u.id}>{u.username}{u.caller_type === "temporary" ? " (Temporary)" : ""}</option>)}
                     </select>
+                    {c.assigned_caller_type === "temporary" && <span className="ml-1 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-orange-100 text-orange-800" data-testid="contact-temp-badge" title="With a Temporary Caller — Disabled for the Zone's Permanent Callers until removed">Temporary</span>}
                   </td>
                   {isSuperAdmin(session) && (
                     <td className="px-4 py-3"><ConvertControl contact={c} onDone={setMessage} onFail={setError} /></td>
@@ -1673,7 +1674,7 @@ function ContactTaskModal({ contact, users, onClose, onSaved }) {
         </div>
         <select className={inp} value={form.assigned_to_user_id} onChange={(e) => setForm({ ...form, assigned_to_user_id: e.target.value })}>
           <option value="">Assign to caller (optional)…</option>
-          {users.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
+          {users.map((u) => <option key={u.id} value={u.id}>{u.username}{u.caller_type === "temporary" ? " (Temporary)" : ""}</option>)}
         </select>
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>

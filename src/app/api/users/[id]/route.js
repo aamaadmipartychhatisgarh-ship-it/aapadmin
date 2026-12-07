@@ -6,6 +6,7 @@ import { query, getPool } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import bcrypt from "bcryptjs";
 import { saveTerritory } from "@/lib/userTerritory";
+import { ensureCallerTypeColumn, normalizeCallerType } from "@/lib/callerType";
 
 export async function PUT(req, { params }) {
   try {
@@ -57,6 +58,10 @@ export async function PUT(req, { params }) {
       vals.push(bcrypt.hashSync(data.password, 10));
     }
 
+    // Caller Type (Permanent / Temporary).
+    if ("caller_type" in data && (await ensureCallerTypeColumn())) {
+      sets.push("caller_type = ?"); vals.push(normalizeCallerType(data.caller_type));
+    }
     const terr = "lok_sabha_ids" in data || "district_ids" in data;
     if (sets.length === 0 && !terr) return NextResponse.json({ message: "No fields to update" }, { status: 400 });
     if (sets.length) {
