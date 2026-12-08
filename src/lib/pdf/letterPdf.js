@@ -7,7 +7,7 @@ import path from "path";
 import { existsSync } from "fs";
 import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import {
-  normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
+  normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC,
 } from "@/lib/letterTemplates";
 
@@ -396,6 +396,53 @@ function PageContent({ doc, page }) {
   ];
 }
 
+// ---- SINGLE-PAGE LAYOUT (see pageFit in letterTemplates) -------------------------------------------------------------
+// The page content is built at its normal size (CONTENT_W wide) and then ZOOMED by k: every size in it — font sizes, widths,
+// margins, paddings, borders — is multiplied by k, so the whole letter shrinks evenly onto one A4 sheet exactly like the editor
+// (which applies the same k as a CSS scale). Line-height multipliers, flex ratios and SVG view boxes are proportions and stay.
+const ZOOM_KEYS = new Set(["fontSize", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "top", "left", "right", "bottom",
+  "margin", "marginTop", "marginBottom", "marginLeft", "marginRight", "marginHorizontal", "marginVertical",
+  "padding", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "paddingHorizontal", "paddingVertical",
+  "borderWidth", "borderTopWidth", "borderBottomWidth", "borderLeftWidth", "borderRightWidth", "borderRadius", "letterSpacing", "gap", "rowGap", "columnGap"]);
+const flatStyle = (st) => (Array.isArray(st) ? Object.assign({}, ...st.flat(Infinity).filter(Boolean)) : st);
+function zoomStyle(st, k) {
+  if (!st) return st;
+  const o = { ...flatStyle(st) };
+  for (const key of Object.keys(o)) {
+    const v = o[key];
+    if (typeof v !== "number") continue;
+    if (ZOOM_KEYS.has(key)) o[key] = v * k;
+    else if (key === "lineHeight" && v > 4) o[key] = v * k;   // an absolute line height (points); small numbers are multipliers
+  }
+  return o;
+}
+// Resolve function components (TitleBadge, SText, Table, Signatures…) down to react-pdf elements.
+function hostOf(node) {
+  let n = node, guard = 0;
+  while (React.isValidElement(n) && typeof n.type === "function" && guard++ < 20) n = n.type(n.props);
+  return n;
+}
+function zoomTree(node, k) {
+  if (node == null || typeof node === "boolean" || typeof node === "string" || typeof node === "number") return node;
+  if (Array.isArray(node)) return node.map((c) => zoomTree(c, k));
+  if (!React.isValidElement(node)) return node;
+  if (typeof node.type === "function") return zoomTree(hostOf(node), k);
+  const { children, ...props } = node.props;
+  if (props.style) props.style = zoomStyle(props.style, k);
+  if (node.type === Svg) { if (typeof props.width === "number") props.width *= k; if (typeof props.height === "number") props.height *= k; }
+  const kids = children === undefined ? [] : [].concat(children).map((c) => zoomTree(c, k));
+  return h(node.type, { ...props, key: node.key ?? undefined }, ...kids);
+}
+// Section spacing (gap %): the space ABOVE each section of the page.
+function gapTop(node, g) {
+  if (g === 1 || !node) return node;
+  const host = hostOf(node);
+  if (!React.isValidElement(host)) return host;
+  const st = flatStyle(host.props.style) || {};
+  if (typeof st.marginTop !== "number") return host;
+  return React.cloneElement(host, { style: { ...st, marginTop: st.marginTop * g } });
+}
+
 // EDITABLE PDF: the exported PDF carries the whole document (gzip + base64, behind the marker "AAPDOC1:") in its
 // Keywords field, so uploading that PDF back on the Announcement page reopens it fully editable. Plain viewers ignore it.
 export const EMBED_MARKER = "AAPDOC1:";
@@ -418,14 +465,26 @@ function LetterDocument({ doc }) {
   return h(Document, { title: String(first.title || first.subject || "Announcement"), author: doc.letterhead.party_name, creator: "AAP Admin · Announcement", keywords: embedPayload(doc) },
     ...doc.pages.map((page, i) => {
       const m = headerMetrics(doc.letterhead);
+      const L = normalizePageLayout(page.layout);
+      const fit = pageFit(L, m);
+      const content = PageContent({ doc, page }).filter(Boolean).map((el) => gapTop(el, fit.gap));
+      const items = page.items.length ? h(View, { fixed: true, style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: PAGE_H },
+        render: ({ subPageNumber }) => (subPageNumber === 1 ? h(View, { style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: PAGE_H } }, ...Items({ items: page.items })) : null) }) : null;
+      // ONE fixed A4 sheet ("Fit to one page" / "Fixed size"): the content zoomed by k, never broken onto another sheet. A "fit"
+      // page that the editor has not measured yet (an old saved letter opened only here) falls back to the old flowing layout.
+      if (L.mode === "manual" || (L.mode === "fit" && L.measured_h)) {
+        return h(Page, { key: i, size: "A4", wrap: false, style: { fontFamily: base, color: "#111", paddingTop: fit.top, paddingLeft: fit.left, paddingRight: 0, paddingBottom: 0 } },
+          h(Letterhead, { lh: doc.letterhead, base: fam("LF-noto") }),
+          h(View, { style: { width: CONTENT_W * fit.k } }, ...zoomTree(content, fit.k)),
+          items);
+      }
       return h(Page, { key: i, size: "A4", style: { fontFamily: base, paddingTop: m.top, paddingBottom: m.bottom, paddingHorizontal: 38, color: "#111" } },
         h(Letterhead, { lh: doc.letterhead, base: fam("LF-noto") }),   // letterhead = fixed branding, always the default font
-        ...PageContent({ doc, page }).filter(Boolean),
+        ...content,
         // Photos & shapes IN FRONT of the text (as in the editor), on the first sheet of this page only — a fixed layer
         // drawn last, rendering its items just on sub-page 1 (an absolute element after long content would land on the
         // last sheet instead).
-        page.items.length ? h(View, { fixed: true, style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: PAGE_H },
-          render: ({ subPageNumber }) => (subPageNumber === 1 ? h(View, { style: { position: "absolute", top: 0, left: 0, width: PAGE_W, height: PAGE_H } }, ...Items({ items: page.items })) : null) }) : null);
+        items);
     }));
 }
 

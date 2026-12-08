@@ -12,7 +12,7 @@ import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
-  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
+  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 
@@ -373,15 +373,30 @@ function ItemsLayer({ items, scale, selId, onSelect, onChange }) {
 }
 
 // One A4 page preview (PDF points = CSS px, scaled to the available width).
-function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, onSelect, setPage, setCell, setBlock, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor, onBlock, selTableId, onSelectTable, selSrl, onSrl }) {
+function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, onSelect, setPage, setCell, setBlock, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor, onBlock, selTableId, onSelectTable, selSrl, onSrl, onMeasure }) {
   useFontsReady();
   const isActive = (key, r, c) => !!active && active.page === index && active.key === key && (key !== "cell" || (active.r === r && active.c === c));
   const field = (key) => ({ active: isActive(key), onActivate: () => { onSelect(); setActive({ page: index, key }); }, onEditor });
   const pageRef = useRef(null);
+  const contentRef = useRef(null);
   const [height, setHeight] = useState(PAGE_H);
-  useEffect(() => { if (pageRef.current) setHeight(Math.max(PAGE_H, pageRef.current.scrollHeight)); });
   const lh = doc.letterhead;
   const hm = headerMetrics(lh);
+  // SINGLE-PAGE LAYOUT — one fixed A4 sheet; the content is laid out CONTENT_W wide and scaled by k (same maths as the PDF).
+  const lay = normalizePageLayout(page.layout);
+  const fit = pageFit(lay, hm);
+  const fixedPage = lay.mode !== "flow";
+  const gp = (v) => v * fit.gap;   // section spacing
+  useEffect(() => {
+    if (!fixedPage && pageRef.current) setHeight(Math.max(PAGE_H, pageRef.current.scrollHeight));
+    else if (fixedPage && height !== PAGE_H) setHeight(PAGE_H);
+    // The content's natural height (at 100%) — stored on the page so the PDF applies exactly the same scale.
+    const el = contentRef.current;
+    if (el && onMeasure) {
+      const hNat = Math.round((fixedPage ? el.offsetHeight : el.offsetHeight - hm.top - hm.bottom) * 10) / 10;
+      if (hNat > 0 && Math.abs(hNat - (lay.measured_h || 0)) > 0.5) onMeasure(hNat);
+    }
+  });
   const st = (k) => blockStyle(doc, k);
   const base = fontFamilyName(doc.font);
   const copy = doc.copy_to.filter((x) => x.trim());
@@ -422,22 +437,26 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
         {selected && <span className="px-1.5 py-0.5 rounded bg-[#164FA3] text-white text-[10px] font-semibold">Editing</span>}
       </div>
       <div style={{ height: height * scale }} className="relative">
-        <div ref={pageRef} data-testid="letter-preview" data-page={index}
-          style={{ width: PAGE_W, minHeight: PAGE_H, transform: `scale(${scale})`, transformOrigin: "top left", fontFamily: `'${base}', sans-serif`, color: "#111" }}
+        <div ref={pageRef} data-testid="letter-preview" data-page={index} data-fit={fit.k.toFixed(3)}
+          style={{ width: PAGE_W, ...(fixedPage ? { height: PAGE_H } : { minHeight: PAGE_H }), transform: `scale(${scale})`, transformOrigin: "top left", fontFamily: `'${base}', sans-serif`, color: "#111" }}
           className={`absolute top-0 left-0 bg-white shadow-lg overflow-hidden ${selected ? "ring-4 ring-[#164FA3]/60" : "ring-1 ring-gray-200"}`}>
           <LetterheadPreview lh={lh} />
           <ItemsLayer items={page.items} scale={scale} selId={selItem} onSelect={(id) => { onSelect(); onSelectItem(id); }} onChange={onItemChange} />
 
-          <div className="relative" style={{ padding: `${hm.top}px 38px ${hm.bottom}px` }}>
+          <div ref={contentRef} data-testid={`pv-content-${index}`}
+            className={fixedPage ? "absolute" : "relative"}
+            style={fixedPage
+              ? { top: fit.top, left: fit.left, width: CONTENT_W, transform: `scale(${fit.k})`, transformOrigin: "0 0" }
+              : { padding: `${hm.top}px 38px ${hm.bottom}px` }}>
             {page.show_ref && (
-              <div className="flex" style={{ marginTop: 6 }} data-testid={`pv-refrow-${index}`}>
+              <div className="flex" style={{ marginTop: gp(6) }} data-testid={`pv-refrow-${index}`}>
                 {["left", "center", "right"].filter((p) => p !== "center" || slots.center.length).map((p) => (
                   <div key={p} className="flex flex-col min-w-0" style={{ flex: 1, alignItems: JUST[p] }} data-testid={`pv-slot-${index}-${p}`}>{slots[p].map(refField)}</div>
                 ))}
               </div>
             )}
             {page.title !== "" && (
-              <div className="flex items-center" style={{ marginTop: 14, justifyContent: titleJustify }}>
+              <div className="flex items-center" style={{ marginTop: gp(14), justifyContent: titleJustify }}>
                 {tRs.align === "center" && <span style={{ width: 90, height: 1.2, background: doc.title_bg, flexShrink: 0 }} />}
                 <span style={{ background: doc.title_bg, borderRadius: 5, padding: "2px 14px", margin: tRs.align === "center" ? "0 6px" : 0, maxWidth: tAvail + 28 }} data-testid={`pv-title-badge-${index}`}>
                   <EditText value={page.title} onChange={(v) => setPage({ title: v })} rs={{ ...tRs, align: "center" }} avail={tAvail} width={Math.max(20, titleW)} testId={`pv-title-${index}`} />
@@ -445,10 +464,10 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                 {tRs.align === "center" && <span style={{ width: 90, height: 1.2, background: doc.title_bg, flexShrink: 0 }} />}
               </div>
             )}
-            {page.subtitle !== "" && <EditText value={page.subtitle} onChange={(v) => setPage({ subtitle: v })} rs={sRs} avail={CONTENT_W} width="100%" className="block" style={{ marginTop: 8 }} testId={`pv-subtitle-${index}`} />}
-            {page.show_to && <RichField {...field("to")} doc={page.to_doc} onChange={(d) => setPage({ to_doc: d })} style={css(to, { marginTop: 14 })} align={to.align} lineHeight={1.5}
+            {page.subtitle !== "" && <EditText value={page.subtitle} onChange={(v) => setPage({ subtitle: v })} rs={sRs} avail={CONTENT_W} width="100%" className="block" style={{ marginTop: gp(8) }} testId={`pv-subtitle-${index}`} />}
+            {page.show_to && <RichField {...field("to")} doc={page.to_doc} onChange={(d) => setPage({ to_doc: d })} style={css(to, { marginTop: gp(14) })} align={to.align} lineHeight={1.5}
               testId={`pv-to-${index}`} emptyHint="Click here to write the address (To)…" placeholder="To…" />}
-            {page.show_subject && <RichField {...field("subject")} doc={page.subject_doc} onChange={(d) => setPage({ subject_doc: d })} style={css(subj, { marginTop: 10 })} align={subj.align} lineHeight={1.4}
+            {page.show_subject && <RichField {...field("subject")} doc={page.subject_doc} onChange={(d) => setPage({ subject_doc: d })} style={css(subj, { marginTop: gp(10) })} align={subj.align} lineHeight={1.4}
               prefix="विषय : " testId={`pv-subject-${index}`} emptyHint="Click here to write the subject…" placeholder="Subject…" />}
             {/* Content blocks — text and tables in order (any number of each). */}
             {(() => {
@@ -471,7 +490,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                 if (!isTable) {
                   const tid = no === 0 ? `pv-body-${index}` : `pv-text-${index}-${no}`;
                   return (
-                    <div key={b.id} className="relative group" style={{ marginTop: 12 }} data-testid={`pv-block-${index}-${k}`} data-type="text">
+                    <div key={b.id} className="relative group" style={{ marginTop: gp(12) }} data-testid={`pv-block-${index}-${k}`} data-type="text">
                       {controls}
                       <RichField active={!!active && active.page === index && active.key === "flow" && active.t === b.id}
                         onActivate={() => { onSelect(); setActive({ page: index, key: "flow", t: b.id }); }} onEditor={onEditor}
@@ -490,7 +509,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                 const hCss = (text, flex, align) => rsCss(hRs, fitSizeC(text, hRs, cellAvail(flex)), { width: pct(flex), border: "0.8px solid #111", padding: "3px 4px", textAlign: align, whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" });
                 const sfx = no === 0 ? "" : `t${no}-`;
                 return (
-                  <div key={b.id} className="relative group" style={{ marginTop: 14 }} data-testid={`pv-block-${index}-${k}`} data-type="table"
+                  <div key={b.id} className="relative group" style={{ marginTop: gp(14) }} data-testid={`pv-block-${index}-${k}`} data-type="table"
                     onMouseDown={() => onSelectTable(b.id)}>
                     {controls}
                     {cols.length === 0 ? <div className="text-[10px] text-gray-400 border border-dashed border-gray-300 p-2 text-center">Empty table — add columns in the Table section</div> : (
@@ -557,7 +576,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
               const AI = { left: "flex-start", center: "center", right: "flex-end" };
               return (
                 <div className="flex items-start" data-testid={`pv-signatures-${index}`}
-                  style={{ marginTop: L.margin_top, justifyContent: { left: "flex-start", center: "center", right: "flex-end", spread: "space-between" }[L.arrange] }}>
+                  style={{ marginTop: gp(L.margin_top), justifyContent: { left: "flex-start", center: "center", right: "flex-end", spread: "space-between" }[L.arrange] }}>
                   {doc.signatures.map((g, i) => (
                     <div key={g.id} data-testid="pv-signature" className="flex flex-col"
                       style={{ ...(g.width ? { width: g.width, flexShrink: 0 } : L.arrange === "spread" ? { flex: "1 1 0", minWidth: 0 } : { width: 150, flexShrink: 0 }),
@@ -581,7 +600,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
               );
             })()}
             {page.show_copy_to && copy.length > 0 && (
-              <div style={{ marginTop: 18, textAlign: cp.align }}>
+              <div style={{ marginTop: gp(18), textAlign: cp.align }}>
                 <div style={css(cp, { fontSize: cp.size + 1, fontWeight: 700 })}>{doc.copy_to_label}</div>
                 {copy.map((x, i) => <div key={i} style={css(cp, { marginTop: 1.5 })}><Rich text={`${i + 1}. ${x}`} /></div>)}
               </div>
@@ -589,7 +608,16 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
           </div>
         </div>
       </div>
-      {height > PAGE_H + 2 && <p className="text-[11px] text-amber-700 mt-1">This page’s content is longer than one sheet — the PDF continues it on the next sheet with the same letterhead (table heading repeats).</p>}
+      {/* Fit status of this A4 sheet. */}
+      {fixedPage ? (
+        fit.overflow > 1 ? (
+          <p className="text-[11px] text-red-700 bg-red-50 rounded px-2 py-1 mt-1" data-testid={`pv-fit-${index}`} data-state="overflow">
+            The content runs {Math.ceil(fit.overflow)} pt past the bottom of the page at {Math.round(fit.k * 100)}% — choose “Fit to one page”, a smaller size, less spacing or smaller margins (Page layout).</p>
+        ) : (
+          <p className={`text-[11px] mt-1 ${fit.k < 0.62 ? "text-amber-700" : "text-gray-500"}`} data-testid={`pv-fit-${index}`} data-state="ok">
+            One A4 page · content at {Math.round(fit.k * 100)}%{lay.mode === "fit" ? " (fitted automatically)" : ""}{fit.k < 0.62 ? " — quite small; consider moving some content to a new page." : ""}</p>
+        )
+      ) : height > PAGE_H + 2 && <p className="text-[11px] text-amber-700 mt-1">This page’s content is longer than one sheet — the PDF continues it on the next sheet with the same letterhead (table heading repeats).</p>}
     </div>
   );
 }
@@ -654,6 +682,49 @@ function ContactPicker({ onClose, onAdd }) {
 }
 
 // Font · size · bold · alignment for one text block.
+// PAGE LAYOUT (A4) — keeps the page on ONE fixed A4 sheet: fit automatically, or a fixed size; margins, top / bottom space and
+// section spacing to make the content fit. The same settings drive the editor, Print and the PDF.
+function PageLayoutPanel({ page, lh, pageNo, onChange, onApplyAll }) {
+  const L = normalizePageLayout(page.layout);
+  const fit = pageFit(L, headerMetrics(lh));
+  const row = "flex items-center gap-2 text-xs";
+  const num = (label, key, min, max, step, unit, testId) => (
+    <label className={row}>
+      <span className="w-28 shrink-0 text-gray-600">{label}</span>
+      <input type="range" min={min} max={max} step={step} value={L[key]} onChange={(e) => onChange({ [key]: Number(e.target.value) })} className="flex-1 accent-[#164FA3]" data-testid={testId} />
+      <span className="w-12 text-right tabular-nums text-gray-700">{L[key]}{unit}</span>
+    </label>
+  );
+  return (
+    <div className="rounded-xl border border-gray-200 p-2.5 space-y-2 bg-gray-50/60" data-testid="page-layout">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold text-gray-700">Page {pageNo} layout · A4 (one page)</span>
+        <span className={`text-[11px] font-semibold ${fit.overflow > 1 ? "text-red-600" : "text-emerald-700"}`} data-testid="page-layout-state">
+          {L.mode === "flow" ? "May use more sheets" : fit.overflow > 1 ? `Overflows by ${Math.ceil(fit.overflow)} pt` : `Fits · ${Math.round(fit.k * 100)}%`}
+        </span>
+      </div>
+      <div className="grid grid-cols-3 gap-1">
+        {LAYOUT_MODES.map((m) => (
+          <button key={m.key} type="button" onClick={() => onChange({ mode: m.key })} aria-pressed={L.mode === m.key} data-testid={`layout-mode-${m.key}`}
+            className={`h-8 px-1 rounded-lg border text-[11px] font-semibold ${L.mode === m.key ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"}`}>{m.label}</button>
+        ))}
+      </div>
+      {L.mode === "manual" && num("Content size", "scale", 40, 100, 1, "%", "layout-scale")}
+      {num("Side margins", "margin_x", 16, 70, 1, " pt", "layout-margin")}
+      {num("Space at top", "space_top", 0, 120, 1, " pt", "layout-top")}
+      {num("Space at bottom", "space_bottom", 0, 120, 1, " pt", "layout-bottom")}
+      {num("Section spacing", "gap", 40, 200, 5, "%", "layout-gap")}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] text-gray-400">{L.mode === "fit" ? "Everything is shrunk evenly to fit this one sheet — nothing moves to a second page." : L.mode === "manual" ? "Drawn at the chosen size — reduce it (or the spacing) if it runs past the page." : "Long content continues on the next sheet (old behaviour)."}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <button type="button" onClick={() => onChange({ mode: "fit", scale: 100, margin_x: 38, space_top: 0, space_bottom: 0, gap: 100 })} className="text-[11px] text-gray-500 hover:text-gray-800 inline-flex items-center gap-1" data-testid="layout-reset"><RotateCcw size={11} /> Reset</button>
+          <button type="button" onClick={onApplyAll} className="text-[11px] font-semibold text-[#164FA3] hover:underline" data-testid="layout-apply-all">Apply to all pages</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function StyleRow({ doc, block, setStyle }) {
   const s = { ...DEFAULT_STYLES[block.key], ...(doc.styles[block.key] || {}) };
   return (
@@ -1148,6 +1219,9 @@ export default function LetterEditor() {
               <button type="button" onClick={() => movePage(1)} disabled={pageIdx === doc.pages.length - 1} className="h-8 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center justify-center gap-1 hover:bg-gray-50 disabled:opacity-40"><ArrowDown size={13} /> Move down</button>
             </div>
             <p className="text-[11px] text-gray-400">The sections below edit <b>Page {pageIdx + 1}</b>. Click any page in the preview to select it.</p>
+            <PageLayoutPanel page={page} lh={doc.letterhead} pageNo={pageIdx + 1}
+              onChange={(patch) => setPage({ layout: { ...normalizePageLayout(page.layout), ...patch } })}
+              onApplyAll={() => { const l = normalizePageLayout(page.layout); setDoc((d) => ({ ...d, pages: d.pages.map((pg) => ({ ...pg, layout: { ...l, measured_h: normalizePageLayout(pg.layout).measured_h } })) })); setDirty(true); flash("Page layout applied to every page."); }} />
           </Section>
 
           <Section title={`Heading · Page ${pageIdx + 1}`} open={open.doc} onToggle={() => tog("doc")}>
@@ -1561,6 +1635,7 @@ export default function LetterEditor() {
               setBlock={(id, patch) => setBlockAt(i, id, patch)} onBlock={(action, id) => blockAction(i, action, id)}
               selTableId={i === pageIdx ? (tbl?.id || null) : null} onSelectTable={(t) => { setPi(i); setSelTable(t); }}
               selSrl={selSrl && selSrl.page === i ? selSrl : null} onSrl={(t, r, d) => onSrl(i, t, r, d)}
+              onMeasure={(hNat) => setDoc((d) => ({ ...d, pages: d.pages.map((pg, j) => (j === i ? { ...pg, layout: { ...normalizePageLayout(pg.layout), measured_h: hNat } } : pg)) }))}
               cellSel={cellSel} onCell={(t, r, c, n, ext) => onCell(i, t, r, c, n, ext)}
               selItem={i === pageIdx ? selItem : null} onSelectItem={setSelItem} onItemChange={updateItemAt(i)}
               active={active} setActive={(a) => { setActive(a); setSelItem(null); }} onEditor={setEditor}

@@ -167,7 +167,7 @@ const today = () => {
 
 // Keys that belong to a PAGE (everything else is document-wide).
 export const PAGE_KEYS = ["show_ref", "title", "subtitle", "show_to", "to", "show_subject", "subject", "show_signature",
-  "show_copy_to", "items", "to_doc", "subject_doc", "flow", "title_style", "subtitle_style"];
+  "show_copy_to", "items", "to_doc", "subject_doc", "flow", "title_style", "subtitle_style", "layout"];
 
 // CONTENT BLOCKS — after the heading (Ref., title, To, Subject) every page has a FLOW: text blocks and tables in any order
 // and any number (table, text, table, text…). Each table is independent: columns, rows, merges, cell colours, wrap,
@@ -315,6 +315,49 @@ function normalizeBlock(b) {
   return null;
 }
 
+// ---- SINGLE-PAGE LAYOUT — every page of the letter is one fixed A4 sheet (595 × 842 pt) in the editor, in print and in the PDF.
+//   mode "fit"    (default): the whole content is shrunk evenly (never cut, never moved to a second sheet) just enough to fit;
+//   mode "manual": the content is drawn at a chosen size (scale %) — the editor warns if it runs past the page;
+//   mode "flow"  : the old behaviour — content longer than a sheet continues on the next sheet.
+// margin_x = left/right page margin, space_top / space_bottom = extra space below the letterhead / above the footer,
+// gap = spacing between the sections (%). measured_h = the content's natural height (points at 100%), measured by the editor —
+// the PDF uses it to apply exactly the same scale as the screen.
+export const LAYOUT_MODES = [
+  { key: "fit", label: "Fit to one page" }, { key: "manual", label: "Fixed size" }, { key: "flow", label: "Continue on next sheet" },
+];
+export const DEFAULT_LAYOUT = { mode: "fit", scale: 100, margin_x: 38, space_top: 0, space_bottom: 0, gap: 100, measured_h: null };
+const clampN = (v, lo, hi, d) => { const n = Number(v); return v !== null && v !== "" && Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+export function normalizePageLayout(l) {
+  const o = l && typeof l === "object" ? l : {};
+  return {
+    mode: LAYOUT_MODES.some((m) => m.key === o.mode) ? o.mode : "fit",
+    scale: clampN(o.scale, 40, 100, 100),
+    margin_x: clampN(o.margin_x, 16, 70, 38),
+    space_top: clampN(o.space_top, 0, 120, 0),
+    space_bottom: clampN(o.space_bottom, 0, 120, 0),
+    gap: clampN(o.gap, 40, 200, 100),
+    measured_h: Number.isFinite(Number(o.measured_h)) && Number(o.measured_h) > 0 ? Math.round(Number(o.measured_h) * 10) / 10 : null,
+  };
+}
+// Where and how big the content is drawn on the A4 sheet (shared by the editor and the PDF so both are identical).
+// hm = headerMetrics(letterhead). k = scale (1 = 100%); content is laid out CONTENT_W wide and scaled by k, centred between the margins.
+export const FIT_SAFETY = 0.985;
+export function pageFit(layout, hm) {
+  const L = normalizePageLayout(layout);
+  const wOut = 595 - 2 * L.margin_x;
+  const k0 = wOut / CONTENT_W;
+  const top = hm.top + L.space_top;
+  const availH = 842 - hm.top - hm.bottom - L.space_top - L.space_bottom;
+  let k = k0;
+  if (L.mode === "manual") k = k0 * (L.scale / 100);
+  else if (L.mode === "fit" && L.measured_h) k = Math.min(k0, (availH / L.measured_h) * FIT_SAFETY);
+  const usedH = L.measured_h ? L.measured_h * k : null;
+  return {
+    mode: L.mode, k, k0, top, availH, left: L.margin_x + (wOut - CONTENT_W * k) / 2,
+    gap: L.gap / 100, overflow: usedH != null ? Math.max(0, usedH - availH) : 0, measured: !!L.measured_h,
+  };
+}
+
 function normalizePage(src) {
   const p = blankPage();
   for (const k of PAGE_KEYS) if (src && k in src) p[k] = src[k];
@@ -340,6 +383,7 @@ function normalizePage(src) {
     p.flow = flow;
   }
   p.items = Array.isArray(p.items) ? p.items.slice(0, 60).map(normalizeItem).filter(Boolean) : [];
+  p.layout = normalizePageLayout(src?.layout);
   p.title_style = normalizeTextStyle(src?.title_style);       // this page's Title — independent of other pages
   p.subtitle_style = normalizeTextStyle(src?.subtitle_style); // this page's Heading line under the title
   return p;
