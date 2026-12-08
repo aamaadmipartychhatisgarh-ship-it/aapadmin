@@ -67,6 +67,8 @@ export default function SubtaskChecklist({ subtasks: initial = [], onProgress, c
                 {s.is_completed && <Check size={14} strokeWidth={3} />}
               </span>
               <span className={`text-sm ${s.is_completed ? "text-gray-400 line-through" : "text-gray-800"}`}>{s.title}</span>
+              {s.expired ? <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-600" data-testid="sub-expired" title="Its Show For time is over — users no longer see it">Expired</span>
+                : s.visible_until ? <span className="ml-1.5 text-[10px] text-gray-400" data-testid="sub-until">till {String(s.visible_until).slice(0, 16).replace("T", " ")}</span> : null}
             </button>
           </li>
         ))}

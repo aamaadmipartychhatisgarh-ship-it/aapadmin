@@ -155,8 +155,12 @@ export async function GET(req) {
     const subMap = await subtasksByTask(tasks.map((t) => t.id));
     for (const t of tasks) {
       // Each subtask's own Show For: hidden ones are left out for this viewer (and from its progress count).
+      // …and its own Show For duration: once it has ended the subtask leaves the users' lists (Admin / Supervisor still see it,
+      // marked expired, so they can extend it). Independent of the task's own duration.
+      const manager = isOversight(session) && !impersonating && !assigneeView;
       t.subtasks = (subMap[t.id] || []).filter((s) => subtaskVisible(s, viewer, t.created_by_user_id))
-        .map((s) => { const { show_for_users, show_for_designations, ...rest } = s; return { ...rest, show_for: showForOf(s) }; });
+        .map((s) => { const { show_for_users, show_for_designations, ...rest } = s; const vu = s.visible_until ? fmtDt(s.visible_until) : null; return { ...rest, visible_until: vu, expired: !!(vu && vu <= now), show_for: showForOf(s) }; })
+        .filter((s) => manager || !s.expired);
       t.show_for = showForOf(t);
       delete t.show_for_users; delete t.show_for_designations;
       t.subtask_total = t.subtasks.length;
@@ -230,6 +234,8 @@ export async function POST(req) {
     if (visibleFrom === undefined || visibleUntil === undefined) return bad("Invalid show-in-portal date/time.");
     if (visibleFrom && visibleUntil && visibleUntil <= visibleFrom) return bad("The task must be shown until a time after it starts showing.");
     if (visibleUntil && visibleUntil <= nowIst()) return bad("The show-until time is already over.");
+    // SHOW FOR is mandatory: a duration (show-until) or an explicit "Always".
+    if (hasWindow && !visibleUntil && d.show_always !== true) return bad("Select Show For — how long this task stays on the users' dashboards.");
 
     // Dates: start + duration → deadline; validate the derived range.
     const startDate = (hasDuration && d.start_date) ? String(d.start_date).slice(0, 10) : null;
@@ -252,8 +258,15 @@ export async function POST(req) {
     // Checklist: keep only non-empty titles (blank rows are ignored; a task with
     // no subtasks is valid). Same list applies to every fanned-out task.
     const subItems = (Array.isArray(d.subtasks) ? d.subtasks : [])
-      .map((s) => ({ title: String((typeof s === "string" ? s : s?.title) || "").trim(), sf: showForColumns(typeof s === "object" ? s?.show_for : null) }))
+      .map((s) => ({ title: String((typeof s === "string" ? s : s?.title) || "").trim(), sf: showForColumns(typeof s === "object" ? s?.show_for : null),
+        vu: typeof s === "object" ? toDateTime(s?.visible_until) : null, always: typeof s === "object" && s?.show_always === true }))
       .filter((s) => s.title);
+    // Each subtask's own Show For duration is mandatory too.
+    for (const s of subItems) {
+      if (s.vu === undefined) return bad(`Invalid Show For time for subtask "${s.title}".`);
+      if (!s.vu && !s.always) return bad(`Select Show For for subtask "${s.title}".`);
+      if (s.vu && s.vu <= nowIst()) return bad(`The Show For time of subtask "${s.title}" is already over.`);
+    }
     const titles = subItems.map((s) => s.title);
     const subsTable = titles.length ? await hasSubtasksTable() : false;
     // Show For (optional) — the task's own, and each subtask's own.
@@ -287,10 +300,10 @@ export async function POST(req) {
         created.push({ taskId, uid });
         // Subtasks in the SAME transaction — start incomplete (is_completed=0).
         if (subsTable) {
-          const values = subItems.map(() => (hasShowFor ? "(?, ?, ?, ?, ?)" : "(?, ?, ?)")).join(", ");
+          const values = subItems.map(() => (hasShowFor ? "(?, ?, ?, ?, ?, ?)" : "(?, ?, ?)")).join(", ");
           const params = [];
-          subItems.forEach((s, i) => params.push(taskId, s.title, i, ...(hasShowFor ? [s.sf.show_for_users, s.sf.show_for_designations] : [])));
-          await conn.execute(`INSERT INTO task_subtasks (task_id, title, sort_order${hasShowFor ? ", show_for_users, show_for_designations" : ""}) VALUES ${values}`, params);
+          subItems.forEach((s, i) => params.push(taskId, s.title, i, ...(hasShowFor ? [s.sf.show_for_users, s.sf.show_for_designations, s.vu || null] : [])));
+          await conn.execute(`INSERT INTO task_subtasks (task_id, title, sort_order${hasShowFor ? ", show_for_users, show_for_designations, visible_until" : ""}) VALUES ${values}`, params);
         }
       }
       await conn.commit();

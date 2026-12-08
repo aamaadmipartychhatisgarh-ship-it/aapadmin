@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { UserCheck, Loader2, Search, X, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
+import { UserCheck, Loader2, Search, X, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, MapPin, Camera } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import Avatar from "@/components/Avatar";
 import PersonDetailModal from "@/components/PersonDetailModal";
@@ -53,6 +53,10 @@ export default function ZoneContactsPage() {
   // spelling variants merged into one entry that covers all their ids). designationIds = the picked entries.
   const [designationIds, setDesignationIds] = useState([]);
   const [statusF, setStatusF] = useState("");
+  // Photo / No Photo / Address / No Address — exactly as in Admin → Contact List: none ticked = all; each pair is opposite
+  // ("1" = only WITH, "0" = only WITHOUT, "" = not applied); the two pairs combine.
+  const [hasPhotoF, setHasPhotoF] = useState("");
+  const [hasAddressF, setHasAddressF] = useState("");
   const [sortKey, setSortKey] = useState("");
   const [sortDir, setSortDir] = useState("asc");
   const [page, setPage] = useState(1);
@@ -88,7 +92,7 @@ export default function ZoneContactsPage() {
 
   useEffect(() => { const t = setTimeout(() => setSearch(searchInput.trim()), 400); return () => clearTimeout(t); }, [searchInput]);
   useEffect(() => { setPicked(new Set()); setPickedMine(new Set()); }, [search, lokSabhaId, districtId, assemblyId, designationIds, statusF, wingF]);
-  useEffect(() => { setPage(1); }, [search, lokSabhaId, districtId, assemblyId, designationIds, statusF, wingF, pageSize, sortKey, sortDir]);
+  useEffect(() => { setPage(1); }, [search, lokSabhaId, districtId, assemblyId, designationIds, statusF, wingF, hasPhotoF, hasAddressF, pageSize, sortKey, sortDir]);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -99,11 +103,13 @@ export default function ZoneContactsPage() {
     if (designationQueryIds.length) p.set("designation_ids", designationQueryIds.join(","));
     if (statusF) p.set("status", statusF);
     if (wingF.size) p.set("wings", [...wingF].join(","));
+    if (hasPhotoF) p.set("has_photo", hasPhotoF);
+    if (hasAddressF) p.set("has_address", hasAddressF);
     if (sortKey) { p.set("sort", sortKey); p.set("dir", sortDir); }
     p.set("page", String(page));
     p.set("page_size", String(pageSize));
     return p.toString();
-  }, [search, lokSabhaId, districtId, assemblyId, designationQueryIds, statusF, wingF, sortKey, sortDir, page, pageSize]);
+  }, [search, lokSabhaId, districtId, assemblyId, designationQueryIds, statusF, wingF, hasPhotoF, hasAddressF, sortKey, sortDir, page, pageSize]);
 
   const load = useCallback(async () => {
     setLoading(true); setErr("");
@@ -249,8 +255,8 @@ export default function ZoneContactsPage() {
   }
   const selectedCount = new Set([...picked, ...pickedMine]).size;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const anyFilter = !!(search || lokSabhaId || districtId || assemblyId || designationIds.length || statusF || wingF.size);
-  const clear = () => { setSearchInput(""); setSearch(""); setLokSabhaId(""); setDistrictId(""); setAssemblyId(""); setDesignationIds([]); setStatusF(""); setWingF(new Set()); };
+  const anyFilter = !!(search || lokSabhaId || districtId || assemblyId || designationIds.length || statusF || wingF.size || hasPhotoF || hasAddressF);
+  const clear = () => { setSearchInput(""); setSearch(""); setLokSabhaId(""); setDistrictId(""); setAssemblyId(""); setDesignationIds([]); setStatusF(""); setWingF(new Set()); setHasPhotoF(""); setHasAddressF(""); };
   const sortBy = (k) => { if (!k) return; if (sortKey === k) setSortDir(sortDir === "asc" ? "desc" : "asc"); else { setSortKey(k); setSortDir("asc"); } };
   const sel = "h-10 rounded-lg border border-gray-200 text-sm px-2 bg-white";
 
@@ -306,6 +312,20 @@ export default function ZoneContactsPage() {
             <option value="assigned">Assigned to a caller</option>
             <option value="pool">Unassigned (pool)</option>
           </select>
+        </div>
+        {/* Photo / No Photo / Address / No Address — same as Admin → Contact List. */}
+        <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="zc-media-filters">
+          {[
+            ["photo", "1", "Photo", Camera, hasPhotoF, setHasPhotoF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts whose photo has been uploaded"],
+            ["no-photo", "0", "No Photo", Camera, hasPhotoF, setHasPhotoF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts without a photo"],
+            ["address", "1", "Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts whose address is available"],
+            ["no-address", "0", "No Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts without an address"],
+          ].map(([key, val, label, Icon, cur, setter, onCls, accent, title]) => (
+            <label key={key} title={title} className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${cur === val ? onCls : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+              <input type="checkbox" checked={cur === val} onChange={(e) => setter(e.target.checked ? val : "")} data-testid={`filter-${key}`} className={accent} />
+              <Icon size={14} /> {label}
+            </label>
+          ))}
         </div>
         {anyFilter && <button type="button" onClick={clear} className="mt-3 inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-800"><X size={14} /> Clear filters</button>}
       </div>

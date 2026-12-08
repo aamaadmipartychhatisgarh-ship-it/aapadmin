@@ -1640,16 +1640,21 @@ function ContactTaskModal({ contact, users, onClose, onSaved }) {
     priority: "medium",
     deadline: "",
     assigned_to_user_id: contact.assigned_to_user_id || "",
+    show_for: "",   // SHOW FOR — required: how long the task stays on the dashboard (hours), or "always"
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   async function save() {
+    if (!form.show_for) { setError("Select Show For — how long this task stays on the dashboard."); return; }
     setSaving(true); setError("");
+    const { show_for, ...rest } = form;
+    // India-time wall clock "YYYY-MM-DDTHH:MM", like the Tasks page.
+    const until = show_for === "always" ? "" : new Date(Date.now() + 330 * 60000 + Number(show_for) * 3600000).toISOString().slice(0, 16);
     const r = await fetch("/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...form, contact_id: contact.id, district_id: contact.district_id || null }),
+      body: JSON.stringify({ ...rest, contact_id: contact.id, district_id: contact.district_id || null, visible_until: until, show_always: show_for === "always" }),
     });
     if (r.ok) { onSaved(); return; }
     const d = await r.json().catch(() => ({}));
@@ -1672,13 +1677,17 @@ function ContactTaskModal({ contact, users, onClose, onSaved }) {
           </select>
           <input type="date" className={inp} value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} />
         </div>
+        <select className={inp} value={form.show_for} onChange={(e) => setForm({ ...form, show_for: e.target.value })} data-testid="contact-task-show-for" aria-label="Show For">
+          <option value="" disabled>Show For * — how long it stays on the dashboard…</option>
+          {[["24", "1 Day"], ["72", "3 Days"], ["168", "1 Week"], ["336", "2 Weeks"], ["720", "30 Days"], ["always", "Always (no time limit)"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
         <select className={inp} value={form.assigned_to_user_id} onChange={(e) => setForm({ ...form, assigned_to_user_id: e.target.value })}>
           <option value="">Assign to caller (optional)…</option>
           {users.map((u) => <option key={u.id} value={u.id}>{u.username}{u.caller_type === "temporary" ? " (Temporary)" : ""}</option>)}
         </select>
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
-          <button onClick={save} disabled={saving || !form.title} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">{saving ? "Saving…" : "Assign Task"}</button>
+          <button onClick={save} disabled={saving || !form.title || !form.show_for} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">{saving ? "Saving…" : "Assign Task"}</button>
         </div>
       </div>
     </div>

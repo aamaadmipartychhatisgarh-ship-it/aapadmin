@@ -559,7 +559,13 @@ function SumCard({ label, value, accent, danger }) {
 // once at creation and never derived from its value. `_k` is render-only and is
 // stripped out before the payload is built.
 let subKeySeq = 0;
-const newSub = (title = "", id = null, show_for = null) => ({ id, title, show_for: show_for || { users: [], designations: [] }, _k: `sk${++subKeySeq}` });
+// show_mode: this subtask's own SHOW FOR duration ("" = not chosen yet — required). An existing subtask opens as its stored
+// end time ("custom") or "always".
+const newSub = (title = "", id = null, show_for = null, visible_until = null, isNew = true) => ({
+  id, title, show_for: show_for || { users: [], designations: [] },
+  show_mode: isNew ? "" : visible_until ? "custom" : "always", visible_until: toInputDt(visible_until) || "",
+  _k: `sk${++subKeySeq}`,
+});
 const sfCount = (sf) => (sf?.users?.length || 0) + (sf?.designations?.length || 0);
 
 // SHOW FOR picker — limits ONE task or ONE subtask to chosen users and/or designations (nothing chosen = everyone as usual).
@@ -670,7 +676,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
     return {
       title: "", priority: "medium",
       start_date: todayStr, duration_preset: "one_week", duration_days: DURATION_DAYS.one_week,
-      show_mode: "always", visible_from: nowLocalInput(), visible_until: "",
+      show_mode: "", visible_from: nowLocalInput(), visible_until: "",   // Show For must be chosen
       assigned_user_ids: [], assigned_to_team_id: "",
       show_for: { users: [], designations: [] },
     };
@@ -686,7 +692,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
   // Show-in-portal window → the visible_until actually sent.
   const showPreset = SHOW_PRESETS.find((p) => p.k === form.show_mode);
   const showFrom = form.visible_from || "";
-  const showUntil = form.show_mode === "always" ? ""
+  const showUntil = (form.show_mode === "always" || !form.show_mode) ? ""
     : form.show_mode === "custom" ? form.visible_until
     : form.show_mode === "end" ? (endDate ? `${endDate}T23:59` : "")
     : (showFrom ? addHoursLocal(showFrom, showPreset?.h || 0) : "");
@@ -695,7 +701,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
   // completion state survives an edit; new rows have id null. Blank rows are
   // dropped at submit (never sent).
   const [subtasks, setSubtasks] = useState(
-    editing?.subtasks?.length ? editing.subtasks.map((s) => newSub(s.title, s.id, s.show_for)) : [newSub()]
+    editing?.subtasks?.length ? editing.subtasks.map((s) => newSub(s.title, s.id, s.show_for, s.visible_until, false)) : [newSub()]
   );
   const [users, setUsers] = useState([]);
   const [teams, setTeams] = useState([]);
@@ -725,6 +731,15 @@ function AddTaskModal({ onClose, onSaved, editing }) {
   // is never affected by edits to other rows.
   const setSub = (k, title) => setSubtasks((s) => s.map((x) => (x._k === k ? { ...x, title } : x)));
   const setSubShowFor = (k, show_for) => setSubtasks((s) => s.map((x) => (x._k === k ? { ...x, show_for } : x)));
+  const setSubShow = (k, patch) => setSubtasks((s) => s.map((x) => (x._k === k ? { ...x, ...patch } : x)));
+  // A subtask's show-until from its own Show For choice (durations count from the task's show-from, else now).
+  const subUntil = (x) => {
+    if (!x.show_mode || x.show_mode === "always") return "";
+    if (x.show_mode === "custom") return x.visible_until;
+    if (x.show_mode === "end") return endDate ? `${endDate}T23:59` : "";
+    const p = SHOW_PRESETS.find((q) => q.k === x.show_mode);
+    return addHoursLocal(showFrom || nowLocalInput(), p?.h || 0);
+  };
   const addSub = () => setSubtasks((s) => [...s, newSub()]);
   const removeSub = (k) => setSubtasks((s) => (s.length === 1 ? [newSub()] : s.filter((x) => x._k !== k)));
 
@@ -741,11 +756,22 @@ function AddTaskModal({ onClose, onSaved, editing }) {
       if (!Number.isFinite(dd) || dd < 1) e.duration = "Enter a valid duration (at least 1 day).";
     }
     if (endDate && form.start_date && endDate < form.start_date) e.duration = "End date cannot be before the start date.";
-    if (form.show_mode !== "always") {
+    if (!form.show_mode) e.window = "Select Show For — how long this task stays on the users' dashboards.";
+    else if (form.show_mode !== "always") {
       if (!showUntil) e.window = form.show_mode === "custom" ? "Choose until when the task should show." : "Set the start date / duration first.";
       else if (showFrom && showUntil <= showFrom) e.window = "Show-until must be after show-from.";
       else if (showUntil <= nowLocalInput()) e.window = "This time is already over — choose a later time.";
     }
+    // Every subtask needs its own Show For too.
+    const subErr = {};
+    for (const x of subtasks) {
+      if (!x.title.trim()) continue;
+      const u = subUntil(x);
+      if (!x.show_mode) subErr[x._k] = "Select Show For";
+      else if (x.show_mode !== "always" && !u) subErr[x._k] = x.show_mode === "custom" ? "Choose until when" : "Set the task dates first";
+      else if (x.show_mode !== "always" && u <= nowLocalInput()) subErr[x._k] = "This time is already over";
+    }
+    if (Object.keys(subErr).length) { e.subs = subErr; e.subsMsg = "Select Show For for every subtask."; }
     // An assignee is required: at least one user, or a whole team.
     if (form.assigned_user_ids.length === 0 && !form.assigned_to_team_id) {
       e.assignees = "Assign the task to at least one user or a team.";
@@ -765,7 +791,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
     // Build ONE payload whose keys match the /api/tasks contract exactly.
     // Dedup + stringify assignee ids so no duplicate/blank id is ever sent.
     const assignedToUserIds = [...new Set(form.assigned_user_ids.map((x) => String(x).trim()).filter(Boolean))];
-    const cleanSubs = subtasks.map((s) => ({ id: s.id ?? null, title: s.title.trim(), show_for: s.show_for })).filter((s) => s.title);
+    const cleanSubs = subtasks.map((s) => ({ id: s.id ?? null, title: s.title.trim(), show_for: s.show_for, visible_until: subUntil(s), show_always: s.show_mode === "always" })).filter((s) => s.title);
     // Derive the (now hidden) title: keep the existing one on edit; for a new
     // task use its first checklist line, else a dated default. Never empty, so
     // the backend's required title is always satisfied.
@@ -783,6 +809,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
       subtasks: cleanSubs,
       visible_from: form.show_mode === "always" && !editing ? "" : showFrom,
       visible_until: showUntil,
+      show_always: form.show_mode === "always",
       show_for: form.show_for,
     };
     // Create fans out to every selected user (server makes one task each).
@@ -916,22 +943,23 @@ function AddTaskModal({ onClose, onSaved, editing }) {
           </Section>
 
           {/* Show in portal — the task is visible only during this period, then removed automatically. */}
-          <Section icon={Clock} title="Show in portal (time period)">
+          <Section icon={Clock} title="Show For (how long it stays on the dashboard)">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="text-xs text-gray-500">Show for</label>
-                <select data-testid="task-show-mode" className={`${inp} mt-1`} value={form.show_mode}
+                <label className="text-xs text-gray-500">Show for <span className="text-red-500">*</span></label>
+                <select data-testid="task-show-mode" className={`${inp} mt-1 ${fieldErr.window && !form.show_mode ? errInp : ""}`} value={form.show_mode}
                   onChange={(e) => setForm((f) => ({ ...f, show_mode: e.target.value, visible_from: f.visible_from || nowLocalInput() }))}>
+                  <option value="" disabled>Select duration…</option>
                   {SHOW_PRESETS.map((p) => <option key={p.k} value={p.k}>{p.l}</option>)}
                 </select>
               </div>
-              {form.show_mode !== "always" && (
+              {form.show_mode && form.show_mode !== "always" && (
                 <div>
                   <label className="text-xs text-gray-500">Show from</label>
                   <input data-testid="task-show-from" type="datetime-local" className={`${inp} mt-1`} value={form.visible_from} onChange={(e) => setForm({ ...form, visible_from: e.target.value })} />
                 </div>
               )}
-              {form.show_mode !== "always" && (
+              {form.show_mode && form.show_mode !== "always" && (
                 <div>
                   <label className="text-xs text-gray-500">Show until</label>
                   {form.show_mode === "custom" ? (
@@ -944,7 +972,8 @@ function AddTaskModal({ onClose, onSaved, editing }) {
             </div>
             <div className="flex items-center justify-between text-xs gap-2">
               <span className="text-gray-400">
-                {form.show_mode === "always" ? "The task stays in the portal until it is deleted."
+                {!form.show_mode ? "Required — choose how long the task shows. Each subtask has its own Show For below."
+                  : form.show_mode === "always" ? "The task stays in the portal until it is deleted."
                   : showUntil ? `Shown to the assignee ${showFrom ? `from ${fmtWindowDt(showFrom)} ` : ""}until ${fmtWindowDt(showUntil)} — then removed from the portal automatically.` : ""}
               </span>
               {fieldErr.window && <span className="text-red-600">{fieldErr.window}</span>}
@@ -965,11 +994,23 @@ function AddTaskModal({ onClose, onSaved, editing }) {
                     onChange={(e) => setSub(s._k, e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSub(); } }}
                   />
-                  {/* This subtask's own Show For. */}
+                  {/* This subtask's own Show For DURATION (required) — independent of the task's. */}
+                  <select data-testid={`sub-show-mode-${i}`} value={s.show_mode} title="Show For — how long this subtask stays on the dashboard"
+                    onChange={(e) => setSubShow(s._k, { show_mode: e.target.value, visible_until: e.target.value === "custom" ? (s.visible_until || "") : s.visible_until })}
+                    className={`w-32 shrink-0 border rounded-lg px-2 py-2 text-xs outline-none focus:ring-2 focus:ring-[#164FA3] ${fieldErr.subs?.[s._k] ? "border-red-400 bg-red-50" : "border-gray-200"}`}>
+                    <option value="" disabled>Show for *</option>
+                    {SHOW_PRESETS.map((p) => <option key={p.k} value={p.k}>{p.l}</option>)}
+                  </select>
+                  {s.show_mode === "custom" && (
+                    <input type="datetime-local" data-testid={`sub-show-until-${i}`} value={s.visible_until} onChange={(e) => setSubShow(s._k, { visible_until: e.target.value })}
+                      className="w-44 shrink-0 border border-gray-200 rounded-lg px-2 py-2 text-xs outline-none focus:ring-2 focus:ring-[#164FA3]" />
+                  )}
+                  {/* This subtask's own Show For (who). */}
                   <ShowForPicker compact value={s.show_for} onChange={(v) => setSubShowFor(s._k, v)} users={users} designations={designations} testId={`sub-showfor-${i}`} />
                   <button type="button" onClick={() => removeSub(s._k)} className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg"><X size={15} /></button>
                 </div>
               ))}
+              {fieldErr.subsMsg && <p className="text-xs text-red-600" data-testid="sub-show-error">{fieldErr.subsMsg}</p>}
               <button type="button" onClick={addSub} className="inline-flex items-center gap-1 text-sm font-semibold text-[#164FA3] hover:underline">
                 <Plus size={14} /> Add another subtask
               </button>

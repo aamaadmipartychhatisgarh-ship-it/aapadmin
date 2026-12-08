@@ -26,6 +26,9 @@ export function ensureLetterTables() {
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         INDEX idx_letter_docs_updated (updated_at)
       ) DEFAULT CHARSET=utf8mb4`);
+      // DRAFT / FINAL (added once, never dropped). NULL = a letter saved before drafts existed → Final (it is in the register).
+      const st = await query("SHOW COLUMNS FROM letter_docs LIKE 'status'");
+      if (!st.length) await query("ALTER TABLE letter_docs ADD COLUMN status VARCHAR(10) NULL");
       await query(`CREATE TABLE IF NOT EXISTS letter_settings (
         id INT PRIMARY KEY,
         data MEDIUMTEXT NOT NULL,
@@ -70,3 +73,6 @@ export async function readLetterBody(req) {
     return { error: "Invalid request.", status: 400 };
   }
 }
+
+// "draft" | "final" for a stored status (NULL / anything else = final: every letter saved before drafts existed).
+export const letterStatus = (v) => (String(v || "").toLowerCase() === "draft" ? "draft" : "final");

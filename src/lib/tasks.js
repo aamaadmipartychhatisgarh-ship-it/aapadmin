@@ -64,7 +64,7 @@ export async function subtasksByTask(taskIds) {
   const ph = taskIds.map(() => "?").join(",");
   const rows = await query(
     `SELECT s.id, s.task_id, s.title, s.is_completed, s.sort_order, s.completed_at,
-            ${sf ? "s.show_for_users, s.show_for_designations," : "NULL AS show_for_users, NULL AS show_for_designations,"}
+            ${sf ? "s.show_for_users, s.show_for_designations, s.visible_until," : "NULL AS show_for_users, NULL AS show_for_designations, NULL AS visible_until,"}
             u.username AS completed_by_name
        FROM task_subtasks s
        LEFT JOIN users u ON u.id = s.completed_by_user_id
@@ -78,6 +78,7 @@ export async function subtasksByTask(taskIds) {
       id: r.id, title: r.title, is_completed: !!r.is_completed,
       completed_at: r.completed_at, completed_by_name: r.completed_by_name,
       show_for_users: r.show_for_users || null, show_for_designations: r.show_for_designations || null,
+      visible_until: r.visible_until || null,
     });
   }
   return map;

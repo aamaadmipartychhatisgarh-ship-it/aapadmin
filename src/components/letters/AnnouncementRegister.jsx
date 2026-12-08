@@ -5,7 +5,7 @@ import Link from "next/link";
 import { BookOpenText, Loader2, Search, Download, Printer, RefreshCw } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 
-// ANNOUNCEMENT REGISTER — every announcement saved on the Announcement page, one line per person announced (from the
+// ANNOUNCEMENT REGISTER — every FINAL announcement letter (Drafts are not in it), latest Dated first, one line per person announced (from the
 // letter's table), with the letter's Reference No., Dated and Subject (its Title + the underlined line under it). Filled in
 // automatically whenever a letter is saved / exported / printed; lines of a deleted letter are kept (marked).
 const COLS = [
@@ -31,8 +31,16 @@ export default function AnnouncementRegister() {
   }
   useEffect(() => { load(); }, []);
 
-  // S.No. is each person's place in the whole register (oldest first) — it stays the same while searching.
-  const all = useMemo(() => (rows || []).map((e, i) => ({ ...e, sno: i + 1 })), [rows]);
+  // The server sends the register in order: LATEST Dated first, same date by Reference No. serial (later number first).
+  // Letter No. and S.No. count from the oldest letter, so they stay the same while searching and as new letters arrive.
+  const all = useMemo(() => {
+    const list = rows || [];
+    const docs = [...new Set(list.map((e) => e.doc_id))];   // newest first
+    const lettNo = new Map(docs.map((d, i) => [d, docs.length - i]));
+    const sno = new Map(); let n = 0;
+    for (const d of [...docs].reverse()) for (const e of list) if (e.doc_id === d) sno.set(e.id, ++n);
+    return list.map((e) => ({ ...e, sno: sno.get(e.id), letter_no: lettNo.get(e.doc_id) }));
+  }, [rows]);
   const lineMatch = (e, t) => [...COLS.map(([k]) => e[k]), e.title, e.subtitle].some((v) => String(v || "").toLowerCase().includes(t));
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -45,8 +53,7 @@ export default function AnnouncementRegister() {
       if (!m.has(e.doc_id)) m.set(e.doc_id, { doc_id: e.doc_id, ref_no: e.ref_no, dated: e.dated, title: e.title, subtitle: e.subtitle, deleted: !!e.doc_deleted, created_at: e.created_at, lines: [] });
       m.get(e.doc_id).lines.push(e);
     }
-    const order = [...new Set(all.map((e) => e.doc_id))];
-    return [...m.values()].map((l) => ({ ...l, no: order.indexOf(l.doc_id) + 1 })).sort((a, b) => b.no - a.no);
+    return [...m.values()].map((l) => ({ ...l, no: l.lines[0].letter_no }));   // already in register order
   }, [shown, all]);
   const letterCount = useMemo(() => new Set(all.map((e) => e.doc_id)).size, [all]);
   const hasPeople = (l) => l.lines.some((e) => e.name || e.designation || e.lok_sabha || e.district || e.vidhan_sabha || e.block);

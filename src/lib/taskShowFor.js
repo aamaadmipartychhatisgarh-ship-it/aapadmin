@@ -17,8 +17,10 @@ export function ensureShowForColumns() {
         const exists = await query(`SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`, [table]);
         if (!Number(exists[0]?.n)) continue;
         const have = new Set((await query(
-          `SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME IN ('show_for_users','show_for_designations')`, [table])).map((r) => r.c));
+          `SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME IN ('show_for_users','show_for_designations','visible_until')`, [table])).map((r) => r.c));
         const add = [];
+        // A subtask's own SHOW FOR duration (the task's is tasks.visible_until): after it, the subtask leaves users' dashboards.
+        if (table === "task_subtasks" && !have.has("visible_until")) add.push("ADD COLUMN visible_until DATETIME NULL");
         if (!have.has("show_for_users")) add.push("ADD COLUMN show_for_users VARCHAR(2000) NULL");
         if (!have.has("show_for_designations")) add.push("ADD COLUMN show_for_designations VARCHAR(2000) NULL");
         if (add.length) await query(`ALTER TABLE ${table} ${add.join(", ")}`);

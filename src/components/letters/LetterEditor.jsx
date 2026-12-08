@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import {
   Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
   ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw, FileUp, Bold, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop,
+  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop, BadgeCheck, FilePen,
 } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichText";
@@ -759,6 +759,9 @@ export default function LetterEditor() {
   const [pi, setPi] = useState(0);                 // selected page
   const [docId, setDocId] = useState(null);
   const [saved, setSaved] = useState([]);
+  // DRAFT / FINAL — a new letter is a Draft (editable, not in the Announcement Register) until it is marked Final.
+  const [status, setStatus] = useState("draft");
+  const drafts = saved.filter((s) => s.status === "draft"), finals = saved.filter((s) => s.status !== "draft");
   const [defaultLh, setDefaultLh] = useState(DEFAULT_LETTERHEAD);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState("");
@@ -845,7 +848,7 @@ export default function LetterEditor() {
   const confirmDiscard = () => !dirty || window.confirm("You have unsaved changes. Discard them?");
   function startTemplate(key) {
     if (!confirmDiscard()) return;
-    loadDoc(newDocument(key, defaultLh)); setDocId(null); setDirty(false); setErr("");
+    loadDoc(newDocument(key, defaultLh)); setDocId(null); setStatus("draft"); setDirty(false); setErr("");
     fillNextRef();
   }
   async function openDoc(id) {
@@ -856,24 +859,31 @@ export default function LetterEditor() {
       const r = await fetch(`/api/letters/${id}`, { cache: "no-store" });
       const d = await r.json();
       if (!r.ok) throw new Error(d.message || "Could not open.");
-      loadDoc(d.doc); setDocId(d.id); setDirty(false); setErr("");
+      loadDoc(d.doc); setDocId(d.id); setStatus(d.status === "draft" ? "draft" : "final"); setDirty(false); setErr("");
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   }
-  // Save (also adds / updates the letter in the Announcement Register). Returns the saved id, or null.
-  async function persist(asNew = false, { quiet = false } = {}) {
+  // Save. A Draft stays a Draft (not in the register); final: true marks it Final (→ Final list + Announcement Register);
+  // a Final letter saved again updates its register lines. "Save as new" makes a new Draft. Returns the server reply.
+  async function persist(asNew = false, { quiet = false, final = false } = {}) {
     let body = doc;
     // "Save as new" of a letter with an automatic number → the copy gets the next number.
     if (asNew && docId && /^AAP\/DL\/\d+\//i.test(String(doc.ref_no || "").trim())) {
       const nr = await fetch("/api/letters/next-ref", { cache: "no-store" }).then((x) => x.json()).catch(() => ({}));
       if (nr?.ref_no) body = { ...doc, ref_no: nr.ref_no };
     }
-    const r = await sendLetter(docId && !asNew ? `/api/letters/${docId}` : "/api/letters", { doc: body }, docId && !asNew ? "PUT" : "POST");
+    const sendStatus = final ? "final" : (asNew || !docId) ? "draft" : status;
+    const r = await sendLetter(docId && !asNew ? `/api/letters/${docId}` : "/api/letters", { doc: body, status: sendStatus }, docId && !asNew ? "PUT" : "POST");
     if (!r.ok) throw new Error(await failText(r, "Could not save"));
     const d = await r.json().catch(() => ({}));
     if (d.ref_no != null && d.ref_no !== doc.ref_no) setDoc((cur) => ({ ...cur, ref_no: d.ref_no }));
-    setDocId(d.id); setDirty(false);
+    const nowStatus = d.status === "final" ? "final" : "draft";
+    setDocId(d.id); setStatus(nowStatus); setDirty(false);
     if (!quiet || d.renumbered) {
-      flash(`${quiet ? "Saved to the Announcement Register." : asNew || !docId ? "Saved as a new document." : "Saved."}${d.renumbered ? ` Reference No. ${body.ref_no} was already used — this announcement is now ${d.ref_no}.` : ""}`);
+      const what = final ? "Marked as Final — moved to Final letters and added to the Announcement Register."
+        : quiet ? (nowStatus === "final" ? "Saved to the Announcement Register." : "Saved as a Draft.")
+        : nowStatus === "draft" ? (asNew || !docId ? "Saved as a new Draft." : "Draft saved.")
+        : "Saved — the Announcement Register is updated.";
+      flash(`${what}${d.renumbered ? ` Reference No. ${body.ref_no} was already used — this announcement is now ${d.ref_no}.` : ""}`);
     }
     loadList();
     return d;
@@ -882,19 +892,24 @@ export default function LetterEditor() {
     setBusy("save"); setErr("");
     try { await persist(asNew); } catch (e) { setErr(e.message); } finally { setBusy(""); }
   }
+  async function markFinal() {
+    if (!window.confirm("Mark this letter as Final? It moves to Final letters and is added to the Announcement Register.")) return;
+    setBusy("final"); setErr("");
+    try { await persist(false, { final: true }); } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  }
   async function remove() {
     if (!docId || !window.confirm("Delete this saved document? This cannot be undone.")) return;
     setBusy("delete");
     try {
       const r = await fetch(`/api/letters/${docId}`, { method: "DELETE" });
       if (!r.ok) throw new Error("Could not delete.");
-      setDocId(null); setDirty(true); flash("Deleted. The document is still open — save it again if needed."); loadList();
+      setDocId(null); setStatus("draft"); setDirty(true); flash("Deleted. The document is still open — save it again if needed."); loadList();
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   }
   async function exportPdf() {
     setBusy("pdf"); setErr("");
     try {
-      // Every exported announcement is kept in the Announcement Register: an unsaved letter is saved first.
+      // An unsaved letter is saved first (a new one as a Draft; only a Final letter is in the Announcement Register).
       let out = doc;
       if (!docId || dirty) { const d = await persist(false, { quiet: true }); if (d?.ref_no != null) out = { ...doc, ref_no: d.ref_no }; }
       const fname = `${(docHeadline(out) || "announcement").trim()}${out.ref_no ? `-${out.ref_no}` : ""}`;
@@ -922,7 +937,7 @@ export default function LetterEditor() {
       const r = await fetch("/api/letters/import", { method: "POST", body: fd });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.message || "Could not open the PDF.");
-      loadDoc(d.doc); setDocId(null); setDirty(true);
+      loadDoc(d.doc); setDocId(null); setStatus("draft"); setDirty(true);
       flash(`Opened “${f.name}” for editing — make your changes, then Export PDF again (or Save to keep it).`);
     } catch (x) { setErr(x.message); } finally { setBusy(""); }
   }
@@ -1111,7 +1126,7 @@ export default function LetterEditor() {
   async function printDoc() {
     setBusy("print"); setErr("");
     try {
-      let out = doc;   // printed = kept in the Announcement Register (an unsaved letter is saved first)
+      let out = doc;   // an unsaved letter is saved first (as a Draft when new)
       if (!docId || dirty) { const d = await persist(false, { quiet: true }); if (d?.ref_no != null) out = { ...doc, ref_no: d.ref_no }; }
       const r = await sendLetter("/api/letters/pdf", { doc: out, filename: "print" });
       if (!r.ok) throw new Error(await failText(r, "Could not prepare printing"));
@@ -1163,10 +1178,17 @@ export default function LetterEditor() {
           </select>
         </div>
         <div className="flex items-center gap-1.5">
-          <FolderOpen size={15} className="text-[#164FA3]" />
-          <select value={docId || ""} onChange={(e) => openDoc(e.target.value)} className={`${inpBase} w-auto max-w-[260px]`} data-testid="letter-saved" aria-label="Open saved">
-            <option value="">{saved.length ? `Saved documents (${saved.length})…` : "No saved documents"}</option>
-            {saved.map((s) => <option key={s.id} value={s.id}>{s.title} · {String(s.updated_at || "").slice(0, 10)}</option>)}
+          <FilePen size={15} className="text-amber-600" />
+          <select value={docId && status === "draft" ? docId : ""} onChange={(e) => openDoc(e.target.value)} className={`${inpBase} w-auto max-w-[240px]`} data-testid="letter-drafts" aria-label="Open a Draft letter">
+            <option value="">{drafts.length ? `Draft letters (${drafts.length})…` : "No Draft letters"}</option>
+            {drafts.map((s) => <option key={s.id} value={s.id}>{s.title} · {String(s.updated_at || "").slice(0, 10)}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <BadgeCheck size={15} className="text-emerald-600" />
+          <select value={docId && status === "final" ? docId : ""} onChange={(e) => openDoc(e.target.value)} className={`${inpBase} w-auto max-w-[240px]`} data-testid="letter-finals" aria-label="Open a Final letter">
+            <option value="">{finals.length ? `Final letters (${finals.length})…` : "No Final letters"}</option>
+            {finals.map((s) => <option key={s.id} value={s.id}>{s.title} · {String(s.updated_at || "").slice(0, 10)}</option>)}
           </select>
         </div>
         <label className={`h-9 px-3 rounded-lg border border-dashed border-[#164FA3] text-[#164FA3] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-blue-50 ${busy ? "opacity-50 pointer-events-none" : ""}`}
@@ -1174,12 +1196,19 @@ export default function LetterEditor() {
           {busy === "import" ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />} Upload PDF to edit
           <input type="file" accept="application/pdf,.pdf" className="hidden" onChange={importPdf} data-testid="letter-import" />
         </label>
+        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${status === "final" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-700 border border-amber-200"}`} data-testid="letter-status" data-status={status}
+          title={status === "final" ? "Final — in the Announcement Register" : "Draft — not in the Announcement Register until it is marked Final"}>{status === "final" ? "Final" : "Draft"}</span>
         <span className="text-xs text-gray-400">{docId ? `Editing saved #${docId}` : "New document"} · {doc.pages.length} page{doc.pages.length === 1 ? "" : "s"}{dirty ? " · unsaved changes" : ""}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {docId && <button type="button" onClick={remove} disabled={!!busy} className="h-9 px-3 rounded-lg border border-red-200 text-red-600 text-sm inline-flex items-center gap-1.5 hover:bg-red-50 disabled:opacity-50"><Trash2 size={14} /> Delete</button>}
           {docId && <button type="button" onClick={() => save(true)} disabled={!!busy} className="h-9 px-3 rounded-lg border border-gray-200 text-sm inline-flex items-center gap-1.5 hover:bg-gray-50 disabled:opacity-50"><CopyPlus size={14} /> Save as new</button>}
           <button type="button" onClick={() => save(false)} disabled={!!busy} data-testid="letter-save" className="h-9 px-3 rounded-lg border border-[#164FA3] text-[#164FA3] text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-blue-50 disabled:opacity-50">
-            {busy === "save" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save</button>
+            {busy === "save" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} {status === "final" ? "Save" : "Save Draft"}</button>
+          {status === "draft" && (
+            <button type="button" onClick={markFinal} disabled={!!busy} data-testid="letter-mark-final" title="Move to Final letters and add to the Announcement Register"
+              className="h-9 px-3 rounded-lg bg-emerald-600 text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-700 disabled:opacity-50">
+              {busy === "final" ? <Loader2 size={14} className="animate-spin" /> : <BadgeCheck size={14} />} Mark as Final</button>
+          )}
           <button type="button" onClick={printDoc} disabled={!!busy} data-testid="letter-print" className="h-9 px-3 rounded-lg border border-gray-200 text-sm font-medium inline-flex items-center gap-1.5 hover:bg-gray-50 disabled:opacity-50">
             {busy === "print" ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />} Print</button>
           <button type="button" onClick={exportPdf} disabled={!!busy} data-testid="letter-pdf" className="h-9 px-4 rounded-lg bg-[#164FA3] text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[#123f86] disabled:opacity-50">

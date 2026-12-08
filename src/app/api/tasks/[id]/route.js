@@ -58,7 +58,11 @@ export async function PUT(req, { params }) {
       if (vf === undefined || vu === undefined) return NextResponse.json({ message: "Invalid show-in-portal date/time." }, { status: 400 });
       if (vf && vu && vu <= vf) return NextResponse.json({ message: "The task must be shown until a time after it starts showing." }, { status: 400 });
       if ("visible_from" in d) { sets.push("visible_from = ?"); vals.push(vf); }
-      if ("visible_until" in d) { sets.push("visible_until = ?"); vals.push(vu); }
+      if ("visible_until" in d) {
+        // SHOW FOR is mandatory: a duration or an explicit "Always".
+        if (!vu && d.show_always !== true) return NextResponse.json({ message: "Select Show For — how long this task stays on the users' dashboards." }, { status: 400 });
+        sets.push("visible_until = ?"); vals.push(vu);
+      }
     }
     // Show For of THIS task (oversight only) — its subtasks keep their own.
     const hasShowFor = await ensureShowForColumns();
@@ -83,8 +87,14 @@ export async function PUT(req, { params }) {
     // then recompute the master status from the resulting checklist.
     if (isOversight(session) && Array.isArray(d.subtasks) && (await hasSubtasksTable())) {
       const incoming = d.subtasks
-        .map((s, i) => ({ id: s?.id ? Number(s.id) : null, title: String(s?.title || "").trim(), sort: i, sfGiven: !!(s && typeof s === "object" && "show_for" in s), sf: showForColumns(s?.show_for) }))
+        .map((s, i) => ({ id: s?.id ? Number(s.id) : null, title: String(s?.title || "").trim(), sort: i, sfGiven: !!(s && typeof s === "object" && "show_for" in s), sf: showForColumns(s?.show_for),
+          vuGiven: !!(s && typeof s === "object" && "visible_until" in s), vu: toDateTime(s?.visible_until), always: s?.show_always === true }))
         .filter((s) => s.title);
+      // Each subtask's Show For duration: mandatory for a new subtask, and whenever it is sent.
+      for (const s of incoming) {
+        if (s.vu === undefined) return NextResponse.json({ message: `Invalid Show For time for subtask "${s.title}".` }, { status: 400 });
+        if ((!s.id || s.vuGiven) && !s.vu && !s.always) return NextResponse.json({ message: `Select Show For for subtask "${s.title}".` }, { status: 400 });
+      }
       const existing = await query(`SELECT id${hasShowFor ? ", show_for_users, show_for_designations" : ""} FROM task_subtasks WHERE task_id = ?`, [id]);
       const keep = new Set(incoming.filter((s) => s.id).map((s) => s.id));
       // A subtask hidden from this editor by its Show For never reached their form — it is not "removed", so it is kept.
@@ -97,7 +107,8 @@ export async function PUT(req, { params }) {
         if (s.id) {
           if (hasShowFor && s.sfGiven) await query("UPDATE task_subtasks SET title = ?, sort_order = ?, show_for_users = ?, show_for_designations = ? WHERE id = ? AND task_id = ?", [s.title, s.sort, s.sf.show_for_users, s.sf.show_for_designations, s.id, id]);
           else await query("UPDATE task_subtasks SET title = ?, sort_order = ? WHERE id = ? AND task_id = ?", [s.title, s.sort, s.id, id]);
-        } else if (hasShowFor) await query("INSERT INTO task_subtasks (task_id, title, sort_order, show_for_users, show_for_designations) VALUES (?, ?, ?, ?, ?)", [id, s.title, s.sort, s.sf.show_for_users, s.sf.show_for_designations]);
+          if (hasShowFor && s.vuGiven) await query("UPDATE task_subtasks SET visible_until = ? WHERE id = ? AND task_id = ?", [s.vu || null, s.id, id]);
+        } else if (hasShowFor) await query("INSERT INTO task_subtasks (task_id, title, sort_order, show_for_users, show_for_designations, visible_until) VALUES (?, ?, ?, ?, ?, ?)", [id, s.title, s.sort, s.sf.show_for_users, s.sf.show_for_designations, s.vu || null]);
         else await query("INSERT INTO task_subtasks (task_id, title, sort_order) VALUES (?, ?, ?)", [id, s.title, s.sort]);
       }
       const recomputed = await recomputeTaskStatus(id);
