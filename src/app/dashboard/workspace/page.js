@@ -1088,23 +1088,24 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
               <MultiSelect options={lokSabhaOptions} value={qLokSabha} onChange={setQLokSabha} allLabel="All Lok Sabhas" />
               <MultiSelect options={districtOptions} value={qDistrict} onChange={setQDistrict} allLabel="All Districts" />
               <MultiSelect options={assemblyOptions} value={qAssembly} onChange={setQAssembly} allLabel="All Assemblies" />
-              {qDesignation.length === 0 ? (
+              {/* Designations: pick ONE OR MORE (the dropdown stays open while ticking). The selection is the calling context —
+                  Start Next Call and Save & Next serve only these designations — until it is cleared. */}
+              <div data-testid="designation-filter">
                 <MultiSelect options={designationOptions} value={qDesignation} onChange={setQDesignation} allLabel="All Designations" />
-              ) : (
-                /* A designation is selected: it stays the calling context (Start Next Call and Save & Next only
-                   serve this designation) until the caller clears it. Another one can be picked only after that. */
+              </div>
+              <div className={qDesignation.length ? "opacity-50 pointer-events-none" : ""} title={qDesignation.length ? "Clear the designation to filter by Wing" : undefined}>
+                <MultiSelect options={wingOptions} value={qWing} onChange={setQWing} allLabel="All Wings" />
+              </div>
+              {qDesignation.length > 0 && (
                 <div className="col-span-2 flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-sm" data-testid="designation-locked">
                   <span className="min-w-0 truncate text-[#164FA3]" title={qDesignation.map((id) => designationOptions.find((o) => o.id === String(id))?.name || id).join(", ")}>
-                    Designation: <strong>{qDesignation.map((id) => designationOptions.find((o) => o.id === String(id))?.name || id).join(", ")}</strong>
+                    Designation{qDesignation.length > 1 ? `s (${qDesignation.length})` : ""}: <strong>{qDesignation.map((id) => designationOptions.find((o) => o.id === String(id))?.name || id).join(", ")}</strong>
                   </span>
                   <button onClick={() => setQDesignation([])} data-testid="clear-designation" className="shrink-0 text-xs font-semibold text-[#164FA3] border border-[#164FA3]/30 hover:bg-blue-100 rounded-md px-2 py-1">
                     Clear Designation
                   </button>
                 </div>
               )}
-              <div className={qDesignation.length ? "opacity-50 pointer-events-none" : ""} title={qDesignation.length ? "Clear the designation to filter by Wing" : undefined}>
-                <MultiSelect options={wingOptions} value={qWing} onChange={setQWing} allLabel="All Wings" />
-              </div>
             </div>
             {/* Call History — filters the assigned list by the contact's complete
                 past-call history. "" shows all; Blank = never called. */}
