@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isOversight } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
+import { breakdownScope } from "@/lib/assemblyBreakdownScope";
 import { query } from "@/lib/db";
 import { contactsByAssembly, workerAssemblyReconciliation } from "@/lib/workerCounts";
 import { influencerAssemblyCounts } from "@/lib/influencerCounts";
@@ -25,14 +26,15 @@ const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-ag
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
-    if (!(await pageAllowed(session, "analytics", session && isOversight(session)))) {
-      return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    }
+    // Admin / Supervisor: every assembly. A Permanent Caller: only their Zone's assemblies (lib/assemblyBreakdownScope).
+    const scope = await breakdownScope(session);
+    if (!scope) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
+    const inScope = (id) => scope.all || scope.ids.has(Number(id));
 
-    // Every assembly from the master (single source of truth), zero rows included.
-    const asmRows = await query(
+    // Every assembly from the master (single source of truth), zero rows included — limited to the viewer's Zone for a caller.
+    const asmRows = (await query(
       `SELECT id, name FROM locations WHERE type = 'assembly' ORDER BY name ASC`
-    );
+    )).filter((a) => inScope(a.id));
 
     // Workers by Assembly — identical calculation to the Analytics tab.
     let workers = [];
@@ -107,6 +109,13 @@ export async function GET() {
       for (const r of rows) managers[r.assembly_id] = { manager_id: r.manager_id, name: r.manager_name || "Manager", photo_url: r.manager_photo || null, phone: r.manager_phone || null };
     } catch (e) { console.error("[assembly-breakdown] managers failed:", e?.code || e?.message || e); managers = {}; }
 
+    if (!scope.all) {
+      // Zone view: the State-wide totals / reconciliation do not apply, and only this Zone's people are sent.
+      const keep = (obj) => Object.fromEntries(Object.entries(obj).filter(([k]) => inScope(k)));
+      return NextResponse.json({ workers, influencers, workers_overall: null, influencers_overall: null,
+        prabhari: keep(prabhari), candidates: keep(candidates), managers: keep(managers),
+        zone: { id: scope.zoneId, name: scope.zoneName } }, { headers: NO_STORE });
+    }
     return NextResponse.json({ workers, influencers, workers_overall, influencers_overall, prabhari, candidates, managers }, { headers: NO_STORE });
   } catch (err) {
     console.error("[assembly-breakdown] GET error:", err?.message || err);

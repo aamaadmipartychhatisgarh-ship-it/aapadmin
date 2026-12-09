@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { PhoneCall, PhoneForwarded, TrendingUp, Trophy, Heart, ArrowRight, Loader2, Vote, UserCheck } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import AssemblyBreakdown from "@/components/AssemblyBreakdown";
 import { isAdmin, isSupervisorRole, isPressMedia, isSocialMedia, isMediaUser, isCaller } from "@/lib/permissions";
 import { useCallerPreview, isPreviewingCallerNow } from "@/lib/useCallerPreview";
 
@@ -80,6 +81,10 @@ export default function UserDashboard() {
           and by every /api/registration route, never by this card alone. Counts are
           the live registration data (same API the module's own Dashboard uses). */}
       {(isCaller(session) || previewingCaller) && <RegistrationSections />}
+
+      {/* Assembly-wise Breakdown (Worker by Assembly / Influencer by Assembly) — ONLY the assemblies of this caller's own Zone
+          (enforced by the server; hidden for a Temporary Caller or a caller with no Zone). */}
+      {isCaller(session) && !previewingCaller && <AssemblyBreakdown zoneMode />}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 lg:col-span-2">

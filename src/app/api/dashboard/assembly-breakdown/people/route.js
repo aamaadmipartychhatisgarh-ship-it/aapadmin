@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isOversight } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
+import { breakdownScope } from "@/lib/assemblyBreakdownScope";
 import { query } from "@/lib/db";
 import { workerPeopleByAssembly, workerAssemblyReconciliation } from "@/lib/workerCounts";
 import { influencerPeopleByAssembly } from "@/lib/influencerCounts";
@@ -22,9 +23,10 @@ const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-ag
 export async function GET(req) {
   try {
     const session = await getServerSession(authOptions);
-    if (!(await pageAllowed(session, "analytics", session && isOversight(session)))) {
-      return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    }
+    // Admin / Supervisor: every assembly. A Permanent Caller: only their Zone's assemblies (lib/assemblyBreakdownScope).
+    const scope = await breakdownScope(session);
+    if (!scope) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
+    const inScope = (id) => scope.all || scope.ids.has(Number(id));
     const sp = new URL(req.url).searchParams;
     const kind = sp.get("kind") === "influencers" ? "influencers" : sp.get("kind") === "workers" ? "workers" : null;
     if (!kind) return NextResponse.json({ message: "kind must be workers or influencers." }, { status: 400, headers: NO_STORE });
@@ -32,20 +34,25 @@ export async function GET(req) {
     const assemblyId = rawAsm === "none" ? "none" : /^\d+$/.test(rawAsm) ? Number(rawAsm) : null;
     if (rawAsm && assemblyId === null) return NextResponse.json({ message: "Invalid Assembly." }, { status: 400, headers: NO_STORE });
     const search = (sp.get("q") || "").trim().slice(0, 100);
+    // A caller's Zone view has no "not mapped" bucket (those records belong to no Zone), and only their Zone's assemblies.
+    if (!scope.all && (assemblyId === "none" || (typeof assemblyId === "number" && !inScope(assemblyId)))) {
+      return NextResponse.json({ message: "That Assembly is not in your Zone." }, { status: 403, headers: NO_STORE });
+    }
 
     const asmRows = await query(
       `SELECT a.id, a.name, d.name AS district FROM locations a LEFT JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
         WHERE a.type = 'assembly' ORDER BY a.name ASC`
-    );
+    ).then((list) => list.filter((a) => inScope(a.id)));
     let selectedName = null;
     if (typeof assemblyId === "number") {
       selectedName = asmRows.find((a) => Number(a.id) === assemblyId)?.name || null;
       if (!selectedName) return NextResponse.json({ message: "That Assembly does not exist." }, { status: 404, headers: NO_STORE });
     }
 
-    const rows = kind === "workers"
+    const rows = (kind === "workers"
       ? await workerPeopleByAssembly({ assemblyId, search })
-      : await influencerPeopleByAssembly({ assemblyId, search });
+      : await influencerPeopleByAssembly({ assemblyId, search }))
+      .filter((r) => scope.all || (r.assembly_id != null && inScope(r.assembly_id)));   // a caller: their Zone's records only
 
     // Assembly-wise counts from the SAME rows. Unfiltered / one Assembly: every Assembly in scope is listed (zero included, as the chart);
     // with a search only the Assemblies that have a match.
@@ -57,7 +64,7 @@ export async function GET(req) {
       .map((a) => ({ id: a.id, assembly: a.name, district: a.district || null, count: byAsm.get(Number(a.id)) || 0 }));
     if (search) assemblies = assemblies.filter((a) => a.count > 0);
     assemblies.sort((x, y) => y.count - x.count || String(x.assembly).localeCompare(String(y.assembly)));
-    const showUnmapped = assemblyId === "none" || (assemblyId === null && (!search || unmapped > 0));
+    const showUnmapped = scope.all && (assemblyId === "none" || (assemblyId === null && (!search || unmapped > 0)));
 
     if (sp.get("format") !== "pdf") {
       return NextResponse.json({ kind, rows: assemblies.map((a) => ({ id: a.id, assembly: a.assembly, value: a.count })), total: rows.length, unmapped: showUnmapped ? unmapped : 0, show_unmapped: showUnmapped }, { headers: NO_STORE });
@@ -65,7 +72,7 @@ export async function GET(req) {
 
     const K = KINDS[kind];
     const criteria = [
-      `Assembly: ${assemblyId === "none" ? "Not mapped to an Assembly" : selectedName || "All Assemblies"}`,
+      `Assembly: ${assemblyId === "none" ? "Not mapped to an Assembly" : selectedName || (scope.all ? "All Assemblies" : `All Assemblies of ${scope.zoneName || "your Zone"}`)}`,
       `Search: ${search ? `“${search}”` : "—"}`,
       `${rows.length.toLocaleString("en-IN")} ${rows.length === 1 ? K.unit : K.units}`,
     ];

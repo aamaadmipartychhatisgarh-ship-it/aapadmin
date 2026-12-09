@@ -22,7 +22,7 @@ function filterQs(kind, assembly, search, extra = {}) {
   return p.toString();
 }
 
-function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {}, candidates = null, personLabel = null, groupByPerson = false }) {
+function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, note, totalOverride, kind, prabhari = {}, candidates = null, personLabel = null, groupByPerson = false, zoneView = false }) {
   const [assembly, setAssembly] = useState("");          // "" = all, an id, or "none" (not mapped)
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -111,7 +111,7 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
           className={`h-8 px-2 rounded-lg border text-xs bg-white max-w-full ${assembly ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
           <option value="">All Assemblies</option>
           {options.map((a) => <option key={a.id} value={a.id}>{a.assembly}</option>)}
-          <option value="none">Not mapped to an Assembly</option>
+          {!zoneView && <option value="none">Not mapped to an Assembly</option>}
         </select>
         <div className="relative flex-1 min-w-[160px]">
           <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -179,7 +179,10 @@ function AssemblyBarChart({ title, icon: Icon, rows, dataKey, unitLabel, color, 
   );
 }
 
-export default function AssemblyBreakdown() {
+// zoneMode: the Caller Dashboard — the server limits the data to the caller's own Zone; if the viewer has no access (a Temporary
+// Caller, no Zone) the section is simply not shown.
+export default function AssemblyBreakdown({ zoneMode = false }) {
+  const [denied, setDenied] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -190,6 +193,7 @@ export default function AssemblyBreakdown() {
       setLoading(true); setErr("");
       try {
         const r = await fetch("/api/dashboard/assembly-breakdown", { cache: "no-store" });
+        if (r.status === 401 && zoneMode) { if (alive) setDenied(true); return; }
         if (!r.ok) throw new Error("load failed");
         const d = await r.json();
         if (alive) setData(d);
@@ -202,9 +206,11 @@ export default function AssemblyBreakdown() {
     return () => { alive = false; };
   }, []);
 
+  if (denied) return null;
+  const zone = data?.zone || null;
   return (
-    <div className="space-y-3">
-      <h2 className="text-sm font-bold text-gray-700 mt-2">Assembly-wise Breakdown</h2>
+    <div className="space-y-3" data-testid="assembly-breakdown">
+      <h2 className="text-sm font-bold text-gray-700 mt-2" data-testid="assembly-breakdown-title">Assembly-wise Breakdown{zone ? ` — ${zone.name || "Your Zone"}` : ""}</h2>
       {loading ? (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 flex items-center justify-center text-gray-400">
           <Loader2 className="animate-spin" size={22} />
@@ -213,7 +219,7 @@ export default function AssemblyBreakdown() {
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-center text-sm text-gray-500">{err}</div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <AssemblyBarChart prabhari={data?.prabhari || {}} kind="workers" title="Worker by Assembly" icon={Layers} rows={data?.workers || []} dataKey="workers" unitLabel="Workers" color="#164FA3"
+          <AssemblyBarChart zoneView={!!zone} prabhari={data?.prabhari || {}} kind="workers" title="Worker by Assembly" icon={Layers} rows={data?.workers || []} dataKey="workers" unitLabel="Workers" color="#164FA3"
             note={data?.workers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-worker-reconciliation">
                 Total workers <strong className="text-gray-900">{data.workers_overall.total.toLocaleString("en-IN")}</strong> = in an assembly{" "}
@@ -223,7 +229,7 @@ export default function AssemblyBreakdown() {
               {data.workers_overall.duplicates_excluded > 0 ? ` Counted once per person: ${data.workers_overall.duplicates_excluded.toLocaleString("en-IN")} repeat contact record${data.workers_overall.duplicates_excluded === 1 ? "" : "s"} of the same number not counted.` : ""}
               </p>
             ) : null} />
-          <AssemblyBarChart groupByPerson candidates={Object.fromEntries(Object.entries(data?.managers || {}).map(([k, m]) => [k, [{ id: k, ...m }]]))} personLabel="Assembly Manager" kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
+          <AssemblyBarChart zoneView={!!zone} groupByPerson candidates={Object.fromEntries(Object.entries(data?.managers || {}).map(([k, m]) => [k, [{ id: k, ...m }]]))} personLabel="Assembly Manager" kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
             totalOverride={data?.influencers_overall?.total}
             note={data?.influencers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-influencer-reconciliation">
