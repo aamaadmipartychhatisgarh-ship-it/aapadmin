@@ -13,7 +13,7 @@ import { repeatOffExclusion } from "@/lib/repeatOff";
 import { ensureContactAssignmentsSchema, recordAssignments, completedAmong } from "@/lib/contactAssignments";
 import { logAudit } from "@/lib/audit";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
-import { ensureCallerTypeColumn, normalizeCallerType, tempEligibleSql } from "@/lib/callerType";
+import { memberContactSql, postContactsAmong, ADMIN_POST_MESSAGE as ADMIN_POST } from "@/lib/contactManagedBy";
 
 // UPDATE ... WHERE id IN (...) is chunked at this size so one caller taking
 // thousands of contacts never builds a single enormous IN() list.
@@ -72,15 +72,8 @@ export async function POST(req) {
     if (callers.length !== callerIds.length) {
       return NextResponse.json({ message: "One or more selected users are not callers." }, { status: 400 });
     }
-    // Temporary Callers take only Member / no-designation contacts, so they are distributed on their own (never mixed with
-    // Permanent Callers in one run), and only eligible contacts are handed out to them.
-    await ensureCallerTypeColumn();
-    const typeRows = await query(`SELECT id, caller_type FROM users WHERE id IN (${callerIds.map(() => "?").join(",")})`, callerIds);
-    const tempCount = typeRows.filter((u) => normalizeCallerType(u.caller_type) === "temporary").length;
-    if (tempCount && tempCount !== callerIds.length) {
-      return NextResponse.json({ message: "Distribute to Temporary Callers separately from Permanent Callers — Temporary Callers only take Member / no-designation contacts." }, { status: 400 });
-    }
-    const tempOnly = tempCount > 0;
+    // Distribute hands out MEMBER contacts only (designation Member or none) — to Permanent and Temporary Callers alike.
+    // Every other designation / post is assigned automatically to its Zone's Permanent Caller (lib/contactManagedBy).
 
     // reassign (default FALSE — §8): existing assignments must stay intact unless
     // the caller EXPLICITLY opts in. Default preserves other callers' contacts —
@@ -96,6 +89,8 @@ export async function POST(req) {
     const explicitIds = Array.isArray(body.contact_ids)
       ? [...new Set(body.contact_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
       : [];
+    const postSkipped = explicitIds.length ? (await postContactsAmong(explicitIds)).length : 0;
+    if (explicitIds.length && postSkipped === explicitIds.length) return NextResponse.json({ message: ADMIN_POST, assigned: 0, post_skipped: postSkipped }, { status: 403 });
 
     let where = " WHERE 1=1";
     const params = [];
@@ -150,7 +145,7 @@ export async function POST(req) {
 
     // How many to fetch. "even" mode takes every matching row (no cap); only
     // "perCaller" imposes a deliberate, admin-specified capacity.
-    if (tempOnly) where += ` AND ${tempEligibleSql("c")}`;   // only Member / no-designation contacts for Temporary Callers
+    where += ` AND ${memberContactSql("c")}`;   // Member contacts only (post contacts belong to their Zone's Permanent Caller)
     const capacity = mode === "perCaller" ? perCaller * callers.length : null;
     const limitSql = capacity ? " LIMIT " + capacity : "";
     const stampAssignedAt = await contactsHaveAssignedAt();
@@ -197,7 +192,7 @@ export async function POST(req) {
 
       if (idRows.length === 0) {
         await conn.commit();
-        return NextResponse.json({ assigned: 0, matched_total: matchedTotal, per_caller_counts: {} });
+        return NextResponse.json({ assigned: 0, matched_total: matchedTotal, per_caller_counts: {}, post_skipped: postSkipped });
       }
 
       // Round-robin the ids across callers.
@@ -267,6 +262,7 @@ export async function POST(req) {
     });
     if (assigned > 0) emitLiveEvent(LIVE_EVENTS.CONTACT_ASSIGNED, { count: assigned });
     return NextResponse.json({
+      post_skipped: postSkipped,   // selected post contacts left out (their Zone's Permanent Caller manages them)
       assigned,
       matched_total: matchedTotal,
       db_updated: dbUpdatedTotal,

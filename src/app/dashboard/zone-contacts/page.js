@@ -160,7 +160,10 @@ export default function ZoneContactsPage() {
 
   // An assignment is managed independently of the contact's calling status: a Completed contact can be taken from the pool
   // and removed from your assignment like any other (its Completed status and history are never changed).
-  const eligible = (c) => !c.assigned_to_user_id;
+  // MEMBER contacts (designation Member / none) are assigned and removed by an Admin only — read-only here. Every other
+  // designation / post is this Zone's: assigned and removed by its Permanent Caller from this page.
+  const isMember = (c) => Number(c.member_contact) === 1;
+  const eligible = (c) => !c.assigned_to_user_id && !isMember(c);
   const eligibleRows = rows.filter(eligible);
   const pageAllPicked = eligibleRows.length > 0 && eligibleRows.every((c) => picked.has(c.id));
   const togglePick = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -179,7 +182,8 @@ export default function ZoneContactsPage() {
     finally { setAssigning(false); }
   }
   const isMine = (c) => c.assigned_to_user_id != null && String(c.assigned_to_user_id) === String(session?.user?.id);
-  const mineRows = rows.filter(isMine);
+  const removable = (c) => isMine(c) && !isMember(c);   // my own post contacts — Member assignments are the Admin's
+  const mineRows = rows.filter(removable);
   const togglePickMine = (id) => setPickedMine((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   // Single or bulk: always the same endpoint, always after a confirmation that states how many contacts are affected.
   async function removeAssignments(ids) {
@@ -196,22 +200,8 @@ export default function ZoneContactsPage() {
     } catch { setNotice({ err: true, text: "Could not remove the assignments — network error." }); }
     finally { setRemoving(false); }
   }
-  // A contact held by a TEMPORARY Caller is Disabled here (greyed out, cannot be called) until the assignment is removed — which this
-  // Permanent Caller can do: it comes straight back to the Zone, Enabled.
+  // A contact held by a TEMPORARY Caller (always a Member contact) is Disabled here; only an Admin can change that assignment.
   const isTempHeld = (c) => c.assigned_to_user_id != null && c.assigned_caller_type === "temporary" && String(c.assigned_to_user_id) !== String(session?.user?.id);
-  const [tempBusy, setTempBusy] = useState(false);
-  async function removeTemporary(ids) {
-    if (tempBusy || !ids.length) return;
-    if (!confirm(`Take ${ids.length === 1 ? "this contact" : `${ids.length} contacts`} back from the Temporary Caller?\n\nIt becomes available for calling again in your Zone. Its call history is not changed.`)) return;
-    setTempBusy(true); setNotice(null);
-    try {
-      const r = await fetch("/api/zone-contacts/remove-temporary", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contact_ids: ids }) });
-      const d = await r.json().catch(() => ({}));
-      setNotice({ err: !r.ok || !d.removed, text: d.message || (r.ok ? "Done." : "Could not remove the assignment.") });
-      await load();
-    } catch { setNotice({ err: true, text: "Could not remove the assignment — network error." }); }
-    finally { setTempBusy(false); }
-  }
   // Select ALL contacts assigned to me that match the current filters — every page, not just this one (at most 500, the
   // Remove Assignment limit). Read from the same list endpoint with the same filters, narrowed to my own assignment.
   async function selectAllMine() {
@@ -229,7 +219,7 @@ export default function ZoneContactsPage() {
         if (!r.ok) throw new Error();
         // eslint-disable-next-line no-await-in-loop
         const d = await r.json();
-        const list = (d.contacts || []).filter(isMine);
+        const list = (d.contacts || []).filter(removable);
         ids.push(...list.map((c) => c.id));
         if ((d.contacts || []).length < 200) break;
       }
@@ -338,7 +328,7 @@ export default function ZoneContactsPage() {
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg bg-[#164FA3] text-white hover:bg-blue-800 disabled:opacity-40 disabled:cursor-not-allowed">
             {assigning ? <Loader2 size={15} className="animate-spin" /> : <UserCheck size={15} />} Assign to me{picked.size ? ` (${picked.size})` : ""}
           </button>
-          <span className="text-xs text-gray-500">Tick unassigned contacts of your Zone (filter by Designation first if you like) and assign them to yourself.</span>
+          <span className="text-xs text-gray-500">Tick unassigned contacts of your Zone (filter by Designation first if you like) and assign them to yourself. Member contacts are assigned by an Admin.</span>
           {picked.size > 0 && <button type="button" onClick={() => setPicked(new Set())} className="text-xs text-gray-500 hover:underline" data-testid="zc-pick-clear">Clear selection</button>}
           <span className="hidden sm:inline text-gray-300">|</span>
           <button type="button" onClick={() => removeAssignments([...pickedMine])} disabled={!pickedMine.size || removing} data-testid="zc-remove-bulk"
@@ -397,7 +387,7 @@ export default function ZoneContactsPage() {
                   data-disabled={isTempHeld(c) ? "1" : "0"} title={isTempHeld(c) ? "Disabled — assigned to a Temporary Caller" : undefined} onClick={() => setViewing(c)}>
                   <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                     {eligible(c) ? <input type="checkbox" checked={picked.has(c.id)} onChange={() => togglePick(c.id)} aria-label={`Select ${c.person_name}`} data-testid="zc-pick-row" />
-                      : isMine(c) ? <input type="checkbox" checked={pickedMine.has(c.id)} onChange={() => togglePickMine(c.id)} aria-label={`Select ${c.person_name} to remove from your assignment`} data-testid="zc-pick-mine" /> : null}
+                      : removable(c) ? <input type="checkbox" checked={pickedMine.has(c.id)} onChange={() => togglePickMine(c.id)} aria-label={`Select ${c.person_name} to remove from your assignment`} data-testid="zc-pick-mine" /> : null}
                   </td>
                   <td className="px-3 py-2.5">
                     <span className="inline-flex items-center gap-2">
@@ -417,14 +407,14 @@ export default function ZoneContactsPage() {
                   <td className="px-3 py-2.5 text-gray-600">{c.ward_name || "—"}</td>
                   <td className="px-3 py-2.5" data-testid="zc-assign-status">
                     {/* Who holds the contact — shown for every contact, Completed included (completion is in the Calling column). */}
-                    {!c.assigned_to_user_id ? <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Available in Pool</span>
+                    {isMember(c) ? <span className="inline-flex items-center gap-1.5 flex-wrap" data-testid="zc-member">
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700" title="Member contacts are assigned and removed by an Admin only">Member · Admin assigns</span>
+                          {c.assigned_to_user_id && <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${isMine(c) ? "bg-blue-50 text-[#164FA3]" : isTempHeld(c) ? "bg-gray-200 text-gray-600" : "bg-amber-50 text-amber-700"}`}>
+                            {isMine(c) ? "Assigned to you" : `${isTempHeld(c) ? "Temporary Caller" : "Assigned"} · ${c.assigned_to_username || "another user"}`}</span>}</span>
+                      : !c.assigned_to_user_id ? <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Available in Pool</span>
                       : String(c.assigned_to_user_id) === String(session?.user?.id) ? <span className="inline-flex items-center gap-2"><span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-[#164FA3]">Assigned to you</span>
                           <button type="button" onClick={(e) => { e.stopPropagation(); removeAssignments([c.id]); }} disabled={removing} data-testid="zc-remove-one"
                             className="text-[11px] font-semibold px-2 py-0.5 rounded-md border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-40">Remove Assignment</button></span>
-                      : isTempHeld(c) ? <span className="inline-flex items-center gap-2 flex-wrap" data-testid="zc-temp-held">
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-gray-200 text-gray-600" title="Assigned to a Temporary Caller — cannot be called until the assignment is removed">Disabled · Temporary Caller {c.assigned_to_username || ""}</span>
-                          <button type="button" onClick={(e) => { e.stopPropagation(); removeTemporary([c.id]); }} disabled={tempBusy} data-testid="zc-remove-temp"
-                            className="text-[11px] font-semibold px-2 py-0.5 rounded-md border border-[#164FA3]/40 text-[#164FA3] bg-white hover:bg-blue-50 disabled:opacity-40 opacity-100">Remove Temporary Assignment</button></span>
                       : <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700" title="Only a Supervisor / Admin can reassign">Assigned · {c.assigned_to_username || "another user"}</span>}
                   </td>
                   <td className="px-3 py-2.5">

@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { clearAdminAssignmentOnPost, ADMIN_POST_MESSAGE, memberContactSql, reconcilePostAssignments } from "@/lib/contactManagedBy";
 import { mediaFilterSql, photoSql } from "@/lib/contactMediaFilter";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
 import { getServerSession } from "next-auth/next";
@@ -61,6 +62,8 @@ export async function GET(req) {
     // CALLER with the Zone Contacts page reads the same list, but confined
     // server-side to their CURRENT Zone (callerZone below), read-only.
     const canManage = await pageAllowed(session, "contacts", session && isSupervisor(session));
+    // Post contacts held by anyone but their own Zone's Permanent Caller go back to that Zone (throttled; lib/contactManagedBy).
+    if (session?.user) await reconcilePostAssignments();
     const callerZone = canManage ? null : await callerZoneAccess(session);
     if (!canManage && !callerZone) {
       if (session?.user && (await isTemporaryCaller(session.user.id))) {
@@ -321,6 +324,8 @@ export async function GET(req) {
               -- the list display and to preload the edit form's Wings dropdown.
               ${WINGS_SQL} AS wings,
               ${RFA_STATUS_SQL} AS rfa_status,
+              -- 1 = Member contact (Admin assigns / removes it); 0 = post contact (its Zone's Permanent Caller does).
+              (${memberContactSql("c")}) AS member_contact,
               ${submittedBySql}
               -- Resolve the photo EXACTLY like the has_photo count condition:
               -- NULLIF(TRIM(...)) so an empty-string c.photo_url falls back to the
@@ -459,7 +464,9 @@ export async function POST(req) {
     // Save the selected Wings (Master-Data names) against the new contact.
     await syncContactWings(newId, data.wings);
     await applyRowWings(newId, rowsRes.rows);
-    return NextResponse.json({ id: newId }, { status: 201 });
+    // An assignee chosen while creating a POST contact is not kept — it goes to its Zone's Permanent Caller.
+    const postCleared = assigned_to_user_id ? await clearAdminAssignmentOnPost("c.id = ?", [newId]) : 0;
+    return NextResponse.json({ id: newId, ...(postCleared ? { note: ADMIN_POST_MESSAGE } : {}) }, { status: 201 });
   } catch (err) {
     return contactWriteError(err, "contacts POST");
   }

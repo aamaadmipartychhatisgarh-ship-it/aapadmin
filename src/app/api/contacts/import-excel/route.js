@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { clearAdminAssignmentOnPost } from "@/lib/contactManagedBy";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isOversight, isAdmin } from "@/lib/permissions";
@@ -193,8 +194,10 @@ export async function POST(req) {
         }
       }
 
+      // An Assigned Caller cell only applies to Member contacts — a post contact goes to its Zone's Permanent Caller.
+      const postCleared = await clearAdminAssignmentOnPost("c.id > ?", [mx.m], (sql, p) => conn.query(sql, p));
       await conn.commit();
-      return NextResponse.json(summarize(added));
+      return NextResponse.json({ ...summarize(added), ...(postCleared ? { post_assignments_skipped: postCleared, note: `${postCleared} contact${postCleared === 1 ? "" : "s"} with a post other than Member were not assigned to the caller in the file — they go to their Zone's Permanent Caller.` } : {}) });
     } catch (e) {
       await conn.rollback();
       throw e;

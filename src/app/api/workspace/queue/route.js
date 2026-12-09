@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { postContactSql, reconcilePostAssignments } from "@/lib/contactManagedBy";
 import { isMemberContact } from "@/lib/memberWorkflow";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -43,6 +44,8 @@ export async function GET(req) {
 
     await ensureContactDesignationsSchema();
     await ensureContactWingsSchema();
+    // Post contacts held outside their own Zone's Permanent Caller return to that Zone first (throttled).
+    await reconcilePostAssignments();
     // Load the caller's territory FIRST — the zone is applied automatically.
     const [me] = await query(
       `SELECT u.home_district_id, l.name AS home_district_name,
@@ -236,6 +239,7 @@ export async function GET(req) {
         `SELECT COUNT(*) AS n FROM contacts
           WHERE is_completed = 0${hasWrong ? " AND (is_wrong_number = 0 OR is_wrong_number IS NULL)" : ""}${notInterestedNoAlias}${repeatOffNoAlias}${notPendingNoAlias}
             AND assigned_to_user_id IS NULL
+            AND ${postContactSql("contacts")}
             AND (locked_by_user_id IS NULL OR locked_at < NOW() - INTERVAL 10 MINUTE)
             ${terr.where}`,
         terr.params

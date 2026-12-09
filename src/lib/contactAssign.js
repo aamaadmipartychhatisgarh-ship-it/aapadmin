@@ -7,6 +7,7 @@ import { logAudit } from "@/lib/audit";
 import { ensureContactAssignmentsSchema, recordAssignments, endAssignments, completedAmong } from "@/lib/contactAssignments";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
 import { ensureCallerTypeColumn, normalizeCallerType, ineligibleForTemporary, TEMP_ONLY_MESSAGE, heldByTemporarySql } from "@/lib/callerType";
+import { postContactsAmong, ADMIN_POST_MESSAGE, CALLER_MEMBER_MESSAGE } from "@/lib/contactManagedBy";
 
 // SINGLE contact assignment (the Contacts page's per-row "Assigned to" control) - the same rules as the
 // bulk Distribute (api/contacts/bulk-distribute), applied to one contact:
@@ -51,6 +52,12 @@ export async function assignSingleContact(session, contactId, userId) {
     if (!row) { await conn.rollback(); return { status: 404, message: "Contact not found." }; }
     const previous = row.assigned_to_user_id ?? null;
     if (String(previous ?? "") === String(target ?? "")) { await conn.commit(); return { status: 200, message: "Already assigned.", changed: false, assigned_to_user_id: previous }; }
+    // Admin / Supervisor manage MEMBER contacts only — a post contact belongs to its Zone's Permanent Caller
+    // (lib/contactManagedBy). Applies to assigning AND to returning it to the pool. (An unchanged assignee, sent by the
+    // profile form with other edits, is the no-op above and never refused.)
+    if ((await postContactsAmong([cid], (sql, p) => conn.query(sql, p))).length) {
+      await conn.rollback(); return { status: 403, message: ADMIN_POST_MESSAGE };
+    }
     if (target !== null) {
       // The same exclusions the bulk distribution always applies.
       const excl = (await notWrongNumberClause("c")) + (await notPendingClause("c")) + (await notNotInterestedClause("c")) + (await repeatOffExclusion("c"));
@@ -119,6 +126,8 @@ export async function selfAssignContacts(session, zoneId, contactIds, designatio
     const [inZone] = await conn.query(`SELECT c.id FROM contacts c WHERE c.id IN (${ph}) ${z.where}`, [...ids, ...z.params]);
     const [clean] = await conn.query(`SELECT c.id FROM contacts c WHERE c.id IN (${ph}) ${excl}`, ids);
     const zoneSet = new Set(inZone.map((r) => r.id)), cleanSet = new Set(clean.map((r) => r.id));
+    // Only POST contacts are the Zone's to take; Member contacts are assigned by an Admin (lib/contactManagedBy).
+    const postSet = new Set(await postContactsAmong(ids, (sql, p) => conn.query(sql, p)));
     let holdSet = null;
     if (desig) {
       const [holders] = await conn.query(
@@ -133,6 +142,7 @@ export async function selfAssignContacts(session, zoneId, contactIds, designatio
       if (!seen.has(id) || !zoneSet.has(id)) { skipped.push({ id, reason: "outside_zone" }); continue; }   // never reveal more than "not in your Zone"
       const r = all.find((x) => x.id === id);
       if (r.assigned_to_user_id != null) { skipped.push({ id, reason: String(r.assigned_to_user_id) === String(me) ? "already_yours" : "already_assigned" }); continue; }
+      if (!postSet.has(id)) { skipped.push({ id, reason: "member_admin" }); continue; }
       // A Completed status never blocks an assignment (it is the contact's calling outcome, not an assignment state):
       // the contact is assigned with its status and history untouched.
       if (!cleanSet.has(id)) { skipped.push({ id, reason: "not_eligible" }); continue; }
@@ -162,6 +172,7 @@ export async function selfAssignContacts(session, zoneId, contactIds, designatio
       [cnt("already_yours"), "already assigned to you"], [cnt("already_assigned"), "assigned to another user (not changed - ask a Supervisor to reassign)"],
       [cnt("outside_zone"), "outside your Zone"], [cnt("not_eligible"), "not eligible"],
       [cnt("designation_mismatch"), "not holding the selected designation"],
+      [cnt("member_admin"), "Member contacts (assigned by an Admin only)"],
     ].filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`);
     return {
       status: 200, assigned, assigned_ids: ok, skipped,
@@ -195,7 +206,10 @@ export async function removeOwnAssignments(session, contactIds) {
   const stampAt = await contactsHaveAssignedAt();
   const stampBy = await contactsHaveAssignedBy();
   const removed = [], skipped = [], failed = [];
+  // A caller removes only POST contacts (their Zone's); a Member contact's assignment is the Admin's to change.
+  const postIds = new Set(await postContactsAmong(ids));
   for (const id of ids) {
+    if (!postIds.has(id)) { skipped.push({ id, reason: "member_admin" }); continue; }
     const conn = await getPool().getConnection();
     try {
       await conn.beginTransaction();
@@ -224,7 +238,7 @@ export async function removeOwnAssignments(session, contactIds) {
     emitLiveEvent(LIVE_EVENTS.CONTACT_ASSIGNED, { count: removed.length });
   }
   const cnt = (r) => skipped.filter((x) => x.reason === r).length;
-  const parts = [[cnt("not_yours"), "not assigned to you"], [cnt("not_assigned"), "not assigned to anyone"], [cnt("not_found"), "not found"], [failed.length, "failed (nothing changed for them - try again)"]]
+  const parts = [[cnt("member_admin"), "Member contacts (only an Admin can remove them)"], [cnt("not_yours"), "not assigned to you"], [cnt("not_assigned"), "not assigned to anyone"], [cnt("not_found"), "not found"], [failed.length, "failed (nothing changed for them - try again)"]]
     .filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`);
   return {
     status: 200, removed: removed.length, removed_ids: removed, skipped, failed,

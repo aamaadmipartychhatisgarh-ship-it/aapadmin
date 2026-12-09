@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { postContactSql } from "@/lib/contactManagedBy";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { getPool } from "@/lib/db";
@@ -54,7 +55,8 @@ export async function POST() {
       for (const rule of rules) {
         const rm = buildRuleMatch(rule);
         // Rule filter AND the caller's zone.
-        const m = { where: rm.where + zone.where, params: [...rm.params, ...zone.params] };
+        // …and post contacts only: the daily top-up is the Zone's automatic assignment; Member contacts are Admin-assigned.
+        const m = { where: rm.where + zone.where + ` AND ${postContactSql("c")}`, params: [...rm.params, ...zone.params] };
 
         await conn.beginTransaction();
         try {

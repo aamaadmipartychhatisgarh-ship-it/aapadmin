@@ -1,4 +1,5 @@
 import { parseIdList } from "@/lib/idList";
+import { memberContactSql } from "@/lib/contactManagedBy";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -53,7 +54,8 @@ export async function POST(req) {
       ? [...new Set(body.contact_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
       : [];
 
-    let where = " WHERE c.assigned_to_user_id IS NOT NULL";
+    // Member contacts only — a post contact's assignment is managed by its Zone's Permanent Caller (lib/contactManagedBy).
+    let where = ` WHERE c.assigned_to_user_id IS NOT NULL AND ${memberContactSql("c")}`;
     const params = [];
     let workerJoin = "";
     if (explicitIds.length > 0) {

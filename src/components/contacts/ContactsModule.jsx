@@ -445,7 +445,8 @@ export default function ContactsModule({ session, mode }) {
         ? ` (${d.matched_total} contacts matched${hasSelection ? " your selection" : " your filters"}; ${d.matched_total - d.assigned} weren't included because "N per caller" × callers is smaller than the match — raise the per-caller count or add callers to cover them all.)`
         : "";
       const failed = d.failed > 0 ? ` ⚠ ${d.failed} failed to save — check the server log.` : "";
-      setMessage(`✓ Distributed ${d.assigned} of ${d.matched_total} ${hasSelection ? "selected" : "matching"} contacts — ${breakdown || "none matched"}.${capNote}${failed}`);
+      const postNote = d.post_skipped ? ` ${d.post_skipped} selected contact${d.post_skipped === 1 ? " has" : "s have"} a designation other than Member — not assigned here (they go to their Zone's Permanent Caller).` : " Only Member contacts are distributed; other designations go to their Zone's Permanent Caller.";
+      setMessage(`✓ Distributed ${d.assigned} of ${d.matched_total} ${hasSelection ? "selected" : "matching"} Member contacts — ${breakdown || "none matched"}.${capNote}${failed}${postNote}`);
       clearSelection();
       load();
       loadCounts();
@@ -1409,14 +1410,25 @@ export default function ContactsModule({ session, mode }) {
                     )}
                   </td>
                   <td className="px-4 py-3">
+                    {/* Member contacts are assigned here by an Admin; every other designation / post goes automatically to its
+                        Zone's Permanent Caller (assigned / removed only from their Zone Contacts) — shown read-only. */}
+                    {Number(c.member_contact) === 0 ? (
+                      <span className="inline-flex flex-col gap-0.5" data-testid={`contact-zone-managed-${c.id}`}
+                        title="Designation other than Member — assigned automatically to the Zone's Permanent Caller; managed from their Zone Contacts">
+                        <span className="text-xs text-gray-700">{c.assigned_to_username || "Zone pool"}</span>
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-indigo-700 bg-indigo-50 rounded px-1.5 py-0.5 w-fit">Zone · Permanent Caller</span>
+                      </span>
+                    ) : (
                     <select
                       value={c.assigned_to_user_id || ""}
                       onChange={(e) => assign(c.id, e.target.value)}
                       className="text-xs border border-gray-200 rounded px-2 py-1 bg-white"
+                      data-testid={`contact-assign-${c.id}`}
                     >
                       <option value="">— pool —</option>
                       {users.map((u) => <option key={u.id} value={u.id}>{u.username}{u.caller_type === "temporary" ? " (Temporary)" : ""}</option>)}
                     </select>
+                    )}
                     {c.assigned_caller_type === "temporary" && <span className="ml-1 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-orange-100 text-orange-800" data-testid="contact-temp-badge" title="With a Temporary Caller — Disabled for the Zone's Permanent Callers until removed">Temporary</span>}
                   </td>
                   {isSuperAdmin(session) && (

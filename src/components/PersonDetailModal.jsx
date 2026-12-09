@@ -416,8 +416,10 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, contactUrl, users
             <Field label="Block"><select className={inp} value="_" disabled><option value="_">{contact?.ward_name || "—"}</option></select></Field>
           </>
         )}
-        <Field label="Assigned Caller">
-          <select className={inp} value={form.assigned_to_user_id} onChange={(e) => setForm({ ...form, assigned_to_user_id: e.target.value })}>
+        <Field label={Number(contact?.member_contact) === 0 ? "Assigned Caller (Zone's Permanent Caller — automatic)" : "Assigned Caller"}>
+          {/* A post (non-Member) contact is managed by its Zone's Permanent Caller — read-only here. */}
+          <select className={inp} value={form.assigned_to_user_id} onChange={(e) => setForm({ ...form, assigned_to_user_id: e.target.value })}
+            disabled={Number(contact?.member_contact) === 0} data-testid="pd-assigned-caller">
             <option value="">— Pool (unassigned) —</option>
             {users.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
           </select>

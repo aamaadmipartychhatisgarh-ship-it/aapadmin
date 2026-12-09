@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { postContactSql } from "@/lib/contactManagedBy";   // the Zone pool = post contacts only (Members are Admin-assigned)
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isOversight } from "@/lib/permissions";
@@ -86,7 +87,7 @@ export async function POST(req) {
              AND (locked_by_user_id IS NULL OR locked_by_user_id = ? OR locked_at < NOW() - INTERVAL 10 MINUTE)
              AND (assigned_to_user_id = ?${temporary ? "" : `
                   OR (assigned_to_user_id IS NULL
-                       AND ${dueSql})`})
+                       AND ${dueSql} AND ${postContactSql("contacts")})`})
            FOR UPDATE`,
           [explicitId, userId, userId]
         );
@@ -166,6 +167,7 @@ export async function POST(req) {
                 WHERE is_completed = 0${notWrong}${notInterested}${repeatOff}${notPending}
                   AND assigned_to_user_id IS NULL
                   AND ${dueSql}
+                  AND ${postContactSql("contacts")}
                   AND (locked_by_user_id IS NULL OR locked_at < NOW() - INTERVAL 10 MINUTE)
                   ${terr.where}
                 ORDER BY id ASC
