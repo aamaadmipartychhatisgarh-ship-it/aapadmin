@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { postContactSql, reconcilePostAssignments } from "@/lib/contactManagedBy";
+import { postContactSql, reconcilePostAssignments, releaseMisroutedFor } from "@/lib/contactManagedBy";
 import { isMemberContact } from "@/lib/memberWorkflow";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -46,6 +46,7 @@ export async function GET(req) {
     await ensureContactWingsSchema();
     // Post contacts held outside their own Zone's Permanent Caller return to that Zone first (throttled).
     await reconcilePostAssignments();
+    await releaseMisroutedFor(userId);   // this caller's own contacts — checked every time, not throttled
     // Load the caller's territory FIRST — the zone is applied automatically.
     const [me] = await query(
       `SELECT u.home_district_id, l.name AS home_district_name,

@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { memberContactSql } from "@/lib/contactManagedBy";
 import { mediaFilterSql, photoSql } from "@/lib/contactMediaFilter";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
 import { getServerSession } from "next-auth/next";
@@ -213,6 +214,7 @@ export async function GET(req) {
               ${DESIGNATION_IDS_SQL} AS designation_ids,
               ${DESIGNATION_PAIRS_SQL} AS designation_pairs,
               ${WINGS_SQL} AS wings,
+              (${memberContactSql("c")}) AS member_contact,
               ${RFA_STATUS_SQL} AS rfa_status,
               -- Resolve the photo EXACTLY like the has_photo count condition
               -- (NULLIF(TRIM(...))), so an empty-string c.photo_url falls back to

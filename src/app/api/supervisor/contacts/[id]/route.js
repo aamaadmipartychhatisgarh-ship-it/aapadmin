@@ -1,5 +1,6 @@
 import { ensureContactRemarksColumn } from "@/lib/contactExtras";
 import { NextResponse } from "next/server";
+import { postContactsAmong, ADMIN_POST_MESSAGE } from "@/lib/contactManagedBy";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isSupervisorRole, normalizeRole, ROLES } from "@/lib/permissions";
@@ -96,6 +97,10 @@ export async function PUT(req, { params }) {
       const current = cur?.assigned_to_user_id ?? null;
       const incoming = data.assigned_to_user_id || null;
       if (String(current ?? "") === String(incoming ?? "")) delete data.assigned_to_user_id;
+    }
+    // Supervisors (like Admins) assign / remove MEMBER contacts only — a post contact belongs to its Zone's Permanent Caller.
+    if ("assigned_to_user_id" in data && (await postContactsAmong([Number(id)])).length) {
+      return NextResponse.json({ message: ADMIN_POST_MESSAGE }, { status: 403 });
     }
 
     if ("assigned_to_user_id" in data && data.assigned_to_user_id) {

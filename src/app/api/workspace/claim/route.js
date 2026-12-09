@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { postContactSql } from "@/lib/contactManagedBy";   // the Zone pool = post contacts only (Members are Admin-assigned)
+import { postContactSql, releaseMisroutedFor } from "@/lib/contactManagedBy";   // the Zone pool = post contacts only (Members are Admin-assigned)
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isOversight } from "@/lib/permissions";
@@ -63,6 +63,9 @@ export async function POST(req) {
 
     // A Temporary Caller works ONLY the contacts assigned to them: no Zone pool, no Zone needed.
     const temporary = await isTemporaryCaller(userId);
+    // A post contact this caller should not hold (another Zone's, or they are a Temporary Caller) is returned to its Zone
+    // before anything is opened — it can never be called by the wrong caller.
+    await releaseMisroutedFor(userId);
 
     const pool = getPool();
     const conn = await pool.getConnection();
@@ -78,6 +81,11 @@ export async function POST(req) {
 
       let row;
       if (explicitId) {
+        // An UNASSIGNED contact may be opened directly only from this caller's own territory (their Zone, else their home
+        // district) — the same pool Start Next Call uses. Their own assignments are always openable.
+        const [[meT]] = await conn.execute(`SELECT home_district_id, scope_zone_id FROM users WHERE id = ?`, [userId]);
+        const poolTerr = meT?.scope_zone_id ? zoneMatch(meT.scope_zone_id, "")
+          : meT?.home_district_id ? { where: " AND district_id = ?", params: [meT.home_district_id] } : { where: " AND 1 = 0", params: [] };
         // A caller can re-open a contact assigned to them at any time — including
         // one with a future-dated follow-up reminder (so a same-day call-back
         // works). Pool contacts still respect the due-date and lock rules.
@@ -87,9 +95,9 @@ export async function POST(req) {
              AND (locked_by_user_id IS NULL OR locked_by_user_id = ? OR locked_at < NOW() - INTERVAL 10 MINUTE)
              AND (assigned_to_user_id = ?${temporary ? "" : `
                   OR (assigned_to_user_id IS NULL
-                       AND ${dueSql} AND ${postContactSql("contacts")})`})
+                       AND ${dueSql} AND ${postContactSql("contacts")}${poolTerr.where})`})
            FOR UPDATE`,
-          [explicitId, userId, userId]
+          [explicitId, userId, userId, ...(temporary ? [] : poolTerr.params)]
         );
         row = rows[0];
       } else {

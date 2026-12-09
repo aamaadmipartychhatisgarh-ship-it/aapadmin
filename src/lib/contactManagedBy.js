@@ -49,12 +49,26 @@ export function reconcilePostAssignments({ force = false } = {}) {
   if (running) return running;
   if (!force && Date.now() - lastRun < 60000) return Promise.resolve(0);
   lastRun = Date.now();
-  running = (async () => {
+  running = releaseMisrouted("", [])
+    .catch((e) => { console.error("[contacts] reconcile post assignments:", e?.message || e); return 0; })
+    .finally(() => { running = null; });
+  return running;
+}
+
+// The same check for the contacts held by ONE user — immediate, run whenever that caller's Workspace loads or they start a
+// call, so a post contact can never be worked by a caller who is not its Zone's Permanent Caller, even for a moment.
+export function releaseMisroutedFor(userId) {
+  if (!userId) return Promise.resolve(0);
+  return releaseMisrouted(" AND c.assigned_to_user_id = ?", [userId]).catch((e) => { console.error("[contacts] release misrouted:", e?.message || e); return 0; });
+}
+
+async function releaseMisrouted(extraWhere, extraParams) {
+  {
     await ensureCallerTypeColumn();
     const rows = await query(
       `SELECT c.id, c.assigned_to_user_id AS uid, u.role, u.caller_type, u.scope_zone_id, u.username, ${effectiveZoneSql("c")} AS zone_id
          FROM contacts c LEFT JOIN users u ON u.id = c.assigned_to_user_id
-        WHERE c.assigned_to_user_id IS NOT NULL AND ${postContactSql("c")}`);
+        WHERE c.assigned_to_user_id IS NOT NULL AND ${postContactSql("c")}${extraWhere}`, extraParams);
     const wrong = rows.filter((r) => {
       if (!r.role) return true;                                              // the user no longer exists
       if (normalizeRole(r.role) !== ROLES.CALLER) return true;               // not a caller
@@ -94,9 +108,7 @@ export function reconcilePostAssignments({ force = false } = {}) {
         details: { released, sample: wrong.slice(0, 50).map((r) => ({ id: r.id, from: r.username || r.uid, zone_id: r.zone_id })) } }).catch(() => {});
     }
     return released;
-  })().catch((e) => { console.error("[contacts] reconcile post assignments:", e?.message || e); return 0; })
-    .finally(() => { running = null; });
-  return running;
+  }
 }
 
 // An Admin import / create that set an assignee on a POST contact: that assignment is not the Admin's to make — clear it
