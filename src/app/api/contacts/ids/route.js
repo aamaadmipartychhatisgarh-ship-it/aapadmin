@@ -1,5 +1,7 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { callerZoneAccess, zoneContactClause } from "@/lib/callerZoneScope";
+import { postContactSql } from "@/lib/contactManagedBy";
 import { busFilterSql } from "@/lib/contactBus";
 import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { designationWingSearchOr } from "@/lib/contactDesignations";
@@ -34,7 +36,11 @@ export async function GET(req) {
     const session = await getServerSession(authOptions);
     // Part of the Contacts page (Select-all for bulk Call Assignment) — oversight
     // OR a "contacts" Page-Access grant, consistent with /api/contacts.
-    if (!(await pageAllowed(session, "contacts", session && isSupervisor(session)))) {
+    // …and a Permanent Caller on Zone Contacts ("select all matching" for Assign to me / Remove Assignment), confined to
+    // their current Zone exactly like the Zone Contacts list.
+    const canManage = await pageAllowed(session, "contacts", session && isSupervisor(session));
+    const callerZone = canManage ? null : await callerZoneAccess(session);
+    if (!canManage && !callerZone) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 
@@ -103,9 +109,11 @@ export async function GET(req) {
          ORDER BY cx.called_at DESC, cx.id DESC LIMIT 1
       ) = c.phone_number`;
     }
-    const scope = scopeFilterSync(session.user, "c");
+    const scope = callerZone ? zoneContactClause(callerZone.zoneId, "c") : scopeFilterSync(session.user, "c");
     where += " " + scope.where;
     params.push(...scope.params);
+    // post_only=1: only contacts managed by the Zone's Permanent Caller (designation other than Member).
+    if (searchParams.get("post_only") === "1") where += ` AND ${postContactSql("c")}`;
 
     const workerJoin = "LEFT JOIN workers w ON w.id = c.worker_id";
     const rows = await query(`SELECT c.id FROM contacts c ${workerJoin} ${where}`, params);

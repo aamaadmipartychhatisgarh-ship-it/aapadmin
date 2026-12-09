@@ -248,9 +248,17 @@ export async function GET(req) {
       poolCount = n;
     }
 
+    // TOTAL ASSIGNED — every open contact assigned to this caller (any follow-up date), for the Workspace's "Total Assigned" card.
+    const [{ total_assigned }] = await query(
+      `SELECT COUNT(*) AS total_assigned FROM contacts c
+        WHERE c.assigned_to_user_id = ? AND c.is_completed = 0${notWrong}${notInterested}${repeatOff}${notPending}`,
+      [userId]
+    );
+
     return NextResponse.json({
       assigned,
       assigned_total,
+      total_assigned: Number(total_assigned) || 0,
       assigned_all_total: all_total,
       scheduled,
       scheduled_total,

@@ -1012,14 +1012,19 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
             <Play size={18} /> Start Next Call
           </button>
 
-          <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-            <div className="bg-blue-50 rounded-xl p-3">
-              <div className="text-blue-900 font-bold text-2xl">{queue.assigned_total ?? queue.assigned.length}</div>
-              <div className="text-blue-700 text-xs uppercase tracking-wide font-medium">Due Today</div>
+          {/* Total Assigned (all my open contacts) · Due Today · Not Assigned (the Zone pool I can take from). */}
+          <div className="mt-4 grid grid-cols-3 gap-2 text-sm">
+            <div className="bg-indigo-50 rounded-xl p-3" data-testid="ws-total-assigned" title="All open contacts assigned to you (any follow-up date)">
+              <div className="text-indigo-900 font-bold text-2xl tabular-nums">{Number(queue.total_assigned ?? queue.assigned_all_total ?? 0).toLocaleString("en-IN")}</div>
+              <div className="text-indigo-700 text-[11px] uppercase tracking-wide font-medium">Total Assigned</div>
             </div>
-            <div className="bg-amber-50 rounded-xl p-3">
-              <div className="text-amber-900 font-bold text-2xl">{queue.pool_count}</div>
-              <div className="text-amber-700 text-xs uppercase tracking-wide font-medium">In Pool</div>
+            <div className="bg-blue-50 rounded-xl p-3" data-testid="ws-due-today">
+              <div className="text-blue-900 font-bold text-2xl tabular-nums">{Number(queue.assigned_total ?? queue.assigned.length).toLocaleString("en-IN")}</div>
+              <div className="text-blue-700 text-[11px] uppercase tracking-wide font-medium">Due Today</div>
+            </div>
+            <div className="bg-amber-50 rounded-xl p-3" data-testid="ws-not-assigned" title="Unassigned contacts of your Zone you can take (Zone Contacts → Assign to me, or Start Next Call)">
+              <div className="text-amber-900 font-bold text-2xl tabular-nums">{Number(queue.pool_count || 0).toLocaleString("en-IN")}</div>
+              <div className="text-amber-700 text-[11px] uppercase tracking-wide font-medium">Not Assigned</div>
             </div>
           </div>
         </div>
