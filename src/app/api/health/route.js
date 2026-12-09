@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return new Response(
-    JSON.stringify({ status: "ok", ts: new Date().toISOString() }),
+    JSON.stringify({ status: "ok", ts: new Date().toISOString(), version: process.env.NEXT_PUBLIC_APP_VERSION || "" }),
     { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { SessionProvider } from "next-auth/react";
 import FileShareCenter from "@/components/pdfShare/FileShareCenter";
 
@@ -48,12 +48,43 @@ function useServiceWorker() {
   }, []);
 }
 
+// NEW VERSION — a tab left open across a deploy keeps running the OLD code (old filters, old counts) until it is reloaded, so
+// two laptops could show different results for the same filters. The tab compares its own version with the server's
+// (/api/health) when it regains focus and every 5 minutes, and offers a one-click Reload when they differ. Never reloads by
+// itself, so nothing being typed is lost.
+function NewVersionBar() {
+  const mine = process.env.NEXT_PUBLIC_APP_VERSION || "";
+  const [server, setServer] = useState("");
+  useEffect(() => {
+    if (!mine) return undefined;
+    let alive = true;
+    const check = () => fetch(`/api/health?v=${Date.now()}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null)).then((d) => { if (alive && d?.version) setServer(d.version); }).catch(() => {});
+    const onFocus = () => { if (document.visibilityState === "visible") check(); };
+    check();
+    const t = setInterval(check, 5 * 60 * 1000);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => { alive = false; clearInterval(t); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
+  }, [mine]);
+  if (!mine || !server || server === mine) return null;
+  return (
+    <div data-testid="new-version-bar" role="status"
+      style={{ position: "fixed", left: "50%", bottom: 16, transform: "translateX(-50%)", zIndex: 9999, maxWidth: "calc(100vw - 32px)" }}
+      className="flex items-center gap-3 rounded-xl bg-[#164FA3] text-white shadow-lg px-4 py-2.5 text-sm">
+      <span>A new version of the portal is available (v{server}). Reload to get the latest data rules and fixes.</span>
+      <button type="button" onClick={() => window.location.reload()} className="shrink-0 rounded-lg bg-white text-[#164FA3] font-semibold px-3 py-1">Reload</button>
+    </div>
+  );
+}
+
 export default function Providers({ children }) {
   useChunkErrorRecovery();
   useServiceWorker();
   return (
     <SessionProvider>
       {children}
+      <NewVersionBar />
       {/* Common sharing for every PDF / Excel / CSV export and PDF print in the app (see components/pdfShare/fileShare). */}
       <FileShareCenter />
     </SessionProvider>
