@@ -9,6 +9,7 @@ import { hasContactPhotoColumn, hasContactPhotoUpdatedAtColumn } from "@/lib/con
 import { deleteLocalUpload } from "@/lib/uploadCleanup";
 import { ensurePhotoVerifiedColumn } from "@/lib/contactPhotoRecovery";
 import { callerOwnsContact } from "@/lib/callerContactAccess";
+import { callerCanReadContact } from "@/lib/callerZoneScope";
 import { validateContactPhotoUrl } from "@/lib/contactPhotoUrl";
 import { logAudit } from "@/lib/audit";
 
@@ -41,8 +42,10 @@ export async function POST(req, { params }) {
       // This route used to accept only held/assigned, so on a contact the caller had
       // called before (opened via My Calls → Edit in Workspace after the lock
       // expired) the details saved but the photo was refused — it never persisted.
+      // …and a caller may also set the photo of any contact they can SEE in Zone Contacts (their current Zone) — upload /
+      // replace only; removing is refused below for non-managers.
       const { userId } = await resolveActingUserId(session);
-      const mine = await callerOwnsContact(id, userId);
+      const mine = (await callerOwnsContact(id, userId)) || (await callerCanReadContact(session, Number(id), userId));
       if (!mine) {
         return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
       }

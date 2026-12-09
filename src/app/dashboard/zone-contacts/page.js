@@ -439,7 +439,9 @@ export default function ZoneContactsPage() {
         </div>
       </div>
 
-      {viewing && <PersonDetailModal type="contact" data={viewing} onClose={() => setViewing(null)} />}
+      {/* Callers may add / replace a contact's photo here ("+" on the photo); removing a photo stays with Admin / Supervisor. */}
+      {viewing && <PersonDetailModal type="contact" data={viewing} onClose={() => setViewing(null)} canEditPhoto canRemovePhoto={false}
+        onSaved={(u) => setRows((rs) => rs.map((r) => (r.id === u.id ? { ...r, photo_url: u.photo_url } : r)))} />}
     </div>
   );
 }

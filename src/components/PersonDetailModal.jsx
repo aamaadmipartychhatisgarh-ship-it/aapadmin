@@ -27,6 +27,9 @@ export default function PersonDetailModal({
   type, data, onClose,
   // contact-mode extras (all optional; absent => read-only view, as before)
   canEdit = false, canEditGeo = false, canEditStatus = false,
+  // Photo only (the "+" on the photo): Upload / Take Photo / Replace, without editing the other details. Callers get it on
+  // Zone Contacts; canRemovePhoto=false hides "Remove Photo" (only Admin / Supervisor may remove — also enforced server-side).
+  canEditPhoto = null, canRemovePhoto = true,
   contactUrl, photoUrl, users = [], designations = [], onSaved,
 }) {
   return (
@@ -36,6 +39,7 @@ export default function PersonDetailModal({
           ? <ContactBody
               initial={data} onClose={onClose}
               canEdit={canEdit} canEditGeo={canEditGeo} canEditStatus={canEditStatus}
+              canEditPhoto={canEditPhoto == null ? canEdit : canEditPhoto} canRemovePhoto={canRemovePhoto}
               contactUrl={contactUrl} photoUrl={photoUrl} users={users} designations={designations} onSaved={onSaved}
             />
           : <UserBody u={data} onClose={onClose} />}
@@ -55,7 +59,7 @@ function fmtDateTime(v) {
 }
 
 // Blue header with a large, editable profile photo centred on it.
-function PhotoHeader({ contact, canEdit, persistPhoto, onPhoto, onClose, onEdit, editing }) {
+function PhotoHeader({ contact, canEdit, canEditPhoto, canRemovePhoto, persistPhoto, onPhoto, onClose, onEdit, editing }) {
   const subtitle = contact?.designation_name || null;
   return (
     <div className="relative bg-gradient-to-br from-[#164FA3] to-[#0B3A82] rounded-t-2xl px-5 pt-6 pb-5 text-center">
@@ -80,7 +84,8 @@ function PhotoHeader({ contact, canEdit, persistPhoto, onPhoto, onClose, onEdit,
           src={contact?.photo_url}
           size={112}
           square
-          editable={canEdit}
+          editable={canEditPhoto}
+          canRemove={canRemovePhoto}
           persist={persistPhoto}
           onChange={onPhoto}
           className="bg-white/15 border-2 border-white/30"
@@ -93,7 +98,7 @@ function PhotoHeader({ contact, canEdit, persistPhoto, onPhoto, onClose, onEdit,
   );
 }
 
-function ContactBody({ initial, onClose, canEdit, canEditGeo, canEditStatus, contactUrl, photoUrl, users, designations, onSaved }) {
+function ContactBody({ initial, onClose, canEdit, canEditGeo, canEditStatus, canEditPhoto, canRemovePhoto, contactUrl, photoUrl = (id) => `/api/contacts/${id}/photo`, users, designations, onSaved }) {
   // Local copy so photo/field edits reflect instantly in this modal.
   const [contact, setContact] = useState(initial);
   const [editing, setEditing] = useState(false);
@@ -134,7 +139,7 @@ function ContactBody({ initial, onClose, canEdit, canEditGeo, canEditStatus, con
   return (
     <div>
       <PhotoHeader
-        contact={contact} canEdit={canEdit} persistPhoto={persistPhoto} onPhoto={onPhoto}
+        contact={contact} canEdit={canEdit} canEditPhoto={canEditPhoto} canRemovePhoto={canRemovePhoto} persistPhoto={persistPhoto} onPhoto={onPhoto}
         onClose={onClose} onEdit={() => setEditing(true)} editing={editing}
       />
       {editing
