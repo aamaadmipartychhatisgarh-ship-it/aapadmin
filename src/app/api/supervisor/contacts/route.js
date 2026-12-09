@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { busFilterSql } from "@/lib/contactBus";
 import { memberContactSql } from "@/lib/contactManagedBy";
 import { mediaFilterSql, photoSql } from "@/lib/contactMediaFilter";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
@@ -99,6 +100,7 @@ export async function GET(req) {
     // Address / Photo count-card filters (PROMPT 2) — mirror of the admin route.
     // Photo / Address checkboxes: =1 only WITH, =0 only WITHOUT (lib/contactMediaFilter; this list's plain photo test).
     where += await mediaFilterSql({ hasAddress: searchParams.get("has_address"), hasPhoto: searchParams.get("has_photo") }, "c", { verified: false });
+    where += await busFilterSql(searchParams.get("has_bus"), "c");
     if (duplicates === "1") {
       where += ` AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone_number, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', ''), 10) IN (
         SELECT p FROM (

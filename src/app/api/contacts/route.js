@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { ensureBusColumn, normalizeBus, busFilterSql } from "@/lib/contactBus";
 import { clearAdminAssignmentOnPost, ADMIN_POST_MESSAGE, memberContactSql, reconcilePostAssignments } from "@/lib/contactManagedBy";
 import { mediaFilterSql, photoSql } from "@/lib/contactMediaFilter";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
@@ -64,6 +65,7 @@ export async function GET(req) {
     const canManage = await pageAllowed(session, "contacts", session && isSupervisor(session));
     // Post contacts held by anyone but their own Zone's Permanent Caller go back to that Zone (throttled; lib/contactManagedBy).
     if (session?.user) await reconcilePostAssignments();
+    await ensureBusColumn();   // so every row carries has_bus (Bus icon)
     const callerZone = canManage ? null : await callerZoneAccess(session);
     if (!canManage && !callerZone) {
       if (session?.user && (await isTemporaryCaller(session.user.id))) {
@@ -169,6 +171,7 @@ export async function GET(req) {
     // true stored/displayed photo state — never a blank/placeholder.
     // Photo / Address checkboxes: =1 only WITH, =0 only WITHOUT (lib/contactMediaFilter — same rule everywhere).
     where += await mediaFilterSql({ hasAddress: searchParams.get("has_address"), hasPhoto: searchParams.get("has_photo") }, "c");
+    where += await busFilterSql(searchParams.get("has_bus"), "c");   // Bus checkbox
     // Duplicates: phone_number is UNIQUE, so duplicates are the same number saved
     // in different formats (+91/0 prefix, spaces). Match on the last 10 digits.
     if (duplicates === "1") {
@@ -394,6 +397,8 @@ export async function POST(req) {
     const veh = normalizeVehicle(data);
     if (veh.error) return NextResponse.json({ message: veh.error }, { status: 400 });
     await ensureVehicleColumn();
+    const bus = normalizeBus(data);
+    if (bus.present) await ensureBusColumn();
     // Multi-designation (PROMPT 5): accept designation_ids[]; the legacy single
     // designation_id is treated as one entry. The primary column keeps the FIRST
     // (or null when none) — no default is ever assigned.
@@ -412,6 +417,7 @@ export async function POST(req) {
     // The Remarks column may not exist yet on this deployment: create it so a Remark is never silently dropped.
     const wantsRemarks = typeof data.remarks === "string" && data.remarks.trim() !== "";
     if (await ensureContactRemarksColumn()) existing.add("remarks");
+    if (bus.present && (await ensureBusColumn())) existing.add("has_bus");
     else if (wantsRemarks) return NextResponse.json({ message: "The Remark could not be saved because the Remarks column is unavailable on this database. Nothing was changed." }, { status: 500 });
     const desired = {
       person_name: person_name.trim(),
@@ -431,6 +437,7 @@ export async function POST(req) {
       assigned_to_user_id: assigned_to_user_id || null,
       ...(qual.present ? { qualification: qual.qualification, education_level: qual.education_level } : {}),
       ...(veh.present ? { vehicle: veh.vehicle } : {}),
+      ...(bus.present ? { has_bus: bus.has_bus } : {}),
     };
     const cols = [];
     const vals = [];

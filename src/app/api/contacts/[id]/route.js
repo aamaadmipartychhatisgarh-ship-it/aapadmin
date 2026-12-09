@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { ensureBusColumn, normalizeBus, busFilterSql } from "@/lib/contactBus";
 import { parseContactId } from "@/lib/contactId";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -237,9 +238,12 @@ export async function PUT(req, { params }) {
     const veh = normalizeVehicle(data);
     if (veh.error) return NextResponse.json({ message: veh.error }, { status: 400 });
     if (veh.present) { await ensureVehicleColumn(); data.vehicle = veh.vehicle; }
+    // Bus (yes / no) — the toggle at the bottom of the edit form.
+    const bus = normalizeBus(data);
+    if (bus.present) { await ensureBusColumn(); data.has_bus = bus.has_bus; }
 
     // Descriptive + geographic details anyone with edit rights may change.
-    const DETAIL_FIELDS = ["qualification", "education_level", "vehicle", 
+    const DETAIL_FIELDS = ["qualification", "education_level", "vehicle", "has_bus", 
       "person_name", "phone_number", "pincode", "village", "designation_id",
       "zone_id", "lok_sabha_id", "district_id", "assembly_id", "ward_id", "booth_id",
     ];
@@ -248,6 +252,7 @@ export async function PUT(req, { params }) {
     const fields = isAdminTier ? [...DETAIL_FIELDS, ...ADMIN_ONLY_FIELDS] : DETAIL_FIELDS;
     // Only touch columns this deployment's schema actually has.
     const existingColumns = await getContactColumns();
+    if (bus.present && (await ensureBusColumn())) existingColumns.add("has_bus");   // never skipped by a column list cached before it existed
     // The Remarks column may not exist yet on this deployment: create it so a Remark is never silently dropped.
     if (await ensureContactRemarksColumn()) existingColumns.add("remarks");
     else if ("remarks" in data && String(data.remarks ?? "").trim() !== "") return NextResponse.json({ message: "The Remark could not be saved because the Remarks column is unavailable on this database. Nothing was changed." }, { status: 500 });

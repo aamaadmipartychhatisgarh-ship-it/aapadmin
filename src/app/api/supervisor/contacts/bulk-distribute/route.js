@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { busFilterSql } from "@/lib/contactBus";
 import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -102,6 +103,7 @@ export async function POST(req) {
       }
       // Photo / Address checkboxes — same rule as the supervisor list.
       where += await mediaFilterSql({ hasAddress: body.has_address, hasPhoto: body.has_photo }, "c", { verified: false });
+      where += await busFilterSql(body.has_bus, "c");
       workerJoin = "LEFT JOIN workers w ON w.id = c.worker_id";
     }
     where += await notWrongNumberClause("c");

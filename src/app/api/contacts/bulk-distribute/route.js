@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { busFilterSql } from "@/lib/contactBus";
 import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -129,6 +130,7 @@ export async function POST(req) {
       // Photo / Address checkboxes — same rule as the list, so distribution acts on the contacts the list shows.
       const media = await mediaFilterSql({ hasAddress: body.has_address, hasPhoto: body.has_photo }, "c");
       where += media;
+      where += await busFilterSql(body.has_bus, "c");
       workerJoin = person.needsWorkerJoin || media.includes("w.photo_url") ? "LEFT JOIN workers w ON w.id = c.worker_id" : "";
     }
     // Always applied, explicit selection or not: the calling engine must

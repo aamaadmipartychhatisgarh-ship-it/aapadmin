@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { busFilterSql } from "@/lib/contactBus";
 import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { rfaStatusFilterClause } from "@/lib/rfa";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
@@ -71,6 +72,7 @@ export async function GET(req) {
     where += addedDate.sql; params.push(...addedDate.params);
     // Photo / Address checkboxes — the SAME rule as the supervisor list, so "select all matching" = the list.
     where += await mediaFilterSql({ hasAddress: searchParams.get("has_address"), hasPhoto: searchParams.get("has_photo") }, "c", { verified: false });
+    where += await busFilterSql(searchParams.get("has_bus"), "c");
     if (duplicates === "1") {
       where += ` AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone_number, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', ''), 10) IN (
         SELECT p FROM (

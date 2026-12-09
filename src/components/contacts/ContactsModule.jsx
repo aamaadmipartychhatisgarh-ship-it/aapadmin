@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { Users, Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle } from "lucide-react";
+import { Users, Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle, Bus as BusIcon } from "lucide-react";
 import { shareGenerated, offerFile, responseToFile } from "@/components/pdfShare/fileShare";
 import PageHeader from "@/components/PageHeader";
 import DesignationMultiSelect, { parseDesignationIdList } from "@/components/contacts/DesignationMultiSelect";
@@ -10,6 +10,7 @@ import QualificationField from "@/components/contacts/QualificationField";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import VehicleField from "@/components/contacts/VehicleField";
 import { vehicleLabel } from "@/lib/vehicleOptions";
+import BusToggle, { BusBadge } from "@/components/contacts/BusToggle";
 import ActionBar from "@/components/ActionBar";
 import FilterMultiSelect from "@/components/FilterMultiSelect";
 import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
@@ -166,7 +167,8 @@ export default function ContactsModule({ session, mode }) {
   // together. Values: "" = not applied, "1" = only WITH, "0" = only WITHOUT. (Not applied in the Wrong # / Duplicates views.)
   const [hasAddressF, setHasAddressF] = useState("");
   const [hasPhotoF, setHasPhotoF] = useState("");
-  const mediaParams = () => ({ ...(hasAddressF ? { has_address: hasAddressF } : {}), ...(hasPhotoF ? { has_photo: hasPhotoF } : {}) });
+  const [hasBusF, setHasBusF] = useState("");   // "Bus" checkbox: "1" = only contacts marked Bus
+  const mediaParams = () => ({ ...(hasAddressF ? { has_address: hasAddressF } : {}), ...(hasPhotoF ? { has_photo: hasPhotoF } : {}), ...(hasBusF ? { has_bus: hasBusF } : {}) });
   // Initialise from a ?filter= deep-link (e.g. sidebar "Wrong Numbers") on the
   // very first render, so every load uses the right filter and none race in as
   // the default. This component only mounts client-side, so reading the URL
@@ -275,11 +277,11 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Reload the page of results whenever a filter or the page number changes.
-  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, sortKey, sortDir]);
+  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, hasBusF, sortKey, sortDir]);
   // Any filter change (not a page change) jumps back to page 1 and drops any
   // bulk selection — a selection made under one filter view shouldn't silently
   // carry over and get acted on under a different one.
-  useEffect(() => { setPage(1); setSelectedIds(new Set()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, search, hasAddressF, hasPhotoF, addedMode, addedOn, addedFrom, addedTo]);
+  useEffect(() => { setPage(1); setSelectedIds(new Set()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, search, hasAddressF, hasPhotoF, hasBusF, addedMode, addedOn, addedFrom, addedTo]);
   // A SORT change re-orders the whole set, so jump to page 1 — but KEEP the
   // selection (it's tracked by id and stays valid regardless of order/page).
   useEffect(() => { setPage(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [sortKey, sortDir]);
@@ -560,7 +562,7 @@ export default function ContactsModule({ session, mode }) {
   const addedActive = addedMode === "single" ? !!addedOn : !!(addedFrom || addedTo);
   // Any search / filter applied → a dot on the Search icon (the panel itself may be closed).
   const filtersApplied = !!(search.trim() || zoneId || lokSabhaId || districtId || assemblyIds.length || designationIds.length
-    || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || !!hasAddressF || !!hasPhotoF || (filter && filter !== "all"));
+    || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || !!hasAddressF || !!hasPhotoF || !!hasBusF || (filter && filter !== "all"));
   const clearAdded = () => { setAddedOn(""); setAddedFrom(""); setAddedTo(""); };
   const fmtDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const addedLabel = addedMode === "single" ? (addedOn ? `on ${fmtDay(addedOn)}` : "") : addedFrom && addedTo ? (addedFrom === addedTo ? `on ${fmtDay(addedFrom)}` : `from ${fmtDay(addedFrom)} to ${fmtDay(addedTo)}`) : addedFrom ? `since ${fmtDay(addedFrom)}` : addedTo ? `up to ${fmtDay(addedTo)}` : "";
@@ -955,14 +957,14 @@ export default function ContactsModule({ session, mode }) {
         ].map((s) => {
           // Total Contacts = back to the default view (both checkboxes ticked); the Address / Photo cards only show their counts —
           // the Photo / Address checkboxes in Search & Filters do the filtering.
-          const isActive = s.flag === "" && !hasAddressF && !hasPhotoF;
+          const isActive = s.flag === "" && !hasAddressF && !hasPhotoF && !hasBusF;
           return (
             <button
               key={s.label}
               type="button"
               onClick={() => {
                 if (s.flag) return;          // Address / Photo cards: counts only
-                setHasAddressF(""); setHasPhotoF("");
+                setHasAddressF(""); setHasPhotoF(""); setHasBusF("");
               }}
               aria-pressed={isActive}
               data-testid={s.flag === "membership" ? "contacts-membership-card" : undefined}
@@ -1016,6 +1018,7 @@ export default function ContactsModule({ session, mode }) {
           ["no-photo", "0", "No Photo", Camera, hasPhotoF, setHasPhotoF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts without a photo"],
           ["address", "1", "Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts whose address is available"],
           ["no-address", "0", "No Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts without an address"],
+          ["bus", "1", "Bus", BusIcon, hasBusF, setHasBusF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts marked Bus"],
         ].map(([key, val, label, Icon, cur, setter, onCls, accent, title]) => (
           <label key={key} title={title} className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${cur === val ? onCls : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
             <input type="checkbox" checked={cur === val} onChange={(e) => setter(e.target.checked ? val : "")} data-testid={`filter-${key}`} className={accent} />
@@ -1326,9 +1329,12 @@ export default function ContactsModule({ session, mode }) {
                     <div className="flex items-center gap-2.5">
                       <Avatar name={c.person_name} src={c.photo_url} size={32} className="bg-[#164FA3]/10 border border-gray-200" textClassName="text-[#164FA3] text-[11px]" />
                       <div className="min-w-0">
+                      <span className="inline-flex items-center gap-1.5">
                       <button onClick={() => setViewingContact(c)} className="hover:underline hover:text-[#164FA3] text-left" title="View details">
                         {c.person_name}
                       </button>
+                      <BusBadge contact={c} />
+                      </span>
                       {/* Created by "Convert to Contact" on a Worker registration —
                           linked permanently to that Registration (contacts.source_registration_id). */}
                       {/* Added automatically from a Positive / Supporter Unfiltered Call. */}
@@ -1755,6 +1761,7 @@ function contactToForm(contact, canEditGeo) {
     qualification: contact.qualification || "",
     education_level: contact.qualification === "literate" ? (contact.education_level || "") : "",
     vehicle: contact.vehicle || "",
+    has_bus: Number(contact.has_bus) ? 1 : 0,
     // Multi-designation (PROMPT 5): preload every currently-assigned designation.
     designation_ids: parseDesignationIdList(contact.designation_ids ?? contact.designation_id),
     // Wings (saved tags) — preload the contact's currently-saved wings so they load
@@ -1904,6 +1911,7 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
       qualification: form.qualification || "",
       education_level: form.qualification === "literate" ? (form.education_level || "") : "",
       vehicle: form.vehicle || "",
+      has_bus: form.has_bus ? 1 : 0,
       // Designation + Wing rows: sent with the rows the form was opened with; the server saves only
       // what the user changed (and never overwrites a combination changed meanwhile).
       ...(dwRows && dwPrev ? { designation_rows: normalizeRows(dwRows), designation_rows_prev: dwPrev } : {}),
@@ -2022,7 +2030,10 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
           )
         )}
         <div className="flex items-center justify-between gap-2 pt-2">
-          <span className="text-[11px] text-gray-400">Esc to close · ← → to move between contacts</span>
+          <span className="inline-flex items-center gap-3">
+            <BusToggle value={form.has_bus} onChange={(v) => setForm((f) => ({ ...f, has_bus: v }))} disabled={saving} />
+            <span className="text-[11px] text-gray-400">Esc to close · ← → to move between contacts</span>
+          </span>
           <div className="flex gap-2">
             <button onClick={() => guardedExit(onClose)} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
             <button onClick={save} disabled={saving || !form.person_name || !form.phone_number} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">
@@ -2053,7 +2064,7 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
   const [form, setForm] = useState({
     person_name: "", phone_number: "", address: "", remarks: "",
     designation_rows: [{ designation_id: preset?.designation_id ? String(preset.designation_id) : "", wing: preset?.wing || "" }], photo_url: "",
-    qualification: "", education_level: "", vehicle: "",
+    qualification: "", education_level: "", vehicle: "", has_bus: 0,
     // Full location hierarchy. For a supervisor the levels their territory fixes
     // are pre-filled (and shown locked); the rest cascade from what's chosen.
     zone_id: territory?.zone ? String(territory.zone.id) : (preset?.zone_id ? String(preset.zone_id) : ""),
@@ -2229,7 +2240,9 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
             </select>
           </div>
         )}
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex items-center gap-2 pt-2">
+          <BusToggle value={form.has_bus} onChange={(v) => setForm((f) => ({ ...f, has_bus: v }))} disabled={saving} />
+          <span className="flex-1" />
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
           {/* A zone-level supervisor must choose a district (scope is keyed on it). */}
           <button onClick={save} disabled={saving || !form.person_name || !form.phone_number || (zoneLevel && !form.district_id)} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">

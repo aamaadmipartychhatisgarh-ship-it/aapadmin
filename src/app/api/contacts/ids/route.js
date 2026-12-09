@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
+import { busFilterSql } from "@/lib/contactBus";
 import { mediaFilterSql } from "@/lib/contactMediaFilter";
 import { designationWingSearchOr } from "@/lib/contactDesignations";
 import { rfaStatusFilterClause } from "@/lib/rfa";
@@ -80,6 +81,7 @@ export async function GET(req) {
     where += addedDate.sql; params.push(...addedDate.params);
     // Photo / Address checkboxes — the SAME rule as the list (/api/contacts), so "select all matching" = the list.
     where += await mediaFilterSql({ hasAddress: searchParams.get("has_address"), hasPhoto: searchParams.get("has_photo") }, "c");
+    where += await busFilterSql(searchParams.get("has_bus"), "c");
     if (duplicates === "1") {
       where += ` AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone_number, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', ''), 10) IN (
         SELECT p FROM (

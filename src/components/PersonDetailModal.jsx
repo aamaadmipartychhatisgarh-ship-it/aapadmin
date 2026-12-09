@@ -12,6 +12,7 @@ import QualificationField from "@/components/contacts/QualificationField";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import VehicleField from "@/components/contacts/VehicleField";
 import { vehicleLabel } from "@/lib/vehicleOptions";
+import BusToggle from "@/components/contacts/BusToggle";
 
 // Popup shown when a user clicks a person's name or photo in a list/table.
 //   type="contact" data={rowObject}  — a Contacts row. This mode is a full
@@ -175,7 +176,7 @@ function ContactView({ contact: c }) {
       <MiniDetail icon={Hash} label="Pincode">{c?.pincode || "—"}</MiniDetail>
       <MiniDetail icon={Building2} label="Address" full>{c?.address || "—"}</MiniDetail>
       <MiniDetail icon={Hash} label="Qualification">{qualificationLabel(c?.qualification, c?.education_level) || "—"}</MiniDetail>
-      <MiniDetail icon={Hash} label="Vehicle">{vehicleLabel(c?.vehicle) || "—"}</MiniDetail>
+      <MiniDetail icon={Hash} label="Vehicle">{vehicleLabel(c?.vehicle) || "—"}{Number(c?.has_bus) ? " · Bus" : ""}</MiniDetail>
       <MiniDetail icon={UsersIcon} label="Assigned to">{c?.assigned_to_username || "Pool"}</MiniDetail>
       {(c?.source === "unfiltered_calls" || c?.source_unfiltered_contact_id) && (
         <MiniDetail icon={Hash} label="Source"><span data-testid="detail-source-unfiltered">Unfiltered Calls</span></MiniDetail>
@@ -203,6 +204,7 @@ const emptyForm = (c, canEditGeo) => ({
   qualification: c?.qualification || "",
   education_level: c?.qualification === "literate" ? (c?.education_level || "") : "",
   vehicle: c?.vehicle || "",
+  has_bus: Number(c?.has_bus) ? 1 : 0,
   remarks: c?.remarks || "",
   assigned_to_user_id: c?.assigned_to_user_id || "",
   is_completed: c?.is_completed ? 1 : 0,
@@ -292,6 +294,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, contactUrl, users
       qualification: form.qualification || "",
       education_level: form.qualification === "literate" ? (form.education_level || "") : "",
       vehicle: form.vehicle || "",
+      has_bus: form.has_bus ? 1 : 0,
       remarks: form.remarks,
       // The Remark this form was opened with: the server writes it only if it was really edited (and not changed by someone else meanwhile).
       remarks_prev: contact.remarks || "",
@@ -441,7 +444,9 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, contactUrl, users
           <textarea rows={2} className={inp} value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} placeholder="Any notes about this contact" />
         </Field>
       </div>
-      <div className="flex justify-end gap-2 pt-1">
+      <div className="flex items-center gap-2 pt-1">
+        <BusToggle value={form.has_bus} onChange={(v) => setForm((f) => ({ ...f, has_bus: v }))} disabled={saving} />
+        <span className="flex-1" />
         <button onClick={onCancel} disabled={saving} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50">Cancel</button>
         <button onClick={save} disabled={saving} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold inline-flex items-center gap-2">
           {saving ? <><Loader2 size={15} className="animate-spin" /> Saving…</> : "Save"}

@@ -1,5 +1,6 @@
 import { ensureContactRemarksColumn } from "@/lib/contactExtras";
 import { NextResponse } from "next/server";
+import { ensureBusColumn, normalizeBus, busFilterSql } from "@/lib/contactBus";
 import { postContactsAmong, ADMIN_POST_MESSAGE } from "@/lib/contactManagedBy";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -124,9 +125,12 @@ export async function PUT(req, { params }) {
     const veh = normalizeVehicle(data);
     if (veh.error) return NextResponse.json({ message: veh.error }, { status: 400 });
     if (veh.present) { await ensureVehicleColumn(); data.vehicle = veh.vehicle; }
+    const bus = normalizeBus(data);
+    if (bus.present) { await ensureBusColumn(); data.has_bus = bus.has_bus; }
 
-    const fields = [...DETAIL_FIELDS, "qualification", "education_level", "vehicle", "assigned_to_user_id"];
+    const fields = [...DETAIL_FIELDS, "qualification", "education_level", "vehicle", "has_bus", "assigned_to_user_id"];
     const existingColumns = await getContactColumns();
+    if (bus.present && (await ensureBusColumn())) existingColumns.add("has_bus");   // never skipped by a column list cached before it existed
     // The Remarks column may not exist yet on this deployment: create it so a Remark is never silently dropped.
     if (await ensureContactRemarksColumn()) existingColumns.add("remarks");
     else if ("remarks" in data && String(data.remarks ?? "").trim() !== "") return NextResponse.json({ message: "The Remark could not be saved because the Remarks column is unavailable on this database. Nothing was changed." }, { status: 500 });

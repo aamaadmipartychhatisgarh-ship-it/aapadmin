@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { UserCheck, Loader2, Search, X, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, MapPin, Camera } from "lucide-react";
+import { UserCheck, Loader2, Search, X, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, MapPin, Camera, Bus } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import Avatar from "@/components/Avatar";
 import PersonDetailModal from "@/components/PersonDetailModal";
 import { usePageGuard } from "@/components/usePageGuard";
 import { isCaller } from "@/lib/permissions";
 import FilterMultiSelect from "@/components/FilterMultiSelect";
+import { BusBadge } from "@/components/contacts/BusToggle";
 import WingMultiSelect from "@/components/WingMultiSelect";
 import { wingShortLabel } from "@/lib/wingLabel";
 import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
@@ -57,6 +58,7 @@ export default function ZoneContactsPage() {
   // ("1" = only WITH, "0" = only WITHOUT, "" = not applied); the two pairs combine.
   const [hasPhotoF, setHasPhotoF] = useState("");
   const [hasAddressF, setHasAddressF] = useState("");
+  const [hasBusF, setHasBusF] = useState("");   // "Bus" checkbox
   const [sortKey, setSortKey] = useState("");
   const [sortDir, setSortDir] = useState("asc");
   const [page, setPage] = useState(1);
@@ -92,7 +94,7 @@ export default function ZoneContactsPage() {
 
   useEffect(() => { const t = setTimeout(() => setSearch(searchInput.trim()), 400); return () => clearTimeout(t); }, [searchInput]);
   useEffect(() => { setPicked(new Set()); setPickedMine(new Set()); }, [search, lokSabhaId, districtId, assemblyId, designationIds, statusF, wingF]);
-  useEffect(() => { setPage(1); }, [search, lokSabhaId, districtId, assemblyId, designationIds, statusF, wingF, hasPhotoF, hasAddressF, pageSize, sortKey, sortDir]);
+  useEffect(() => { setPage(1); }, [search, lokSabhaId, districtId, assemblyId, designationIds, statusF, wingF, hasPhotoF, hasAddressF, hasBusF, pageSize, sortKey, sortDir]);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -105,11 +107,12 @@ export default function ZoneContactsPage() {
     if (wingF.size) p.set("wings", [...wingF].join(","));
     if (hasPhotoF) p.set("has_photo", hasPhotoF);
     if (hasAddressF) p.set("has_address", hasAddressF);
+    if (hasBusF) p.set("has_bus", hasBusF);
     if (sortKey) { p.set("sort", sortKey); p.set("dir", sortDir); }
     p.set("page", String(page));
     p.set("page_size", String(pageSize));
     return p.toString();
-  }, [search, lokSabhaId, districtId, assemblyId, designationQueryIds, statusF, wingF, hasPhotoF, hasAddressF, sortKey, sortDir, page, pageSize]);
+  }, [search, lokSabhaId, districtId, assemblyId, designationQueryIds, statusF, wingF, hasPhotoF, hasAddressF, hasBusF, sortKey, sortDir, page, pageSize]);
 
   const load = useCallback(async () => {
     setLoading(true); setErr("");
@@ -245,8 +248,8 @@ export default function ZoneContactsPage() {
   }
   const selectedCount = new Set([...picked, ...pickedMine]).size;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const anyFilter = !!(search || lokSabhaId || districtId || assemblyId || designationIds.length || statusF || wingF.size || hasPhotoF || hasAddressF);
-  const clear = () => { setSearchInput(""); setSearch(""); setLokSabhaId(""); setDistrictId(""); setAssemblyId(""); setDesignationIds([]); setStatusF(""); setWingF(new Set()); setHasPhotoF(""); setHasAddressF(""); };
+  const anyFilter = !!(search || lokSabhaId || districtId || assemblyId || designationIds.length || statusF || wingF.size || hasPhotoF || hasAddressF || hasBusF);
+  const clear = () => { setSearchInput(""); setSearch(""); setLokSabhaId(""); setDistrictId(""); setAssemblyId(""); setDesignationIds([]); setStatusF(""); setWingF(new Set()); setHasPhotoF(""); setHasAddressF(""); setHasBusF(""); };
   const sortBy = (k) => { if (!k) return; if (sortKey === k) setSortDir(sortDir === "asc" ? "desc" : "asc"); else { setSortKey(k); setSortDir("asc"); } };
   const sel = "h-10 rounded-lg border border-gray-200 text-sm px-2 bg-white";
 
@@ -310,6 +313,7 @@ export default function ZoneContactsPage() {
             ["no-photo", "0", "No Photo", Camera, hasPhotoF, setHasPhotoF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts without a photo"],
             ["address", "1", "Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts whose address is available"],
             ["no-address", "0", "No Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts without an address"],
+            ["bus", "1", "Bus", Bus, hasBusF, setHasBusF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts marked Bus"],
           ].map(([key, val, label, Icon, cur, setter, onCls, accent, title]) => (
             <label key={key} title={title} className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${cur === val ? onCls : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
               <input type="checkbox" checked={cur === val} onChange={(e) => setter(e.target.checked ? val : "")} data-testid={`filter-${key}`} className={accent} />
@@ -393,6 +397,7 @@ export default function ZoneContactsPage() {
                     <span className="inline-flex items-center gap-2">
                       <Avatar name={c.person_name} src={c.photo_url} size={28} className="bg-[#164FA3]/10 border border-gray-200" textClassName="text-[#164FA3] text-[10px]" />
                       <span className="font-medium text-gray-900">{c.person_name}</span>
+                      <BusBadge contact={c} />
                       {(c.source === "unfiltered_calls" || c.source_unfiltered_contact_id) && (
                         <span data-testid="from-unfiltered-calls" title="Added from Unfiltered Calls" className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 whitespace-nowrap">Unfiltered Calls</span>
                       )}
