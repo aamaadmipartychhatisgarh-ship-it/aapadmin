@@ -271,3 +271,50 @@
    mobile tabs) while keeping them scrollable/swipeable. */
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* CHECKBOXES — drawn by the app, identical on every laptop / browser / OS theme. Native checkboxes take their look from the
+   operating system's theme (some Linux / Windows themes draw them faint or nearly invisible on a white panel) and, inside a
+   narrow flex row next to a long name (the Designation / Assembly / Wing dropdowns), the browser could shrink them to almost
+   nothing on smaller screens or with zoom. Now: a fixed 16px box that never shrinks, a clear grey border, blue when ticked
+   with a white tick. In @layer base, so a size utility (w-5 h-5…) on a particular checkbox still wins. */
+@layer base {
+  input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    min-width: 1rem;
+    min-height: 1rem;
+    margin: 0;
+    display: inline-grid;
+    place-content: center;
+    vertical-align: middle;
+    border: 1.5px solid #6b7280;
+    border-radius: 4px;
+    background-color: #ffffff;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 75% 75%;
+    cursor: pointer;
+    transition: background-color .12s, border-color .12s;
+  }
+  input[type="checkbox"]:hover:not(:disabled) { border-color: #164FA3; }
+  input[type="checkbox"]:checked {
+    background-color: #164FA3;
+    border-color: #164FA3;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+  }
+  input[type="checkbox"]:indeterminate {
+    background-color: #164FA3;
+    border-color: #164FA3;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
+  }
+  input[type="checkbox"]:focus-visible { outline: 2px solid #164FA3; outline-offset: 2px; }
+  input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
+  /* Keep the colour a checkbox asks for (accent-*) when ticked. */
+  input[type="checkbox"].accent-amber-600:checked { background-color: #d97706; border-color: #d97706; }
+  input[type="checkbox"].accent-emerald-600:checked { background-color: #059669; border-color: #059669; }
+  input[type="checkbox"].accent-red-600:checked { background-color: #dc2626; border-color: #dc2626; }
+  .dark input[type="checkbox"]:not(:checked):not(:indeterminate) { background-color: #0f172a; border-color: #94a3b8; }
+}
