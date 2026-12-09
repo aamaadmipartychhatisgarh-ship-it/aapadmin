@@ -121,11 +121,15 @@ export default function ZoneContactsPage() {
       const r = await fetch(`/api/contacts?${qs}`, { cache: "no-store" });
       if (!r.ok) { const m = (await r.json().catch(() => ({}))).message; throw new Error(r.status === 401 ? (m && m !== "Unauthorized" ? m : "You do not have access to Zone Contacts.") : "Could not load contacts."); }
       const d = await r.json();
-      setRows(d.contacts || []); setTotal(d.total || 0); setZone(d.caller_zone || null);
+      const tot = Number(d.total ?? d.pagination?.total ?? 0);
+      // After removals the current page may no longer exist (e.g. with the "Assigned" status filter): go to the last page.
+      const lastPage = Math.max(1, Math.ceil(tot / pageSize));
+      if (page > lastPage) { setPage(lastPage); return; }
+      setRows(d.contacts || []); setTotal(tot); setZone(d.caller_zone || null);
     } catch (e) {
       setRows([]); setTotal(0); setErr(e.message || "Could not load contacts.");
     } finally { setLoading(false); }
-  }, [qs]);
+  }, [qs, page, pageSize]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (allowed) load(); }, [allowed, load]);
   // The Zone is re-read by the server on every request; reload when the tab
   // regains focus so a Zone change by an Admin shows up without a manual refresh.
@@ -179,39 +183,50 @@ export default function ZoneContactsPage() {
   // BULK in batches — any number of contacts (thousands) is assigned / removed 500 at a time, one batch after another, with a
   // live progress bar; every batch is checked again by the server (Zone, designation, still free / still mine).
   const [progress, setProgress] = useState(null);   // { label, done, total }
+  // Batches run one after another; the FIRST failed batch (server error or network) stops the run, and everything not yet
+  // done is reported as "not processed" — never counted as a success. Each batch is all-or-nothing on the server.
   async function inBatches(label, url, ids, extra = {}) {
-    const all = [...ids];
-    const totals = { ok: 0, skipped: 0, failed: 0, okIds: [] };
+    const all = [...new Set([...ids].map(Number))];
+    const totals = { ok: 0, skipped: 0, failed: 0, okIds: [], skippedIds: [], notProcessed: 0, error: null };
     setProgress({ label, done: 0, total: all.length });
     for (let i = 0; i < all.length; i += 500) {
       const part = all.slice(i, i + 500);
-      // eslint-disable-next-line no-await-in-loop
-      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contact_ids: part, ...extra }) });
-      // eslint-disable-next-line no-await-in-loop
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) { totals.failed += part.length; totals.error = d.message; }
-      else {
-        const okIds = d.assigned_ids || d.removed_ids || [];
-        totals.ok += Number(d.assigned ?? d.removed ?? okIds.length) || 0; totals.okIds.push(...okIds);
-        totals.skipped += (d.skipped || []).length; totals.failed += (d.failed || []).length;
+      let r = null, d = {};
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contact_ids: part, ...extra }), cache: "no-store" });
+        // eslint-disable-next-line no-await-in-loop
+        d = await r.json().catch(() => ({}));
+      } catch { r = null; }
+      if (!r || !r.ok) {
+        totals.failed += part.length;
+        totals.notProcessed += all.length - (i + part.length);
+        totals.error = (r && d.message) || "Network error — the server could not be reached.";
+        break;
       }
+      const okIds = d.assigned_ids || d.removed_ids || [];
+      totals.ok += Number(d.assigned ?? d.removed ?? okIds.length) || 0; totals.okIds.push(...okIds.map(Number));
+      totals.skipped += (d.skipped || []).length; totals.skippedIds.push(...(d.skipped || []).map((x) => Number(x.id)));
+      totals.failed += (d.failed || []).length;
       setProgress({ label, done: Math.min(all.length, i + part.length), total: all.length });
     }
     setProgress(null);
     return totals;
   }
+  // Clicks can arrive faster than React re-renders: a ref (not state) blocks a second run immediately.
+  const busyRef = useRef(false);
   async function assignToMe() {
-    if (assigning || !picked.size) return;
+    if (busyRef.current || assigning || !picked.size) return;
     const dName = designationIds.length ? designationGroups.filter((d) => designationIds.includes(d.id)).map((d) => d.name).join(", ") : null;
     if (!confirm(`Assign ${picked.size.toLocaleString("en-IN")} selected contact${picked.size === 1 ? "" : "s"}${dName ? ` (${dName})` : ""} to yourself?`)) return;
-    setAssigning(true); setNotice(null);
+    busyRef.current = true; setAssigning(true); setNotice(null);
     try {
       const t = await inBatches("Assigning to you", "/api/zone-contacts/self-assign", picked, { designation_id: designationQueryIds.length ? designationQueryIds : undefined });
       setNotice({ err: !t.ok || t.failed > 0, text: t.error && !t.ok ? t.error : `Assigned ${t.ok.toLocaleString("en-IN")} contact${t.ok === 1 ? "" : "s"} to you — they are in your Workspace now.${t.skipped ? ` ${t.skipped.toLocaleString("en-IN")} not assigned (already taken, Member contacts or not eligible).` : ""}${t.failed ? ` ${t.failed} failed — try again.` : ""}` });
       setPicked(new Set());
       await load();
     } catch { setProgress(null); setNotice({ err: true, text: "Could not assign the contacts — network error." }); }
-    finally { setAssigning(false); }
+    finally { busyRef.current = false; setAssigning(false); }
   }
   // Select EVERY unassigned (pool) contact of my Zone matching the filters — all pages, no limit (Member contacts are left out:
   // an Admin assigns those).
@@ -235,17 +250,28 @@ export default function ZoneContactsPage() {
   const mineRows = rows.filter(removable);
   const togglePickMine = (id) => setPickedMine((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   // Single or bulk: always the same endpoint, always after a confirmation that states how many contacts are affected.
+  // Removes ONLY the given ids (the selection — on this page, several pages, or "all pages"), never anything else.
   async function removeAssignments(ids) {
-    if (removing || !ids.length) return;
-    if (!confirm(`Remove the assignment of ${ids.length.toLocaleString("en-IN")} contact${ids.length === 1 ? "" : "s"}?\n\nThey leave your Workspace and go back to the Zone pool. The contacts and their call history are not deleted or changed.`)) return;
-    setRemoving(true); setNotice(null);
+    const list = [...new Set(ids.map(Number))];
+    if (busyRef.current || removing || !list.length) return;
+    if (!confirm(`Remove the assignment of ${list.length.toLocaleString("en-IN")} selected contact${list.length === 1 ? "" : "s"}?\n\nThey leave your Workspace and go back to the Zone pool. The contacts and their call history are not deleted or changed.`)) return;
+    busyRef.current = true; setRemoving(true); setNotice(null);
     try {
-      const t = await inBatches("Removing assignments", "/api/zone-contacts/remove-assignment", ids);
-      setNotice({ err: !t.ok || t.skipped > 0 || t.failed > 0, text: t.error && !t.ok ? t.error : `Removed ${t.ok.toLocaleString("en-IN")} assignment${t.ok === 1 ? "" : "s"} — removed from your Workspace too.${t.skipped ? ` ${t.skipped.toLocaleString("en-IN")} not removed (not yours or Member contacts).` : ""}${t.failed ? ` ${t.failed} failed — try again.` : ""}` });
-      setPickedMine((s) => { const n = new Set(s); for (const id of t.okIds) n.delete(id); return n; });
+      const t = await inBatches("Removing assignments", "/api/zone-contacts/remove-assignment", list);
+      const n = (x) => x.toLocaleString("en-IN");
+      const parts = [];
+      if (t.ok) parts.push(`Removed ${n(t.ok)} assignment${t.ok === 1 ? "" : "s"} — removed from your Workspace too.`);
+      if (t.skipped) parts.push(`${n(t.skipped)} not removed (not assigned to you, or Member contacts).`);
+      if (t.failed || t.notProcessed) parts.push(`${n(t.failed + t.notProcessed)} could not be removed: ${t.error || "server error"} They are still selected — try again.`);
+      if (!parts.length) parts.push("No assignment was removed.");
+      setNotice({ err: !t.ok || t.skipped > 0 || t.failed > 0 || t.notProcessed > 0, text: parts.join(" ") });
+      // Only the contacts actually removed leave the selection; failed / not-processed ones stay selected for a retry.
+      // Removed ones and ones the server says are not this caller's (nothing to retry) leave the selection; failed / not
+      // processed ones stay selected for a retry. Selected contacts that were not part of this request are left alone.
+      setPickedMine((s) => { const next = new Set(s); for (const id of [...t.okIds, ...t.skippedIds]) next.delete(id); return next; });
       await load();
-    } catch { setProgress(null); setNotice({ err: true, text: "Could not remove the assignments — network error." }); }
-    finally { setRemoving(false); }
+    } catch { setProgress(null); setNotice({ err: true, text: "Could not remove the assignments — please try again. Your selection is kept." }); }
+    finally { busyRef.current = false; setRemoving(false); }
   }
   // A contact held by a TEMPORARY Caller (always a Member contact) is Disabled here; only an Admin can change that assignment.
   const isTempHeld = (c) => c.assigned_to_user_id != null && c.assigned_caller_type === "temporary" && String(c.assigned_to_user_id) !== String(session?.user?.id);
@@ -379,7 +405,7 @@ export default function ZoneContactsPage() {
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg border border-red-200 text-red-700 bg-white hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed">
             {removing ? <Loader2 size={15} className="animate-spin" /> : null} Remove Assignment{pickedMine.size ? ` (${pickedMine.size})` : ""}
           </button>
-          {mineRows.length > 0 && <button type="button" onClick={() => setPickedMine(mineRows.every((c) => pickedMine.has(c.id)) ? new Set() : new Set([...pickedMine, ...mineRows.map((c) => c.id)]))} className="text-xs text-gray-500 hover:underline" data-testid="zc-mine-all">{mineRows.every((c) => pickedMine.has(c.id)) ? "Clear my selection" : `Select my ${mineRows.length} assigned on this page`}</button>}
+          {mineRows.length > 0 && <button type="button" onClick={() => setPickedMine((s) => { const all = mineRows.every((c) => s.has(c.id)); const n = new Set(s); for (const c of mineRows) { if (all) n.delete(c.id); else n.add(c.id); } return n; })} className="text-xs text-gray-500 hover:underline" data-testid="zc-mine-all">{mineRows.every((c) => pickedMine.has(c.id)) ? `Unselect my ${mineRows.length} on this page` : `Select my ${mineRows.length} assigned on this page`}</button>}
           <button type="button" onClick={selectAllMine} disabled={selectingAllMine} className="text-xs font-semibold text-[#164FA3] hover:underline disabled:opacity-50" data-testid="zc-mine-all-pages">
             {selectingAllMine ? "Selecting…" : "Select all assigned to me (all pages)"}
           </button>
@@ -411,7 +437,7 @@ export default function ZoneContactsPage() {
             <thead>
               <tr className="bg-gray-50 text-left text-gray-500 text-xs uppercase tracking-wide">
                 {COLS.map((c) => c.label === "" ? (
-                  <th key="pick" className="px-3 py-3 w-8"><input type="checkbox" checked={pageAllPicked} disabled={!eligibleRows.length} onChange={() => setPicked(pageAllPicked ? new Set() : new Set(eligibleRows.map((x) => x.id)))} aria-label="Select all eligible contacts on this page" data-testid="zc-pick-page" /></th>
+                  <th key="pick" className="px-3 py-3 w-8"><input type="checkbox" checked={pageAllPicked} disabled={!eligibleRows.length} onChange={() => setPicked((s) => { const n = new Set(s); for (const x of eligibleRows) { if (pageAllPicked) n.delete(x.id); else n.add(x.id); } return n; })} aria-label="Select all eligible contacts on this page" data-testid="zc-pick-page" /></th>
                 ) : (
                   <th key={c.label} className={`px-3 py-3 font-semibold ${c.key ? "cursor-pointer select-none hover:text-gray-800" : ""}`} onClick={() => sortBy(c.key)}>
                     <span className="inline-flex items-center gap-1">{c.label}
