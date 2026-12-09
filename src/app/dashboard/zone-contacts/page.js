@@ -246,7 +246,7 @@ export default function ZoneContactsPage() {
     finally { setSelectingAllPool(false); }
   }
   const isMine = (c) => c.assigned_to_user_id != null && String(c.assigned_to_user_id) === String(session?.user?.id);
-  const removable = (c) => isMine(c) && !isMember(c);   // my own post contacts — Member assignments are the Admin's
+  const removable = (c) => isMine(c);   // anything assigned to me can be given back (only ASSIGNING Member contacts is Admin-only)
   const mineRows = rows.filter(removable);
   const togglePickMine = (id) => setPickedMine((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   // Single or bulk: always the same endpoint, always after a confirmation that states how many contacts are affected.
@@ -261,7 +261,7 @@ export default function ZoneContactsPage() {
       const n = (x) => x.toLocaleString("en-IN");
       const parts = [];
       if (t.ok) parts.push(`Removed ${n(t.ok)} assignment${t.ok === 1 ? "" : "s"} — removed from your Workspace too.`);
-      if (t.skipped) parts.push(`${n(t.skipped)} not removed (not assigned to you, or Member contacts).`);
+      if (t.skipped) parts.push(`${n(t.skipped)} not removed (no longer assigned to you).`);
       if (t.failed || t.notProcessed) parts.push(`${n(t.failed + t.notProcessed)} could not be removed: ${t.error || "server error"} They are still selected — try again.`);
       if (!parts.length) parts.push("No assignment was removed.");
       setNotice({ err: !t.ok || t.skipped > 0 || t.failed > 0 || t.notProcessed > 0, text: parts.join(" ") });
@@ -281,9 +281,9 @@ export default function ZoneContactsPage() {
     if (selectingAllMine) return;
     setSelectingAllMine(true); setNotice(null);
     try {
-      // Every contact assigned to me that matches the filters — all pages, no limit (Member contacts left out: Admin-managed).
+      // Every contact assigned to me that matches the filters — all pages, no limit.
       const base = new URLSearchParams(qs); base.delete("page"); base.delete("page_size");
-      base.set("assigned_to", String(session?.user?.id || "")); base.set("post_only", "1");
+      base.set("assigned_to", String(session?.user?.id || ""));   // every contact assigned to me — Member and outside-Zone ones too
       const r = await fetch(`/api/contacts/ids?${base}`, { cache: "no-store" });
       if (!r.ok) throw new Error();
       const ids = (await r.json()).ids || [];
@@ -479,9 +479,11 @@ export default function ZoneContactsPage() {
                   <td className="px-3 py-2.5" data-testid="zc-assign-status">
                     {/* Who holds the contact — shown for every contact, Completed included (completion is in the Calling column). */}
                     {isMember(c) ? <span className="inline-flex items-center gap-1.5 flex-wrap" data-testid="zc-member">
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700" title="Member contacts are assigned and removed by an Admin only">Member · Admin assigns</span>
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700" title="Member contacts are assigned by an Admin; you can give back one assigned to you">Member · Admin assigns</span>
                           {c.assigned_to_user_id && <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${isMine(c) ? "bg-blue-50 text-[#164FA3]" : isTempHeld(c) ? "bg-gray-200 text-gray-600" : "bg-amber-50 text-amber-700"}`}>
-                            {isMine(c) ? "Assigned to you" : `${isTempHeld(c) ? "Temporary Caller" : "Assigned"} · ${c.assigned_to_username || "another user"}`}</span>}</span>
+                            {isMine(c) ? "Assigned to you" : `${isTempHeld(c) ? "Temporary Caller" : "Assigned"} · ${c.assigned_to_username || "another user"}`}</span>}
+                          {isMine(c) && <button type="button" onClick={(e) => { e.stopPropagation(); removeAssignments([c.id]); }} disabled={removing} data-testid="zc-remove-one"
+                            className="text-[11px] font-semibold px-2 py-0.5 rounded-md border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-40">Remove Assignment</button>}</span>
                       : !c.assigned_to_user_id ? <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Available in Pool</span>
                       : String(c.assigned_to_user_id) === String(session?.user?.id) ? <span className="inline-flex items-center gap-2"><span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-[#164FA3]">Assigned to you</span>
                           <button type="button" onClick={(e) => { e.stopPropagation(); removeAssignments([c.id]); }} disabled={removing} data-testid="zc-remove-one"

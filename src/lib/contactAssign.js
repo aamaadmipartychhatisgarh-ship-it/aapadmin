@@ -214,8 +214,8 @@ export async function removeOwnAssignments(session, contactIds) {
     await conn.beginTransaction();
     const ph = ids.map(() => "?").join(",");
     const [rows] = await conn.query(`SELECT id, assigned_to_user_id FROM contacts WHERE id IN (${ph}) ORDER BY id FOR UPDATE`, ids);
-    // A caller removes only POST contacts (their Zone's); a Member contact's assignment is the Admin's to change.
-    const postIds = new Set(await postContactsAmong(ids, (sql, p) => conn.query(sql, p)));
+    // A caller may give back ANY contact assigned to them — Member contacts and ones outside their Zone list included (only
+    // ASSIGNING Member contacts is Admin-only). A removed Member contact goes back to the Admin-managed pool.
     const byId = new Map(rows.map((r) => [Number(r.id), r]));
     const ok = [];
     for (const id of ids) {
@@ -223,7 +223,6 @@ export async function removeOwnAssignments(session, contactIds) {
       if (!r) skipped.push({ id, reason: "not_found" });
       else if (r.assigned_to_user_id == null) skipped.push({ id, reason: "not_assigned" });
       else if (Number(r.assigned_to_user_id) !== me) skipped.push({ id, reason: "not_yours" });
-      else if (!postIds.has(id)) skipped.push({ id, reason: "member_admin" });
       else ok.push(id);
     }
     if (ok.length) {

@@ -109,7 +109,10 @@ export async function GET(req) {
          ORDER BY cx.called_at DESC, cx.id DESC LIMIT 1
       ) = c.phone_number`;
     }
-    const scope = callerZone ? zoneContactClause(callerZone.zoneId, "c") : scopeFilterSync(session.user, "c");
+    // A caller selecting THEIR OWN assignments ("Select all assigned to me") gets every contact assigned to them — also ones
+    // outside their current Zone list — so all of them can be removed at once. Any other caller selection stays in the Zone.
+    const ownOnly = callerZone && String(assigned_to || "").trim() === String(session.user.id);
+    const scope = ownOnly ? { where: "", params: [] } : callerZone ? zoneContactClause(callerZone.zoneId, "c") : scopeFilterSync(session.user, "c");
     where += " " + scope.where;
     params.push(...scope.params);
     // post_only=1: only contacts managed by the Zone's Permanent Caller (designation other than Member).
