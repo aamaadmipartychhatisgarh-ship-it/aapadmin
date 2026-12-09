@@ -27,6 +27,7 @@ import { repeatOffExclusion } from "@/lib/repeatOff";
 import { callerZoneAccess, zoneContactClause } from "@/lib/callerZoneScope";
 import { ensureRfaSchema, RFA_STATUS_SQL, rfaStatusFilterClause } from "@/lib/rfa";
 import { ensureCallerTypeColumn, isTemporaryCaller } from "@/lib/callerType";
+import { zoneNameSql } from "@/lib/assignmentRules";
 
 // Cached feature-detect: does contacts.photo_verified exist yet? The Photo Update
 
@@ -200,16 +201,12 @@ export async function GET(req) {
          ORDER BY cx.called_at DESC, cx.id DESC LIMIT 1
       ) = c.phone_number`;
     }
-    // Geographic scope: the role's scope, or — for a caller — their current Zone.
-    // A caller also always sees the contacts THEY added (created_by_user_id), wherever those were filed — nothing else outside the Zone.
+    // Geographic scope: the role's scope, or — for a caller — EXACTLY their current Zone (the same Zone rule as the Admin
+    // list's Zone filter), so Zone Contacts and the Admin Contact List always show the same contacts for the same filters.
+    // (A caller's own added contacts filed in another Zone are no longer listed here; they belong to that Zone.)
     const scope = callerZone ? zoneContactClause(callerZone.zoneId, "c") : scopeFilterSync(session.user, "c");
-    if (callerZone && (await hasCreatedByColumn())) {
-      where += ` AND ((1 = 1 ${scope.where}) OR c.created_by_user_id = ?)`;
-      params.push(...scope.params, session.user.id);
-    } else {
-      where += " " + scope.where;
-      params.push(...scope.params);
-    }
+    where += " " + scope.where;
+    params.push(...scope.params);
 
     // Export — same filters + role scope as the on-screen list (this exact
     // `where`/`params`), just every matching row instead of one page. Both CSV
@@ -314,7 +311,7 @@ export async function GET(req) {
               -- otherwise derived from the district's hierarchy (district →
               -- lok_sabha → zone) since contacts are keyed by district_id.
               -- Assembly is the contact's own (shown as "—" when unset).
-              COALESCE(cz.name, lz.name) AS zone_name,
+              ${zoneNameSql("c")} AS zone_name,
               COALESCE(cls.name, lls.name) AS lok_sabha_name,
               la.name AS assembly_name,
               -- Designation display prefers the contact's OWN designation set

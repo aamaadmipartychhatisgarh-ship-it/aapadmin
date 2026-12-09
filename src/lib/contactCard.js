@@ -1,6 +1,7 @@
 import { query } from "@/lib/db";
 import { DESIGNATION_IDS_SQL, DESIGNATION_NAMES_SQL, DESIGNATION_PAIRS_SQL, attachDesignationWingLists } from "@/lib/contactDesignations";
 import { WINGS_SQL, ensureContactWingsSchema } from "@/lib/contactWings";
+import { zoneNameSql } from "@/lib/assignmentRules";
 
 // Resolve ONE contact into the exact shape the Contacts list renders — every
 // derived display field (zone / lok sabha / district / assembly / block names,
@@ -17,7 +18,7 @@ export async function resolveContactCard(id) {
             ${WINGS_SQL} AS wings,
             ld.name AS district_name,
             lw.name AS ward_name,
-            COALESCE(cz.name, lz.name) AS zone_name,
+            ${zoneNameSql("c")} AS zone_name,
             COALESCE(cls.name, lls.name) AS lok_sabha_name,
             la.name AS assembly_name,
             -- Designation display prefers the contact's OWN designation set

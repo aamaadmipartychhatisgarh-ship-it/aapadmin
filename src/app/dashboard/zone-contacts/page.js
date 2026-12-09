@@ -47,13 +47,14 @@ export default function ZoneContactsPage() {
   const [err, setErr] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [lokSabhaId, setLokSabhaId] = useState("");
-  const [districtId, setDistrictId] = useState("");
-  const [assemblyId, setAssemblyId] = useState("");
+  // Lok Sabha / District / Assembly / Status — checkbox dropdowns like the Admin Contact List (several can be ticked).
+  const [lokSabhaIds, setLokSabhaIds] = useState([]);
+  const [districtIds, setDistrictIds] = useState([]);
+  const [assemblyIds, setAssemblyIds] = useState([]);
   // Designation filter: the SAME list as the Contacts page — Level-wise then Rank-wise, each post once (its Wing copies /
   // spelling variants merged into one entry that covers all their ids). designationIds = the picked entries.
   const [designationIds, setDesignationIds] = useState([]);
-  const [statusF, setStatusF] = useState("");
+  const [statusFs, setStatusFs] = useState([]);
   // Photo / No Photo / Address / No Address — exactly as in Admin → Contact List: none ticked = all; each pair is opposite
   // ("1" = only WITH, "0" = only WITHOUT, "" = not applied); the two pairs combine.
   const [hasPhotoF, setHasPhotoF] = useState("");
@@ -93,17 +94,17 @@ export default function ZoneContactsPage() {
   }, [status, ready, allowed, router]);
 
   useEffect(() => { const t = setTimeout(() => setSearch(searchInput.trim()), 400); return () => clearTimeout(t); }, [searchInput]);
-  useEffect(() => { setPicked(new Set()); setPickedMine(new Set()); }, [search, lokSabhaId, districtId, assemblyId, designationIds, statusF, wingF]);
-  useEffect(() => { setPage(1); }, [search, lokSabhaId, districtId, assemblyId, designationIds, statusF, wingF, hasPhotoF, hasAddressF, hasBusF, pageSize, sortKey, sortDir]);
+  useEffect(() => { setPicked(new Set()); setPickedMine(new Set()); }, [search, lokSabhaIds, districtIds, assemblyIds, designationIds, statusFs, wingF]);
+  useEffect(() => { setPage(1); }, [search, lokSabhaIds, districtIds, assemblyIds, designationIds, statusFs, wingF, hasPhotoF, hasAddressF, hasBusF, pageSize, sortKey, sortDir]);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
     if (search) p.set("search", search);
-    if (lokSabhaId) p.set("lok_sabha_id", lokSabhaId);
-    if (districtId) p.set("district_id", districtId);
-    if (assemblyId) p.set("assembly_ids", assemblyId);
+    if (lokSabhaIds.length) p.set("lok_sabha_id", lokSabhaIds.join(","));
+    if (districtIds.length) p.set("district_id", districtIds.join(","));
+    if (assemblyIds.length) p.set("assembly_ids", assemblyIds.join(","));
     if (designationQueryIds.length) p.set("designation_ids", designationQueryIds.join(","));
-    if (statusF) p.set("status", statusF);
+    if (statusFs.length) p.set("status", statusFs.join(","));
     if (wingF.size) p.set("wings", [...wingF].join(","));
     if (hasPhotoF) p.set("has_photo", hasPhotoF);
     if (hasAddressF) p.set("has_address", hasAddressF);
@@ -112,7 +113,7 @@ export default function ZoneContactsPage() {
     p.set("page", String(page));
     p.set("page_size", String(pageSize));
     return p.toString();
-  }, [search, lokSabhaId, districtId, assemblyId, designationQueryIds, statusF, wingF, hasPhotoF, hasAddressF, hasBusF, sortKey, sortDir, page, pageSize]);
+  }, [search, lokSabhaIds, districtIds, assemblyIds, designationQueryIds, statusFs, wingF, hasPhotoF, hasAddressF, hasBusF, sortKey, sortDir, page, pageSize]);
 
   const load = useCallback(async () => {
     setLoading(true); setErr("");
@@ -147,19 +148,24 @@ export default function ZoneContactsPage() {
     Promise.all([
       fetch(`/api/locations?parent_id=${zoneId}`).then((r) => (r.ok ? r.json() : { locations: [] })),
       fetch("/api/locations?type=district").then((r) => (r.ok ? r.json() : { locations: [] })),
-    ]).then(([under, all]) => {
+      fetch("/api/locations?type=assembly").then((r) => (r.ok ? r.json() : { locations: [] })),
+    ]).then(([under, all, asm]) => {
       const ls = (under.locations || []).filter((l) => l.type === "lok_sabha");
       const lsIds = new Set(ls.map((l) => l.id));
+      const ds = (all.locations || []).filter((d) => d.parent_id === zoneId || lsIds.has(d.parent_id));
+      const dIds = new Set(ds.map((d) => d.id));
       setLokSabhas(ls);
-      setDistricts((all.locations || []).filter((d) => d.parent_id === zoneId || lsIds.has(d.parent_id)));
+      setDistricts(ds);
+      setAssemblies((asm.locations || []).filter((a) => dIds.has(a.parent_id)));   // every Assembly of the Zone
     }).catch(() => {});
-    setLokSabhaId(""); setDistrictId(""); setAssemblyId("");
+    setLokSabhaIds([]); setDistrictIds([]); setAssemblyIds([]);
   }, [zoneId]);
-  useEffect(() => {
-    if (!districtId) { setAssemblies([]); return; }
-    fetch(`/api/locations?parent_id=${districtId}`).then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => setAssemblies((d.locations || []).filter((l) => l.type === "assembly"))).catch(() => {});
-  }, [districtId]);
-  const districtOptions = lokSabhaId ? districts.filter((d) => String(d.parent_id) === String(lokSabhaId)) : districts;
+  // Each list narrows to what is ticked above it (Lok Sabha → its Districts → their Assemblies).
+  const districtOptions = lokSabhaIds.length ? districts.filter((d) => lokSabhaIds.includes(d.parent_id)) : districts;
+  const assemblyOptions = (() => {
+    const dIds = new Set((districtIds.length ? districtIds : districtOptions.map((d) => d.id)));
+    return assemblies.filter((a) => dIds.has(a.parent_id));
+  })();
 
   // An assignment is managed independently of the contact's calling status: a Completed contact can be taken from the pool
   // and removed from your assignment like any other (its Completed status and history are never changed).
@@ -248,8 +254,8 @@ export default function ZoneContactsPage() {
   }
   const selectedCount = new Set([...picked, ...pickedMine]).size;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const anyFilter = !!(search || lokSabhaId || districtId || assemblyId || designationIds.length || statusF || wingF.size || hasPhotoF || hasAddressF || hasBusF);
-  const clear = () => { setSearchInput(""); setSearch(""); setLokSabhaId(""); setDistrictId(""); setAssemblyId(""); setDesignationIds([]); setStatusF(""); setWingF(new Set()); setHasPhotoF(""); setHasAddressF(""); setHasBusF(""); };
+  const anyFilter = !!(search || lokSabhaIds.length || districtIds.length || assemblyIds.length || designationIds.length || statusFs.length || wingF.size || hasPhotoF || hasAddressF || hasBusF);
+  const clear = () => { setSearchInput(""); setSearch(""); setLokSabhaIds([]); setDistrictIds([]); setAssemblyIds([]); setDesignationIds([]); setStatusFs([]); setWingF(new Set()); setHasPhotoF(""); setHasAddressF(""); setHasBusF(""); };
   const sortBy = (k) => { if (!k) return; if (sortKey === k) setSortDir(sortDir === "asc" ? "desc" : "asc"); else { setSortKey(k); setSortDir("asc"); } };
   const sel = "h-10 rounded-lg border border-gray-200 text-sm px-2 bg-white";
 
@@ -280,31 +286,27 @@ export default function ZoneContactsPage() {
             <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search name or mobile…" aria-label="Search"
               className="w-full h-10 pl-9 pr-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
           </label>
-          <select aria-label="Lok Sabha" className={sel} value={lokSabhaId} onChange={(e) => { setLokSabhaId(e.target.value); setDistrictId(""); setAssemblyId(""); }}>
-            <option value="">All Lok Sabha</option>
-            {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
-          <select aria-label="District" className={sel} value={districtId} onChange={(e) => { setDistrictId(e.target.value); setAssemblyId(""); }}>
-            <option value="">All Districts</option>
-            {districtOptions.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
-          <select aria-label="Assembly" className={sel} value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)} disabled={!districtId}>
-            <option value="">{districtId ? "All Assemblies" : "Pick a district"}</option>
-            {assemblies.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
+          <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-lok-sabha">
+            <FilterMultiSelect label="Lok Sabhas" items={lokSabhas.map((l) => ({ id: l.id, name: l.name }))} selected={lokSabhaIds} searchable
+              onChange={(v) => { setLokSabhaIds(v); setDistrictIds([]); setAssemblyIds([]); }} />
+          </div>
+          <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-district">
+            <FilterMultiSelect label="Districts" items={districtOptions.map((l) => ({ id: l.id, name: l.name }))} selected={districtIds} searchable
+              onChange={(v) => { setDistrictIds(v); setAssemblyIds([]); }} />
+          </div>
+          <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-assembly">
+            <FilterMultiSelect label="Assemblies" items={assemblyOptions.map((l) => ({ id: l.id, name: l.name }))} selected={assemblyIds} onChange={setAssemblyIds} searchable />
+          </div>
           <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-designation">
             <FilterMultiSelect label="designations" items={designationGroups} selected={designationIds} onChange={setDesignationIds} searchable />
           </div>
           <div data-testid="zc-wing-filter">
             <WingMultiSelect options={wingOptions} value={wingF} onChange={setWingF} placeholder="All wings" className="w-full" />
           </div>
-          <select aria-label="Status" className={sel} value={statusF} onChange={(e) => setStatusF(e.target.value)}>
-            <option value="">All statuses</option>
-            <option value="pending">Pending</option>
-            <option value="done">Done</option>
-            <option value="assigned">Assigned to a caller</option>
-            <option value="pool">Unassigned (pool)</option>
-          </select>
+          <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-status">
+            <FilterMultiSelect label="statuses" selected={statusFs} onChange={setStatusFs}
+              items={[{ id: "pending", name: "Pending" }, { id: "done", name: "Done" }, { id: "assigned", name: "Assigned to a caller" }, { id: "pool", name: "Unassigned (pool)" }]} />
+          </div>
         </div>
         {/* Photo / No Photo / Address / No Address — same as Admin → Contact List. */}
         <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="zc-media-filters">

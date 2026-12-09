@@ -1,3 +1,4 @@
+import { zoneNameSql } from "@/lib/assignmentRules";
 // Server-side sorting for the Contacts list + exports. The whitelist maps a small
 // set of client sort keys to safe SQL ORDER expressions — so the sort is applied
 // in the database over the COMPLETE filtered dataset (never a client-side sort of
@@ -21,7 +22,7 @@ const SORT_COLUMNS = {
       WHERE cd.contact_id = c.id AND dd.sort_order IS NOT NULL),
     (SELECT dgl.sort_order FROM designations dgl WHERE dgl.id = c.designation_id),
     1000000)`,
-  zone: "COALESCE(cz.name, lz.name)",
+  zone: zoneNameSql("c"),
   lok_sabha: "COALESCE(cls.name, lls.name)",
   district: "ld.name",
   assembly: "la.name",

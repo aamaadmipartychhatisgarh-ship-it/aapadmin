@@ -25,6 +25,7 @@ import { ensureContactWingsSchema, syncContactWings, WINGS_SQL } from "@/lib/con
 import { prepareDesignationRows, applyRowWings } from "@/lib/contactDesignationRows";
 import { buildContactOrderBy, CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
 import { repeatOffExclusion } from "@/lib/repeatOff";
+import { zoneNameSql } from "@/lib/assignmentRules";
 
 // Never cache the (territory-scoped) supervisor contacts list — a cached copy is
 // what made counts differ between users / shrink over time.
@@ -209,7 +210,7 @@ export async function GET(req) {
               lw.name AS ward_name,
               -- Same geography derivation as the admin route (district → lok_sabha
               -- → zone), with the contact's own zone/lok_sabha winning when set.
-              COALESCE(cz.name, lz.name) AS zone_name,
+              ${zoneNameSql("c")} AS zone_name,
               COALESCE(cls.name, lls.name) AS lok_sabha_name,
               la.name AS assembly_name,
               COALESCE(${DESIGNATION_NAMES_SQL}, NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,

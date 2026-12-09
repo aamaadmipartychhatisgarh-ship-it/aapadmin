@@ -1,7 +1,7 @@
 import { query, getPool } from "@/lib/db";
 import { normalizeRole, ROLES } from "@/lib/permissions";
 import { tempEligibleSql, ensureCallerTypeColumn, normalizeCallerType } from "@/lib/callerType";
-import { contactsHaveAssignedAt, contactsHaveAssignedBy } from "@/lib/assignmentRules";
+import { contactsHaveAssignedAt, contactsHaveAssignedBy, effectiveZoneSql } from "@/lib/assignmentRules";
 import { ensureContactAssignmentsSchema, endAssignments } from "@/lib/contactAssignments";
 import { logAudit } from "@/lib/audit";
 
@@ -39,7 +39,6 @@ export async function postContactsAmong(ids, exec = query) {
 }
 
 // The contact's Zone, exactly as the Contact Page shows it (own Zone, else its district's Zone).
-const effectiveZoneSql = (a = "c") => `COALESCE(${a}.zone_id, (SELECT ls.parent_id FROM locations d JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha' WHERE d.id = ${a}.district_id))`;
 
 // Return every POST contact that is held by someone other than a Permanent Caller of its own Zone to that Zone's pool.
 // Kept as they are: a Permanent Caller with no Zone set (nothing to compare), and contacts whose Zone is unknown.

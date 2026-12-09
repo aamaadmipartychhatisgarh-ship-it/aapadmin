@@ -7,6 +7,7 @@ import { query } from "@/lib/db";
 import { notWrongNumberClause, notNotInterestedClause, notPendingClause } from "@/lib/contactExtras";
 import { ensureContactDesignationsSchema, DESIGNATION_NAMES_SQL } from "@/lib/contactDesignations";
 import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
+import { zoneNameSql } from "@/lib/assignmentRules";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export const dynamic = "force-dynamic";
 // address, designations, photo_url }] }] plus totals.
 const LEVEL_EXPR = {
   state: "'State'",
-  zone: "COALESCE(cz.name, lz.name)",
+  zone: zoneNameSql("c"),
   lok_sabha: "COALESCE(cls.name, lls.name)",
   district: "ld.name",
   assembly: "la.name",

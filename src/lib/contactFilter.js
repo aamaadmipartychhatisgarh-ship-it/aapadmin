@@ -12,40 +12,43 @@
 // LEFT JOIN workers w ON w.id = c.worker_id (see `needsWorkerJoin`).
 
 import { effectiveWingSql } from "@/lib/contactDesignations";
+import { effectiveZoneSql } from "@/lib/assignmentRules";
 
-// Hierarchical geo predicate on a table alias (same logic as the Workers page).
+const ids = (v) => {
+  const arr = Array.isArray(v) ? v : String(v ?? "").split(",");
+  return [...new Set(arr.map((x) => parseInt(String(x).trim(), 10)).filter((n) => Number.isInteger(n) && n > 0))];
+};
+
+// Geography predicate on the CONTACT's own location — what the Contact List shows in its Zone / Lok Sabha / District /
+// Assembly columns and what Edit changes, and the SAME rules Zone Contacts uses, so Admin and Zone Contacts always return
+// the same contacts for the same filters:
+//   Zone      → the contact's Zone (lib/assignmentRules effectiveZoneSql: own Zone, else its District's / Assembly's /
+//               Lok Sabha's Zone);
+//   Lok Sabha → own Lok Sabha, or a District / Assembly inside it;   District → own District;   Assembly → own Assembly.
+// Lok Sabha, District and Assembly accept one id or a list (any of them).
 function geoParts(alias, { zone_id, lok_sabha_id, district_id, assembly_ids }) {
   const a = alias ? `${alias}.` : "";
   const parts = [];
   const params = [];
   if (zone_id) {
+    parts.push(`${effectiveZoneSql(alias || "c")} = ?`);
+    params.push(zone_id);
+  }
+  const ls = ids(lok_sabha_id);
+  if (ls.length) {
+    const ph = ls.map(() => "?").join(",");
     parts.push(`(
-      ${a}zone_id = ?
-      OR ${a}lok_sabha_id IN (SELECT id FROM locations WHERE type='lok_sabha' AND parent_id = ?)
-      OR ${a}district_id IN (
-        SELECT d.id FROM locations d
-        JOIN locations ls ON ls.id = d.parent_id AND ls.type='lok_sabha'
-        WHERE ls.parent_id = ?)
+      ${a}lok_sabha_id IN (${ph})
+      OR ${a}district_id IN (SELECT id FROM locations WHERE type='district' AND parent_id IN (${ph}))
       OR ${a}assembly_id IN (
         SELECT x.id FROM locations x
         JOIN locations d ON d.id = x.parent_id AND d.type='district'
-        JOIN locations ls ON ls.id = d.parent_id AND ls.type='lok_sabha'
-        WHERE ls.parent_id = ?)
+        WHERE d.parent_id IN (${ph}))
     )`);
-    params.push(zone_id, zone_id, zone_id, zone_id);
+    params.push(...ls, ...ls, ...ls);
   }
-  if (lok_sabha_id) {
-    parts.push(`(
-      ${a}lok_sabha_id = ?
-      OR ${a}district_id IN (SELECT id FROM locations WHERE type='district' AND parent_id = ?)
-      OR ${a}assembly_id IN (
-        SELECT x.id FROM locations x
-        JOIN locations d ON d.id = x.parent_id AND d.type='district'
-        WHERE d.parent_id = ?)
-    )`);
-    params.push(lok_sabha_id, lok_sabha_id, lok_sabha_id);
-  }
-  if (district_id) { parts.push(`${a}district_id = ?`); params.push(district_id); }
+  const ds = ids(district_id);
+  if (ds.length) { parts.push(`${a}district_id IN (${ds.map(() => "?").join(",")})`); params.push(...ds); }
   if (assembly_ids?.length) {
     parts.push(`${a}assembly_id IN (${assembly_ids.map(() => "?").join(",")})`);
     params.push(...assembly_ids);
@@ -106,50 +109,31 @@ export function buildContactPersonFilter({ zone_id, lok_sabha_id, district_id, a
   // only ever matched from a saved relationship, never assumed.
   const legacyWingOk = hasWing ? { sql: "1 = 0", params: [] } : null;
 
-  // Worker-side (person truth).
-  const wGeo = geoParts("w", geo);
-  const wDes = workerDesignationPart(designation_ids);
-  const workerConds = [...wGeo.parts];
-  const workerParams = [...wGeo.params];
-  if (desExists) {
-    // ONE authoritative designation source: the contact's OWN set
-    // (contact_designations), which the edit flow keeps current. The worker's
-    // free-text `position` is only a FALLBACK for contacts that have NO
-    // designations of their own — because that text is NOT rewritten when a
-    // contact's designation is changed, so left as an OR it would keep matching
-    // the OLD designation after an edit (e.g. "Vidhansabha Prabhari" still hits a
-    // member now set to "Member"). So a contact that HAS designations is matched
-    // strictly by its current set.
-    const parts = [desExists.clause];
-    workerParams.push(...desExists.params);
-    if (wDes) {
-      parts.push(`(NOT EXISTS (SELECT 1 FROM contact_designations cdx WHERE cdx.contact_id = c.id) AND ${wDes.clause}${legacyWingOk ? ` AND ${legacyWingOk.sql}` : ""})`);
-      workerParams.push(...wDes.params, ...(legacyWingOk ? legacyWingOk.params : []));
-    }
-    workerConds.push(`(${parts.join(" OR ")})`);
-  }
-
-  // Contact-own fallback (for contacts with no worker link). A wings-only filter
-  // (no explicit designation ids) still applies here via the shared EXISTS.
+  // GEOGRAPHY — always the contact's OWN location (geoParts above), for linked and unlinked contacts alike. (It used to
+  // read a linked worker's location instead, which could differ from the contact's — so the Admin list and Zone Contacts
+  // returned different people for the same filters.)
   const cGeo = geoParts("c", geo);
-  const ownConds = [...cGeo.parts];
-  const ownParams = [...cGeo.params];
+  const conds = [...cGeo.parts];
+  const params = [...cGeo.params];
+  let needsWorkerJoin = false;
+
+  // DESIGNATION / WING — the contact's OWN designation set (contact_designations) is authoritative. Only a contact with NO
+  // designations of its own falls back to a legacy source: its linked worker's position text, else contacts.designation_id.
   if (desExists) {
-    const parts = [];
+    const parts = [desExists.clause];
+    params.push(...desExists.params);
+    const wDes = workerDesignationPart(designation_ids);
     if (hasDes) {
-      parts.push(`(NOT EXISTS (SELECT 1 FROM contact_designations cdo WHERE cdo.contact_id = c.id) AND c.designation_id IN (${designation_ids.map(() => "?").join(",")})${legacyWingOk ? ` AND ${legacyWingOk.sql}` : ""})`);
-      ownParams.push(...designation_ids, ...(legacyWingOk ? legacyWingOk.params : []));
+      const fb = [];
+      if (wDes) { fb.push(`(c.worker_id IS NOT NULL AND ${wDes.clause})`); params.push(...wDes.params); needsWorkerJoin = true; }
+      fb.push(`(c.worker_id IS NULL AND c.designation_id IN (${designation_ids.map(() => "?").join(",")}))`);
+      params.push(...designation_ids);
+      parts.push(`(NOT EXISTS (SELECT 1 FROM contact_designations cdx WHERE cdx.contact_id = c.id) AND (${fb.join(" OR ")})${legacyWingOk ? ` AND ${legacyWingOk.sql}` : ""})`);
+      if (legacyWingOk) params.push(...legacyWingOk.params);
     }
-    parts.push(desExists.clause);
-    ownParams.push(...desExists.params);
-    ownConds.push(`(${parts.join(" OR ")})`);
+    conds.push(`(${parts.join(" OR ")})`);
   }
 
-  if (workerConds.length === 0) return { where: "", params: [], needsWorkerJoin: false };
-
-  const clause = `AND (
-    (c.worker_id IS NOT NULL AND ${workerConds.join(" AND ")})
-    OR (c.worker_id IS NULL AND ${ownConds.join(" AND ")})
-  )`;
-  return { where: " " + clause, params: [...workerParams, ...ownParams], needsWorkerJoin: true };
+  if (conds.length === 0) return { where: "", params: [], needsWorkerJoin: false };
+  return { where: ` AND ${conds.join(" AND ")}`, params, needsWorkerJoin };
 }

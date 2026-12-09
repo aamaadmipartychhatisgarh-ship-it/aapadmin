@@ -13,6 +13,7 @@ import { qualificationLabel as qualOnly } from "@/lib/qualificationOptions";
 import { CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
 import { PdfHeader, loadPdfHeaderPhoto, PDF_HEADER_HEIGHT } from "@/lib/pdf/commonHeader";
 import { ensureFonts, FONT_FAMILY, cleanPdfText } from "@/lib/pdf/generatePdf";
+import { zoneNameSql } from "@/lib/assignmentRules";
 
 // Shared Excel export for the Contacts module (admin + supervisor). Both list
 // routes build the SAME WHERE clause + params they use for the on-screen table;
@@ -44,7 +45,7 @@ export async function fetchContactExportRows(where, params, orderBy) {
             w.photo_url AS worker_photo_url,
             u.username AS assigned_caller_name,
             COALESCE(${DESIGNATION_NAMES_SQL}, NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
-            COALESCE(cz.name, lz.name) AS zone_name,
+            ${zoneNameSql("c")} AS zone_name,
             COALESCE(cls.name, lls.name) AS lok_sabha_name,
             la.name AS assembly_name,
             ld.name AS district_name,

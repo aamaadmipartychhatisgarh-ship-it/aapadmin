@@ -1,18 +1,12 @@
 import { query } from "@/lib/db";
+import { effectiveZoneSql } from "@/lib/assignmentRules";
 import { logAudit } from "@/lib/audit";
 import { isTemporaryAssignment, endAssignments } from "@/lib/contactAssignments";
 
 // A contact's Zone exactly as the Contact Page shows it: its OWN Zone when set, else
 // the Zone of its district (district → Lok Sabha → Zone). Null when it has neither.
 export async function contactEffectiveZoneId(contactId) {
-  const [r] = await query(
-    `SELECT COALESCE(c.zone_id, (
-              SELECT ls.parent_id FROM locations d
-                JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-               WHERE d.id = c.district_id)) AS zone_id
-       FROM contacts c WHERE c.id = ?`,
-    [contactId]
-  );
+  const [r] = await query(`SELECT ${effectiveZoneSql("c")} AS zone_id FROM contacts c WHERE c.id = ?`, [contactId]);
   return r?.zone_id ?? null;
 }
 

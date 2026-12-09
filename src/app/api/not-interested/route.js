@@ -6,6 +6,7 @@ import { query } from "@/lib/db";
 import { buildContactPersonFilter } from "@/lib/contactFilter";
 import { supervisorScopeFilter } from "@/lib/supervisorScope";
 import { ensureNotInterestedColumns, notInterestedRestoredGuard } from "@/lib/contactExtras";
+import { zoneNameSql } from "@/lib/assignmentRules";
 
 // GET /api/not-interested — contacts that match ANY "Not Interested" rule:
 //   1. Switched Off more than 5 times          (feature-detected columns)
@@ -163,7 +164,7 @@ export async function GET(req) {
               c.assigned_to_user_id, c.photo_url,
               u.username AS assigned_caller_name,
               COALESCE(NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
-              COALESCE(cz.name, lz.name) AS zone_name,
+              ${zoneNameSql("c")} AS zone_name,
               COALESCE(cls.name, lls.name) AS lok_sabha_name,
               la.name AS assembly_name,
               ld.name AS district_name,

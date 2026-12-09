@@ -38,24 +38,26 @@ export function parseIds(csv) {
   return [...new Set(String(csv).split(",").map((s) => parseInt(s, 10)).filter((n) => Number.isInteger(n) && n > 0))];
 }
 
-// Constrain contacts to a Zone using the Contact Page's own definition of a
-// contact's Zone (the same COALESCE the Contact List / export shows in its Zone
-// column): the contact's OWN Zone when one is set, otherwise the Zone its district
-// belongs to (district → Lok Sabha → Zone). Reading both from the contacts row at
-// query time means a contact whose Zone is edited on the Contact Page moves to the
-// new Zone's callers immediately. Returns { where, params } (an AND-fragment) or an
-// empty match when no zone is set.
+// A CONTACT'S ZONE — ONE rule for the whole system (Admin Contact List Zone filter + Zone column, Zone Contacts, the
+// Workspace pool, self-assign, designation-wise routing): the contact's OWN Zone; else the Zone of its District; else of
+// its Assembly; else of its Lok Sabha (location tree: assembly → district → Lok Sabha → Zone). Read from the contact row at
+// query time, so an edit moves the contact to the new Zone at once. `alias` "" = the bare `contacts` table.
+export function effectiveZoneSql(alias = "c") {
+  const a = alias || "contacts";
+  return `COALESCE(${a}.zone_id,
+    (SELECT zls.parent_id FROM locations zd JOIN locations zls ON zls.id = zd.parent_id AND zls.type = 'lok_sabha'
+      WHERE zd.id = ${a}.district_id AND zd.type = 'district'),
+    (SELECT zls2.parent_id FROM locations zx JOIN locations zd2 ON zd2.id = zx.parent_id AND zd2.type = 'district'
+       JOIN locations zls2 ON zls2.id = zd2.parent_id AND zls2.type = 'lok_sabha'
+      WHERE zx.id = ${a}.assembly_id AND zx.type = 'assembly'),
+    (SELECT zls3.parent_id FROM locations zls3 WHERE zls3.id = ${a}.lok_sabha_id AND zls3.type = 'lok_sabha'))`;
+}
+
+// Constrain contacts to a Zone (the rule above). Returns { where, params } (an AND-fragment), or no condition when no
+// zone is given.
 export function zoneMatch(zoneId, alias = "c") {
   if (!zoneId) return { where: "", params: [] };
-  const c = alias ? `${alias}.` : "";
-  return {
-    where: ` AND (${c}zone_id = ?
-      OR (${c}zone_id IS NULL AND ${c}district_id IN (
-        SELECT d.id FROM locations d
-          JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-         WHERE d.type = 'district' AND ls.parent_id = ?)))`,
-    params: [zoneId, zoneId],
-  };
+  return { where: ` AND ${effectiveZoneSql(alias)} = ?`, params: [zoneId] };
 }
 
 // Combine several rules into one boolean expression: a contact is "daily" if it
@@ -102,3 +104,7 @@ export function buildRuleMatch(rule, alias = "c") {
 
   return { where, params };
 }
+
+// The NAME of a contact's Zone (the rule above) — the Zone column of the Contact List / exports / contact card, so the
+// Zone shown is always the Zone the filters and Zone Contacts use.
+export const zoneNameSql = (alias = "c") => `(SELECT zn.name FROM locations zn WHERE zn.id = ${effectiveZoneSql(alias)})`;

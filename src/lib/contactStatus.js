@@ -13,7 +13,16 @@
 // src/app/api/workspace/topup/route.js, src/app/api/assignment-rules/route.js
 // — only the dashboard counters and Distribute's own filter had drifted to
 // the looser `assigned_to_user_id IS NULL` (no completion check).
+// One status, or a comma-separated list (any of them — the Zone Contacts checkbox dropdown).
 export function statusWhere(status, alias = "c") {
+  const list = [...new Set(String(status ?? "").split(",").map((x) => x.trim()).filter(Boolean))];
+  if (list.length > 1) {
+    const parts = list.map((x) => statusWhereOne(x, alias)).filter(Boolean);
+    return parts.length ? `(${parts.map((x) => `(${x})`).join(" OR ")})` : null;
+  }
+  return statusWhereOne(list[0], alias);
+}
+function statusWhereOne(status, alias = "c") {
   switch (status) {
     case "pending": return `${alias}.is_completed = 0`;
     case "done": return `${alias}.is_completed = 1`;
