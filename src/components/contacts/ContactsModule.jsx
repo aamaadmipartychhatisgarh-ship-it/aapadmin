@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { Users, Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle, Bus as BusIcon } from "lucide-react";
+import { Users, Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle } from "lucide-react";
 import { shareGenerated, offerFile, responseToFile } from "@/components/pdfShare/fileShare";
 import PageHeader from "@/components/PageHeader";
 import DesignationMultiSelect, { parseDesignationIdList } from "@/components/contacts/DesignationMultiSelect";
@@ -10,7 +10,7 @@ import QualificationField from "@/components/contacts/QualificationField";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import VehicleField from "@/components/contacts/VehicleField";
 import { vehicleLabel } from "@/lib/vehicleOptions";
-import BusToggle, { BusBadge } from "@/components/contacts/BusToggle";
+import BusToggle, { BusBadge, BusImg } from "@/components/contacts/BusToggle";
 import ActionBar from "@/components/ActionBar";
 import FilterMultiSelect from "@/components/FilterMultiSelect";
 import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
@@ -1018,11 +1018,11 @@ export default function ContactsModule({ session, mode }) {
           ["no-photo", "0", "No Photo", Camera, hasPhotoF, setHasPhotoF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts without a photo"],
           ["address", "1", "Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts whose address is available"],
           ["no-address", "0", "No Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts without an address"],
-          ["bus", "1", "Bus", BusIcon, hasBusF, setHasBusF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts marked Bus"],
+          ["bus", "1", "Bus", BusImg, hasBusF, setHasBusF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts marked Bus"],
         ].map(([key, val, label, Icon, cur, setter, onCls, accent, title]) => (
           <label key={key} title={title} className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${cur === val ? onCls : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
             <input type="checkbox" checked={cur === val} onChange={(e) => setter(e.target.checked ? val : "")} data-testid={`filter-${key}`} className={accent} />
-            <Icon size={14} /> {label}
+            <Icon size={key === "bus" ? 20 : 14} /> {label}
           </label>
         ))}
         <select value={zoneId} disabled={cfg.territoryScoped && !!territory?.zone} onChange={(e) => setZoneId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">

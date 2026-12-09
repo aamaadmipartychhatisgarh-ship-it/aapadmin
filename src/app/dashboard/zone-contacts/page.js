@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { UserCheck, Loader2, Search, X, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, MapPin, Camera, Bus } from "lucide-react";
+import { UserCheck, Loader2, Search, X, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, MapPin, Camera } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import Avatar from "@/components/Avatar";
 import PersonDetailModal from "@/components/PersonDetailModal";
 import { usePageGuard } from "@/components/usePageGuard";
 import { isCaller } from "@/lib/permissions";
 import FilterMultiSelect from "@/components/FilterMultiSelect";
-import { BusBadge } from "@/components/contacts/BusToggle";
+import { BusBadge, BusImg } from "@/components/contacts/BusToggle";
 import WingMultiSelect from "@/components/WingMultiSelect";
 import { wingShortLabel } from "@/lib/wingLabel";
 import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
@@ -313,11 +313,11 @@ export default function ZoneContactsPage() {
             ["no-photo", "0", "No Photo", Camera, hasPhotoF, setHasPhotoF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts without a photo"],
             ["address", "1", "Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts whose address is available"],
             ["no-address", "0", "No Address", MapPin, hasAddressF, setHasAddressF, "border-emerald-500 bg-emerald-50 text-emerald-700", "accent-emerald-600", "Only contacts without an address"],
-            ["bus", "1", "Bus", Bus, hasBusF, setHasBusF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts marked Bus"],
+            ["bus", "1", "Bus", BusImg, hasBusF, setHasBusF, "border-amber-500 bg-amber-50 text-amber-700", "accent-amber-600", "Only contacts marked Bus"],
           ].map(([key, val, label, Icon, cur, setter, onCls, accent, title]) => (
             <label key={key} title={title} className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer select-none ${cur === val ? onCls : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
               <input type="checkbox" checked={cur === val} onChange={(e) => setter(e.target.checked ? val : "")} data-testid={`filter-${key}`} className={accent} />
-              <Icon size={14} /> {label}
+              <Icon size={key === "bus" ? 20 : 14} /> {label}
             </label>
           ))}
         </div>
