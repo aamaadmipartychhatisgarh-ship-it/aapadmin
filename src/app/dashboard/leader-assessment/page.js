@@ -1069,6 +1069,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
   const [q, setQ] = useState("");                        // MLA-list search
   const [partyFilter, setPartyFilter] = useState("");    // "" | bjp | inc | other
   const [districtFilter, setDistrictFilter] = useState(""); // "" = all districts
+  const [lokSabhaFilter, setLokSabhaFilter] = useState(""); // "" = all Lok Sabhas (narrows the District list too)
   const [showPhotoAudit, setShowPhotoAudit] = useState(false);
 
   const loadAssemblies = useCallback(async () => {
@@ -1133,16 +1134,23 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
   // SAME searched set, so selecting a party yields exactly the card's count.
   const needle = q.trim().toLowerCase();
   // District filter narrows it too (before the party counts, so the cards count the chosen district).
-  const districtOptions = useMemo(() => {
+  const lokSabhaOptions = useMemo(() => {
     const m = new Map();
-    for (const x of baseMlas) { const d = String(x.district || "").trim(); if (d) m.set(d, (m.get(d) || 0) + 1); }
+    for (const x of baseMlas) { const l = String(x.lok_sabha || "").trim(); if (l) m.set(l, (m.get(l) || 0) + 1); }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count }));
   }, [baseMlas]);
+  const inLokSabha = (m) => !lokSabhaFilter || String(m.lok_sabha || "").trim() === lokSabhaFilter;
+  const districtOptions = useMemo(() => {
+    const m = new Map();
+    for (const x of baseMlas) { if (!inLokSabha(x)) continue; const d = String(x.district || "").trim(); if (d) m.set(d, (m.get(d) || 0) + 1); }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count }));
+  }, [baseMlas, lokSabhaFilter]);   // eslint-disable-line react-hooks/exhaustive-deps
   const searchFiltered = useMemo(() => {
-    let list = districtFilter ? baseMlas.filter((m) => String(m.district || "").trim() === districtFilter) : baseMlas;
+    let list = baseMlas.filter(inLokSabha);
+    if (districtFilter) list = list.filter((m) => String(m.district || "").trim() === districtFilter);
     if (needle) list = list.filter((m) => `${m.name || ""} ${m.assembly_name || ""} ${m.district || ""} ${m.party || ""}`.toLowerCase().includes(needle));
     return list;
-  }, [baseMlas, needle, districtFilter]);
+  }, [baseMlas, needle, districtFilter, lokSabhaFilter]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Party-wise counts — same data + same classifier the list filter uses,
   // ordered highest→lowest (most MLAs first). No hardcoded or separately
@@ -1175,7 +1183,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
       const columns = exportColumnsParam(exportColumns, MLA_COL_KEYS); // null → all
       const r = await fetch("/api/leader-assessment/mlas/export", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows, format, columns, subtitle: `${shown.length} MLA${shown.length === 1 ? "" : "s"}${districtFilter ? ` · ${districtFilter} district` : ""}${partyFilter ? ` · ${partyFilter.toUpperCase()}` : ""} · ${new Date().toLocaleString("en-GB")}` }),
+        body: JSON.stringify({ rows, format, columns, subtitle: `${shown.length} MLA${shown.length === 1 ? "" : "s"}${lokSabhaFilter ? ` · ${lokSabhaFilter} Lok Sabha` : ""}${districtFilter ? ` · ${districtFilter} district` : ""}${partyFilter ? ` · ${partyFilter.toUpperCase()}` : ""} · ${new Date().toLocaleString("en-GB")}` }),
       });
       if (!r.ok) { const d = await r.json().catch(() => ({})); fail?.(d.message || "Export failed."); return; }
       const blob = await r.blob();
@@ -1244,14 +1252,20 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search MLA, assembly, district or party…" className="flex-1 outline-none text-sm bg-transparent" />
                 {q && <button onClick={() => setQ("")} className="text-gray-400 hover:text-gray-600"><X size={15} /></button>}
               </div>
-              {/* District-wise filter of the MLA list (the party cards and exports follow it). */}
+              {/* Lok Sabha-wise and District-wise filters of the MLA list (the party cards and exports follow them). Choosing a
+                  Lok Sabha narrows the District list to its districts. */}
+              <select value={lokSabhaFilter} onChange={(e) => { setLokSabhaFilter(e.target.value); setDistrictFilter(""); }} data-testid="mla-loksabha-filter" aria-label="Lok Sabha"
+                className={`h-10 px-3 rounded-xl border text-sm bg-white max-w-full ${lokSabhaFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
+                <option value="">All Lok Sabhas</option>
+                {lokSabhaOptions.map((d) => <option key={d.name} value={d.name}>{d.name} ({d.count})</option>)}
+              </select>
               <select value={districtFilter} onChange={(e) => setDistrictFilter(e.target.value)} data-testid="mla-district-filter" aria-label="District"
                 className={`h-10 px-3 rounded-xl border text-sm bg-white max-w-full ${districtFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
                 <option value="">All Districts</option>
                 {districtOptions.map((d) => <option key={d.name} value={d.name}>{d.name} ({d.count})</option>)}
               </select>
             </div>
-            {shown.length === 0 ? <div className="text-sm text-gray-400 py-6 text-center">No MLAs match the current filter.{(partyFilter || q || districtFilter) && <button onClick={() => { setPartyFilter(""); setQ(""); setDistrictFilter(""); }} className="ml-1 text-[#164FA3] font-semibold hover:underline">Clear</button>}</div> : (
+            {shown.length === 0 ? <div className="text-sm text-gray-400 py-6 text-center">No MLAs match the current filter.{(partyFilter || q || districtFilter || lokSabhaFilter) && <button onClick={() => { setPartyFilter(""); setQ(""); setDistrictFilter(""); setLokSabhaFilter(""); }} className="ml-1 text-[#164FA3] font-semibold hover:underline">Clear</button>}</div> : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               {/* Fixed share per column so Assembly / District / Party sit evenly spaced (the MLA column no longer swallows the width). */}

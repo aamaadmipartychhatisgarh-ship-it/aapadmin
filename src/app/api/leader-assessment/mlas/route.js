@@ -21,11 +21,13 @@ export async function GET() {
     const rows = await query(
       `SELECT mp.*, a.id AS la_assembly_id,
               ml.name AS assembly_name, COALESCE(dl.name, a.district) AS district,
+              lsl.name AS lok_sabha, lsl.id AS lok_sabha_id,
               ${ASSESSMENT_PARAMS.map((p) => `s.${p.key}`).join(", ")}
          FROM la_mla_profiles mp
          JOIN la_assemblies a ON a.id = mp.assembly_id
          JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
          LEFT JOIN locations dl ON dl.id = ml.parent_id AND dl.type = 'district'
+         LEFT JOIN locations lsl ON lsl.id = dl.parent_id AND lsl.type = 'lok_sabha'
          LEFT JOIN la_mla_assessments s ON s.mla_id = mp.id
         WHERE mp.name IS NOT NULL AND TRIM(mp.name) <> ''
         ORDER BY ml.name ASC`
@@ -38,6 +40,8 @@ export async function GET() {
         assembly_id: r.assembly_id,
         assembly_name: r.assembly_name || null,
         district: r.district || null,
+        lok_sabha: r.lok_sabha || null,          // the assembly's Lok Sabha (assembly → district → Lok Sabha) — MLA list filter
+        lok_sabha_id: r.lok_sabha_id || null,
         photo_url: r.photo_url,
         name: r.name,
         phone: r.phone,
