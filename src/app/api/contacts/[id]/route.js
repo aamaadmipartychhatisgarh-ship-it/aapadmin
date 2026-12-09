@@ -131,8 +131,9 @@ export async function PUT(req, { params }) {
       // completion state, and never delete it. A caller may UPDATE the Address but
       // cannot REMOVE it (see the address guard below). resolveActingUserId keeps
       // Super-Admin "view as caller" working.
+      // …and, from Zone Contacts, any contact of their CURRENT Zone (Permanent Callers; re-read every request).
       const { userId } = await resolveActingUserId(session);
-      const mine = await callerOwnsContact(id, userId);
+      const mine = (await callerOwnsContact(id, userId)) || (await callerCanReadContact(session, Number(id), userId));
       if (!mine) {
         return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
       }

@@ -31,6 +31,8 @@ export default function PersonDetailModal({
   // Photo only (the "+" on the photo): Upload / Take Photo / Replace, without editing the other details. Callers get it on
   // Zone Contacts; canRemovePhoto=false hides "Remove Photo" (only Admin / Supervisor may remove — also enforced server-side).
   canEditPhoto = null, canRemovePhoto = true,
+  // canAssign=false (callers on Zone Contacts): the Edit form has no Assigned Caller field and never sends an assignee.
+  canAssign = true,
   contactUrl, photoUrl, users = [], designations = [], onSaved,
 }) {
   return (
@@ -40,7 +42,7 @@ export default function PersonDetailModal({
           ? <ContactBody
               initial={data} onClose={onClose}
               canEdit={canEdit} canEditGeo={canEditGeo} canEditStatus={canEditStatus}
-              canEditPhoto={canEditPhoto == null ? canEdit : canEditPhoto} canRemovePhoto={canRemovePhoto}
+              canEditPhoto={canEditPhoto == null ? canEdit : canEditPhoto} canRemovePhoto={canRemovePhoto} canAssign={canAssign}
               contactUrl={contactUrl} photoUrl={photoUrl} users={users} designations={designations} onSaved={onSaved}
             />
           : <UserBody u={data} onClose={onClose} />}
@@ -99,7 +101,7 @@ function PhotoHeader({ contact, canEdit, canEditPhoto, canRemovePhoto, persistPh
   );
 }
 
-function ContactBody({ initial, onClose, canEdit, canEditGeo, canEditStatus, canEditPhoto, canRemovePhoto, contactUrl, photoUrl = (id) => `/api/contacts/${id}/photo`, users, designations, onSaved }) {
+function ContactBody({ initial, onClose, canEdit, canEditGeo, canEditStatus, canEditPhoto, canRemovePhoto, canAssign = true, contactUrl, photoUrl = (id) => `/api/contacts/${id}/photo`, users, designations, onSaved }) {
   // Local copy so photo/field edits reflect instantly in this modal.
   const [contact, setContact] = useState(initial);
   const [editing, setEditing] = useState(false);
@@ -146,7 +148,7 @@ function ContactBody({ initial, onClose, canEdit, canEditGeo, canEditStatus, can
       {editing
         ? <ContactEditForm
             contact={contact} canEditGeo={canEditGeo} canEditStatus={canEditStatus}
-            contactUrl={contactUrl} users={users} designations={designations}
+            contactUrl={contactUrl} users={users} designations={designations} canAssign={canAssign}
             onCancel={() => setEditing(false)} onSaved={handleSaved}
           />
         : <ContactView contact={contact} />}
@@ -217,7 +219,7 @@ const emptyForm = (c, canEditGeo) => ({
   } : {}),
 });
 
-function ContactEditForm({ contact, canEditGeo, canEditStatus, contactUrl, users, designations, onCancel, onSaved }) {
+function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true, contactUrl, users, designations, onCancel, onSaved }) {
   const [form, setForm] = useState(() => emptyForm(contact, canEditGeo));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -298,7 +300,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, contactUrl, users
       remarks: form.remarks,
       // The Remark this form was opened with: the server writes it only if it was really edited (and not changed by someone else meanwhile).
       remarks_prev: contact.remarks || "",
-      assigned_to_user_id: form.assigned_to_user_id || null,
+      ...(canAssign ? { assigned_to_user_id: form.assigned_to_user_id || null } : {}),
       ...(canEditStatus ? { is_completed: form.is_completed ? 1 : 0 } : {}),
       ...(canEditGeo ? {
         zone_id: form.zone_id || null,
@@ -424,6 +426,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, contactUrl, users
             <Field label="Block"><select className={inp} value="_" disabled><option value="_">{contact?.ward_name || "—"}</option></select></Field>
           </>
         )}
+        {canAssign && (
         <Field label={Number(contact?.member_contact) === 0 ? "Assigned Caller (Zone's Permanent Caller — automatic)" : "Assigned Caller"}>
           {/* A post (non-Member) contact is managed by its Zone's Permanent Caller — read-only here. */}
           <select className={inp} value={form.assigned_to_user_id} onChange={(e) => setForm({ ...form, assigned_to_user_id: e.target.value })}
@@ -432,6 +435,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, contactUrl, users
             {users.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
           </select>
         </Field>
+        )}
         {canEditStatus && (
           <Field label="Status">
             <select className={inp} value={form.is_completed} onChange={(e) => setForm({ ...form, is_completed: Number(e.target.value) })}>

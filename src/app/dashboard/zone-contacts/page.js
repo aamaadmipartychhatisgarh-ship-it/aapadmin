@@ -445,8 +445,10 @@ export default function ZoneContactsPage() {
       </div>
 
       {/* Callers may add / replace a contact's photo here ("+" on the photo); removing a photo stays with Admin / Supervisor. */}
-      {viewing && <PersonDetailModal type="contact" data={viewing} onClose={() => setViewing(null)} canEditPhoto canRemovePhoto={false}
-        onSaved={(u) => setRows((rs) => rs.map((r) => (r.id === u.id ? { ...r, photo_url: u.photo_url } : r)))} />}
+      {/* …and Edit the contact's details (name, phone, address, designation…); assignment / status stay with Admin. */}
+      {viewing && <PersonDetailModal type="contact" data={viewing} onClose={() => setViewing(null)} canEdit canEditPhoto canRemovePhoto={false} canAssign={false}
+        contactUrl={(id) => `/api/contacts/${id}`} designations={designations}
+        onSaved={(u) => { setRows((rs) => rs.map((r) => (r.id === u.id ? { ...r, ...u } : r))); load(); }} />}
     </div>
   );
 }
