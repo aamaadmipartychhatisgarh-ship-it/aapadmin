@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 
 export const dynamic = "force-dynamic";
@@ -15,10 +16,11 @@ const countOrThrow = (v, label) => {
 // PUT /api/leader-assessment/candidates/[cid]/elections/[eid] — edit one election
 // record in place (no new row, so editing never duplicates).
 export async function PUT(req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { cid, eid } = await params;
+    { const deny = await laDeny(zone, "candidate", cid); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(cid)) || !/^\d+$/.test(String(eid))) return NextResponse.json({ message: "Invalid id." }, { status: 400 });
     const [row] = await query("SELECT id FROM la_candidate_elections WHERE id = ? AND candidate_id = ?", [eid, cid]);
     if (!row) return NextResponse.json({ message: "Election record not found." }, { status: 404 });
@@ -45,10 +47,11 @@ export async function PUT(req, { params }) {
 // DELETE /api/leader-assessment/candidates/[cid]/elections/[eid] — remove one
 // election record (scoped to the candidate so it can't delete another's data).
 export async function DELETE(_req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { cid, eid } = await params;
+    { const deny = await laDeny(zone, "candidate", cid); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(cid)) || !/^\d+$/.test(String(eid))) return NextResponse.json({ message: "Invalid id." }, { status: 400 });
     const res = await query("DELETE FROM la_candidate_elections WHERE id = ? AND candidate_id = ?", [eid, cid]);
     if (!res.affectedRows) return NextResponse.json({ message: "Election record not found." }, { status: 404 });

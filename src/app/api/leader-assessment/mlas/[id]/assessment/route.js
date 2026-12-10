@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, normalizeScore, assessmentTotal, assessmentComplete } from "@/lib/leaderAssessment";
 
@@ -11,10 +12,11 @@ export const dynamic = "force-dynamic";
 // it is always recomputed. Updates the existing row in place (no duplicates),
 // and touches only this MLA's assessment.
 export async function PUT(req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "mla", id); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid MLA id." }, { status: 400 });
     // A valid MLA id implies a valid assembly (FK); confirm both here so an
     // assessment can never attach to a missing MLA/assembly.

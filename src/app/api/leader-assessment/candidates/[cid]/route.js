@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 
 export const dynamic = "force-dynamic";
@@ -13,10 +14,11 @@ const numOrNull = (v) => (v === "" || v == null || isNaN(Number(v)) ? null : Num
 // be changed (assembly_id, chosen from Master Data); moving to another assembly
 // re-checks the 3-per-assembly cap so a reassignment can't overfill it.
 export async function PUT(req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { cid } = await params;
+    { const deny = await laDeny(zone, "candidate", cid); if (deny) return deny; }   // Zone callers: own Zone only
     const d = await req.json().catch(() => ({}));
     const name = strOrNull(d.name);
     if (!name) return NextResponse.json({ message: "Candidate name is required." }, { status: 400 });
@@ -27,6 +29,7 @@ export async function PUT(req, { params }) {
     // Optional reassignment to a different (master-linked) assembly.
     const newAsmId = numOrNull(d.assembly_id);
     if (newAsmId != null && Number(cur.assembly_id) !== newAsmId) {
+      if (!laInZone(zone, newAsmId)) return NextResponse.json({ message: "You can only move a candidate to an assembly of your own Zone." }, { status: 403 });
       const [asm] = await query("SELECT id FROM la_assemblies WHERE id = ?", [newAsmId]);
       if (!asm) return NextResponse.json({ message: "Assembly not found." }, { status: 404 });
       const [{ n }] = await query("SELECT COUNT(*) AS n FROM la_aap_candidates WHERE assembly_id = ?", [newAsmId]);
@@ -54,10 +57,11 @@ export async function PUT(req, { params }) {
 // DELETE /api/leader-assessment/candidates/[cid] — remove a candidate (its
 // assessment cascades away).
 export async function DELETE(_req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { cid } = await params;
+    { const deny = await laDeny(zone, "candidate", cid); if (deny) return deny; }   // Zone callers: own Zone only
     const res = await query("DELETE FROM la_aap_candidates WHERE id = ?", [cid]);
     if (!res.affectedRows) return NextResponse.json({ message: "Candidate not found." }, { status: 404 });
     return NextResponse.json({ ok: true }, { headers: noStore });

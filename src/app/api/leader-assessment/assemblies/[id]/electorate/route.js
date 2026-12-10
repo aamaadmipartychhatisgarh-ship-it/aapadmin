@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { assemblyElectorate } from "@/lib/leaderAssessment";
 
@@ -13,10 +14,11 @@ export const dynamic = "force-dynamic";
 // dummy, never computed from unrelated frontend state. This endpoint is the
 // single reliable source the Election History UI reads for these three metrics.
 export async function GET(_req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
     const [asm] = await query(
       "SELECT id, name, district, district_id, location_id, total_voters FROM la_assemblies WHERE id = ?",
       [id]

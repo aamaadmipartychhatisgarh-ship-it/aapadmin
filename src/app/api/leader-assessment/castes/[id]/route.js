@@ -40,7 +40,7 @@ export async function GET(_req, { params }) {
 //     social-profile rows keep their caste_id + name and stay valid; the caste
 //     simply stops appearing for new selections. Reactivating brings it back.
 export async function PUT(req, { params }) {
-  const { session, error } = await guard({ allowPageKeys: ["caste_master"] });
+  const { session, error } = await guard({ allowPageKeys: ["caste_master"], masterWrite: true });
   if (error) return error;
   try {
     const { id } = await params;
@@ -117,7 +117,7 @@ export async function PUT(req, { params }) {
 // deleting never corrupts past records. Deactivate instead if you only want to
 // hide it from new selections.
 export async function DELETE(req, { params }) {
-  const { session, error } = await guard();
+  const { session, error } = await guard({ masterWrite: true });
   if (error) return error;
   try {
     const { id } = await params;

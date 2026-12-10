@@ -9,7 +9,7 @@ import { rfaStatusFilterClause } from "@/lib/rfa";
 import { sourceFilterClause, sourceSearchOr } from "@/lib/contactSource";
 import { getServerSession } from "next-auth/next";
 import { authOptions, isSupervisor } from "@/lib/auth";
-import { scopeFilterSync } from "@/lib/permissions";
+import { scopeFilterSync, normalizeRole, ROLES } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { addedDateClause } from "@/lib/contactDateFilter";
@@ -40,7 +40,10 @@ export async function GET(req) {
     // their current Zone exactly like the Zone Contacts list.
     const canManage = await pageAllowed(session, "contacts", session && isSupervisor(session));
     const callerZone = canManage ? null : await callerZoneAccess(session);
-    if (!canManage && !callerZone) {
+    // Any Caller may select-all THEIR OWN assignments (Remove Assignment) — no Zone or Wing needed for that.
+    const selfOnly = !canManage && !!session?.user?.id && normalizeRole(session.user.role) === ROLES.CALLER
+      && String(new URL(req.url).searchParams.get("assigned_to") || "").trim() === String(session.user.id);
+    if (!canManage && !callerZone && !selfOnly) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 
@@ -111,7 +114,7 @@ export async function GET(req) {
     }
     // A caller selecting THEIR OWN assignments ("Select all assigned to me") gets every contact assigned to them — also ones
     // outside their current Zone list — so all of them can be removed at once. Any other caller selection stays in the Zone.
-    const ownOnly = callerZone && String(assigned_to || "").trim() === String(session.user.id);
+    const ownOnly = selfOnly;
     const scope = ownOnly ? { where: "", params: [] } : callerZone ? zoneContactClause(callerZone.zoneId, "c") : scopeFilterSync(session.user, "c");
     where += " " + scope.where;
     params.push(...scope.params);

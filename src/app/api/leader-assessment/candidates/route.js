@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, assessmentTotal, assessmentComplete } from "@/lib/leaderAssessment";
 
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 // live assessment score/status — nothing here is computed from unrelated frontend
 // data, and the assembly association comes straight from Master Data.
 export async function GET(req) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { searchParams } = new URL(req.url);
@@ -37,7 +38,7 @@ export async function GET(req) {
          ORDER BY a.name ASC, c.name ASC`,
       params
     );
-    const candidates = rows.map((r) => {
+    const candidates = laKeep(zone, rows, "assembly_id").map((r) => {   // Zone callers: their Zone only
       // Preserve every individual parameter score (Candidate -> Assessment
       // Records -> 10 Scores); the total is always recomputed from them, never
       // stored on its own.

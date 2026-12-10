@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 
 export const dynamic = "force-dynamic";
@@ -11,10 +12,11 @@ const dateOrNull = (v) => { const s = String(v ?? "").trim(); return s ? s.slice
 // POST /api/leader-assessment/assemblies/[id]/candidates — add an AAP candidate.
 // Capped at 3 active candidates per assembly (for the comparison dashboard).
 export async function POST(req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
     const [asm] = await query("SELECT id FROM la_assemblies WHERE id = ?", [id]);
     if (!asm) return NextResponse.json({ message: "Assembly not found." }, { status: 404 });
     const [{ n }] = await query("SELECT COUNT(*) AS n FROM la_aap_candidates WHERE assembly_id = ?", [id]);

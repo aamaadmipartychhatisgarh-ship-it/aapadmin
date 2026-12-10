@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { normalizePercentage, normalizeCasteName } from "@/lib/leaderAssessment";
 
@@ -13,11 +14,12 @@ export const dynamic = "force-dynamic";
 // even if the caste is later renamed or deactivated. Percentages are validated
 // server-side (numeric, 0–100). Duplicate castes within one assembly are rejected.
 export async function PUT(req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   let conn;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid assembly id." }, { status: 400 });
     const [asm] = await query("SELECT id FROM la_assemblies WHERE id = ?", [id]);
     if (!asm) return NextResponse.json({ message: "Assembly not found." }, { status: 404 });

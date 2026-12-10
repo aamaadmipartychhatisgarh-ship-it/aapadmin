@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, assessmentTotal, assemblyComplete, syncAssemblies } from "@/lib/leaderAssessment";
 
@@ -8,7 +9,9 @@ export const dynamic = "force-dynamic";
 // GET /api/leader-assessment/overview — module dashboard stats. All derived from
 // the DB; empty module → clean zeros (not fake data).
 export async function GET() {
-  const { error } = await guard();
+  const { error, zone } = await guard();
+  // Zone callers: every card, ranking and score below counts ONLY their Zone's assemblies.
+  const Z = (col) => laSql(zone, col);
   if (error) return error;
   try {
     // Refresh the mirror so a just-added/edited/removed master assembly is
@@ -19,7 +22,7 @@ export async function GET() {
     // never hardcoded — so it always equals the real number (90 today, whatever
     // it becomes tomorrow) and tracks Master Data automatically.
     const totRows = await query("SELECT COUNT(*) AS n FROM locations WHERE type = 'assembly'");
-    const a = { total: Number(totRows[0]?.n || 0) };
+    const a = { total: zone ? zone.laIds.size : Number(totRows[0]?.n || 0) };
 
     // Completion rules — each card has its OWN exact definition; they are never
     // mixed. All computed from live DB records, never counting empty/placeholder
@@ -48,7 +51,7 @@ export async function GET() {
          FROM la_mla_profiles mp
          JOIN la_assemblies a ON a.id = mp.assembly_id
          JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
-        WHERE ${MLA_COMPLETE}`
+        WHERE ${MLA_COMPLETE}${Z("a.id")}`
     ).then((r) => [r]);
 
     // CARD 3 — With Candidates Data: assemblies where ALL THREE candidates are
@@ -57,7 +60,7 @@ export async function GET() {
       `SELECT COUNT(*) AS n FROM (
          SELECT c.assembly_id
            FROM la_aap_candidates c
-          WHERE ${CAND_COMPLETE}
+          WHERE ${CAND_COMPLETE}${Z("c.assembly_id")}
           GROUP BY c.assembly_id
          HAVING COUNT(*) >= 3
        ) t`
@@ -66,7 +69,7 @@ export async function GET() {
     // CARD 4 — Total Candidates: valid (complete-named) candidate records only —
     // no empty/placeholder rows.
     const [[tc]] = await query(
-      `SELECT COUNT(*) AS n FROM la_aap_candidates c WHERE ${CAND_COMPLETE}`
+      `SELECT COUNT(*) AS n FROM la_aap_candidates c WHERE ${CAND_COMPLETE}${Z("c.assembly_id")}`
     ).then((r) => [r]);
 
     // CARD 5 — Assessment Done: candidates whose full 10-parameter assessment is
@@ -76,7 +79,7 @@ export async function GET() {
       `SELECT COUNT(*) AS n
          FROM la_candidate_assessments s
          JOIN la_aap_candidates c ON c.id = s.candidate_id
-        WHERE ${CAND_COMPLETE} AND ${ALL_PARAMS}`
+        WHERE ${CAND_COMPLETE} AND ${ALL_PARAMS}${Z("c.assembly_id")}`
     ).then((r) => [r]);
 
     // CARD 1 — Total Completed Assemblies. Computed with the EXACT SAME
@@ -90,7 +93,8 @@ export async function GET() {
          FROM la_assemblies a
          JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
          JOIN la_aap_candidates c ON c.assembly_id = a.id
-         LEFT JOIN la_candidate_assessments s ON s.candidate_id = c.id`
+         LEFT JOIN la_candidate_assessments s ON s.candidate_id = c.id
+        WHERE 1 = 1${Z("a.id")}`
     );
     const candScoresByAsm = new Map();
     for (const r of compRows) {
@@ -108,7 +112,8 @@ export async function GET() {
       `SELECT c.id, c.name, c.assembly_id, asm.name AS assembly_name, ${ASSESSMENT_PARAMS.map((p) => `s.${p.key}`).join(", ")}
          FROM la_candidate_assessments s
          JOIN la_aap_candidates c ON c.id = s.candidate_id
-         JOIN la_assemblies asm ON asm.id = c.assembly_id`
+         JOIN la_assemblies asm ON asm.id = c.assembly_id
+        WHERE 1 = 1${Z("c.assembly_id")}`
     );
     const scored = rows.map((r) => ({ id: r.id, name: r.name, assembly_id: r.assembly_id, assembly_name: r.assembly_name, total: assessmentTotal(r) }));
     const avg = scored.length ? Math.round((scored.reduce((s, r) => s + r.total, 0) / scored.length) * 10) / 10 : 0;
@@ -136,7 +141,8 @@ export async function GET() {
     const mlaScoreRows = await query(
       `SELECT mp.assembly_id, ${ASSESSMENT_PARAMS.map((p) => `s.${p.key}`).join(", ")}
          FROM la_mla_profiles mp
-         JOIN la_mla_assessments s ON s.mla_id = mp.id`
+         JOIN la_mla_assessments s ON s.mla_id = mp.id
+        WHERE 1 = 1${Z("mp.assembly_id")}`
     );
     const mlaScoreByAsm = new Map();
     for (const r of mlaScoreRows) mlaScoreByAsm.set(r.assembly_id, assessmentTotal(r));
@@ -147,7 +153,8 @@ export async function GET() {
          FROM la_assemblies a
          JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
          LEFT JOIN locations dl ON dl.id = ml.parent_id AND dl.type = 'district'
-         LEFT JOIN la_mla_profiles mp ON mp.assembly_id = a.id`
+         LEFT JOIN la_mla_profiles mp ON mp.assembly_id = a.id
+        WHERE 1 = 1${Z("a.id")}`
     );
     const topAssemblies = asmMeta
       .map((m) => {

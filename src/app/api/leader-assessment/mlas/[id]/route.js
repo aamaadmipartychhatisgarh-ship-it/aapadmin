@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 
 export const dynamic = "force-dynamic";
@@ -11,10 +12,11 @@ export const dynamic = "force-dynamic";
 // candidate. A missing id → 404 (nothing deleted), so a stale/duplicate click
 // can't affect another record.
 export async function DELETE(_req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "mla", id); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid MLA id." }, { status: 400 });
     let res;
     try {

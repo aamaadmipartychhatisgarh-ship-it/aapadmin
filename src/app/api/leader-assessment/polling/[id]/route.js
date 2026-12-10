@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { pollingForAssembly, normalizePollingCount } from "@/lib/leaderAssessment";
 import { logMasterDataChange } from "@/lib/audit";
@@ -27,10 +28,11 @@ async function loadAssembly(id) {
 // live-counted booths/stations from the master tree (auto_*). has_data:false when
 // nothing is stored yet (UI shows "No polling data available").
 export async function GET(_req, { params }) {
-  const { error } = await guard({ allowPageKeys: ["polling_master"] });
+  const { error, zone } = await guard({ allowPageKeys: ["polling_master"] });
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid assembly id." }, { status: 400 });
     const assembly = await loadAssembly(id);
     if (!assembly) return NextResponse.json({ message: "Assembly not found." }, { status: 404 });
@@ -48,10 +50,11 @@ export async function GET(_req, { params }) {
 //   • Male + Female must not exceed Total Voters (when the relevant values exist).
 //   • UNIQUE assembly_id → exactly one record per assembly (no duplicates).
 export async function PUT(req, { params }) {
-  const { session, error } = await guard({ allowPageKeys: ["polling_master"] });
+  const { session, error, zone } = await guard({ allowPageKeys: ["polling_master"] });
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid assembly id." }, { status: 400 });
     const assembly = await loadAssembly(id);
     if (!assembly) return NextResponse.json({ message: "Assembly not found." }, { status: 404 });

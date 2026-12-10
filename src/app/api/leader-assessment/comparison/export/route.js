@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
 // uses (§14), then, if `ids` is present, restricts to exactly those selected
 // assemblies. Excel gets every column; PDF is a clean multi-page table.
 export async function GET(req) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     await syncAssemblies();
@@ -38,6 +38,7 @@ export async function GET(req) {
       party: searchParams.get("party"),
       category: searchParams.get("category"),
     };
+    if (zone) filters.zone_id = String(zone.zoneId);   // Zone callers: always their own Zone
     let rows = await fetchComparisonDataset(filters);
 
     // Optional explicit selection (assembly ids) — export only those rows.

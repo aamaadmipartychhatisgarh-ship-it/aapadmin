@@ -410,6 +410,12 @@ export default function ZoneContactsPage() {
             {selectingAllMine ? "Selecting…" : "Select all assigned to me (all pages)"}
           </button>
           {pickedMine.size > 0 && <button type="button" onClick={() => setPickedMine(new Set())} className="text-xs text-gray-500 hover:underline" data-testid="zc-mine-clear">Clear</button>}
+          {selectedCount > 0 && (
+            <button type="button" onClick={() => { setPicked(new Set()); setPickedMine(new Set()); }} data-testid="zc-deselect-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 text-gray-700 bg-white hover:bg-gray-50">
+              Deselect All ({selectedCount})
+            </button>
+          )}
         </div>
       )}
       {zone?.zone_id && (

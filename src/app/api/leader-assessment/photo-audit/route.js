@@ -93,7 +93,7 @@ async function classify(refs) {
 }
 
 export async function GET() {
-  const { error } = await guard();
+  const { error } = await guard({ masterWrite: true });
   if (error) return error;
   try {
     const refs = await collectRefs();
@@ -126,7 +126,7 @@ export async function GET() {
 }
 
 export async function POST(req) {
-  const { error } = await guard();
+  const { error } = await guard({ masterWrite: true });
   if (error) return error;
   try {
     const body = await req.json().catch(() => ({}));

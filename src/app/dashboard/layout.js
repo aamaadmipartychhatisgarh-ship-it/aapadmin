@@ -516,6 +516,14 @@ export default function DashboardLayout({ children }) {
   if (!previewing && canonical === ROLES.CALLER && Array.isArray(allowedPageKeys) && !allowedPageKeys.includes("voter_registration")) {
     navItems = navItems.filter((i) => !String(i.href).startsWith("/dashboard/admin/voter-registration"));
   }
+  // A Permanent Caller with an assigned Zone holds Leader Assessment (incl. the Polling Station Area), limited to their Zone
+  // by the APIs (lib/laZone) — add its nav item for them (a page-restricted user gets it from the Page Access list below).
+  if (!previewing && canonical === ROLES.CALLER && Array.isArray(allowedPageKeys) && allowedPageKeys.includes("leader_assessment")
+    && !navItems.some((i) => String(i.href).startsWith("/dashboard/leader-assessment"))) {
+    const at = navItems.findIndex((i) => i.href === "/dashboard/profile");
+    const item = { name: "Leader Assessment", href: "/dashboard/leader-assessment", icon: Gauge };
+    navItems = at >= 0 ? [...navItems.slice(0, at), item, ...navItems.slice(at)] : [...navItems, item];
+  }
 
   // Page Access OVERRIDE — a page-restricted user (one the Super Admin has
   // assigned specific pages to) gets a sidebar of EXACTLY those pages, nothing

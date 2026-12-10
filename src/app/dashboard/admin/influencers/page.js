@@ -12,7 +12,7 @@ import * as XLSX from "xlsx";
 import { ImportModal } from "@/components/contacts/ContactsModule";
 import { DUPLICATE_PHONE_MESSAGE } from "@/lib/influencerMessages";
 import { INFLUENCER_IMPORT_FIELDS, mapInfluencerHeaders, validInfluencerPhone, influencerPhoneKey, isoDateOrNull } from "@/lib/influencerColumns";
-import { normalizeRole, ROLES, isAdmin } from "@/lib/permissions";
+import { normalizeRole, ROLES } from "@/lib/permissions";
 import { usePageAccess } from "@/components/usePageAccess";
 import PartySelect, { usePartyMaster, PartyLogo } from "@/components/PartySelect";
 import { RatingScale, RatingBadge } from "@/components/KaryakartaRating";
@@ -92,7 +92,6 @@ export default function InfluencersPage() {
   // Super Admin is a synchronous fast-path so their view never waits on /my-pages.
   const { has, loading: pagesLoading } = usePageAccess();
   const canAccess = isSuper || has("influencers");
-  const canManageManagers = !!session && isAdmin(session) && (isSuper || has("influencers"));
   // Party master → resolve each row's party logo live (a logo change in Party
   // Master is reflected here immediately).
   const { byName: partyByName } = usePartyMaster();
@@ -127,6 +126,9 @@ export default function InfluencersPage() {
   const [stats, setStats] = useState(null); // { totals, assemblies } — live dashboard
   // An Influencer Manager without the Influencers page itself: limited to their allocated Vidhan Sabhas (server-enforced).
   const limited = !!(stats?.scope && stats.scope.all === false);
+  // Every user who holds the Influencers page (full scope) gets the complete Admin view — including the Manager column and
+  // "Create Influencer Manager". Only an Influencer Manager limited to their own Vidhan Sabhas does not (the API checks it too).
+  const canManageManagers = !!session && (isSuper || (has("influencers") && stats?.scope?.all === true));
   // Assembly-wise table grouped Lok Sabha → District → Assembly (Lok Sabha by its master order, then name; District A–Z;
   // assemblies by influencer count, highest first). Assemblies whose District has no Lok Sabha are kept, last.
   const asmGroups = useMemo(() => {

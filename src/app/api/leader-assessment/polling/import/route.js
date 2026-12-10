@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { getPool } from "@/lib/db";
+import { laInZone } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { syncAssemblies } from "@/lib/leaderAssessment";
 import { parseAndValidatePolling } from "@/lib/pollingImport";
@@ -24,7 +25,7 @@ export const dynamic = "force-dynamic";
 const CHUNK = 200;
 
 export async function POST(req) {
-  const { error } = await guard({ allowPageKeys: ["polling_master"] });
+  const { error, zone } = await guard({ allowPageKeys: ["polling_master"] });
   if (error) return error;
 
   try {
@@ -56,7 +57,18 @@ export async function POST(req) {
     const parsed = await parseAndValidatePolling(rows);
     if (parsed.error) return NextResponse.json({ message: parsed.error }, { status: 400 });
 
-    const { validRows, rowErrors, unmatchedAssemblies, summary } = parsed;
+    let { validRows, rowErrors, unmatchedAssemblies, summary } = parsed;
+    // Zone callers import ONLY their own Zone's assemblies: other Zones' rows are reported as errors, never written.
+    if (zone) {
+      const outside = validRows.filter((r) => !laInZone(zone, r.assembly_id));
+      if (outside.length) {
+        validRows = validRows.filter((r) => laInZone(zone, r.assembly_id));
+        rowErrors = [...rowErrors, ...outside.map((r) => ({ row: r.row ?? r.row_no ?? null, assembly: r.assembly_name || r.assembly || "", reasons: ["This assembly is not in your Zone"], severity: "error" }))];
+        const outAdd = outside.filter((r) => !r.isUpdate).length;
+        summary = { ...summary, invalid: (summary.invalid || 0) + outside.length,
+          to_add: Math.max(0, (summary.to_add || 0) - outAdd), to_update: Math.max(0, (summary.to_update || 0) - (outside.length - outAdd)) };
+      }
+    }
 
     const respond = (added, updated) => ({
       total_rows: summary.total_rows,

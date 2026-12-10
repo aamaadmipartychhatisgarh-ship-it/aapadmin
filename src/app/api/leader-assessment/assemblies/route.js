@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laKeep } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { assessmentTotal, assemblyComplete, syncAssemblies } from "@/lib/leaderAssessment";
 import { workersByDistrict } from "@/lib/workerCounts";
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 // name/district come from master, and the mirror is refreshed on each request so
 // additions/edits/removals in master show up immediately.
 export async function GET(req) {
-  const { session, error } = await guard();
+  const { session, error, zone } = await guard();
   if (error) return error;
   try {
     await syncAssemblies();
@@ -31,7 +32,7 @@ export async function GET(req) {
     // assembly no longer exists (or was never linked) is excluded automatically,
     // so the list can never show a stale/duplicate/non-master assembly. The
     // authoritative name + parent district are read straight from master.
-    const rows = await query(
+    let rows = await query(
       `SELECT a.*, ml.name AS master_name, dl.name AS master_district, dl.id AS master_district_id,
               ll.id AS master_lok_sabha_id, ll.name AS master_lok_sabha, ll.sort_order AS master_lok_sabha_sort,
               im.id AS influencer_manager_id,
@@ -54,6 +55,7 @@ export async function GET(req) {
       params
     );
     // Compute each assembly's top candidate + score without an N+1 storm.
+    rows = laKeep(zone, rows, "id");   // Zone callers: only their Zone's assemblies
     const ids = rows.map((r) => r.id);
     let cands = [];
     if (ids.length) {

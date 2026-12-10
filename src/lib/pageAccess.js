@@ -306,6 +306,15 @@ export async function isPageRestricted(session, { strict = false } = {}) {
 // when Page Access manages their pages (the page is not offered in Page Access); a caller without a
 // Zone does not hold it, whatever their role baseline says. Every other role is untouched.
 export const REGISTRATION_PAGE_KEY = "voter_registration";
+// LEADER ASSESSMENT (with its tabs and the Polling Station Area inside it) for CALLERS — the same rule: every PERMANENT
+// Caller with an assigned Zone holds it, whatever Page Access says; the data is limited to their Zone by the API
+// (lib/laZone). A Temporary Caller or a caller with no Zone does not hold it through this rule.
+export const ZONE_CALLER_PAGE_KEYS = new Set(["leader_assessment", "la_mla_profile", "la_aap_candidates", "la_comparison", "la_polling_area"]);
+async function callerHasLaZone(userId) {
+  if (!(await callerHasRegistrationZone(userId))) return false;
+  const { isTemporaryCaller } = await import("@/lib/callerType");
+  return !(await isTemporaryCaller(userId));
+}
 export async function callerHasRegistrationZone(userId) {
   if (!userId) return false;
   const [u] = await query("SELECT scope_zone_id FROM users WHERE id = ?", [userId]);
@@ -332,6 +341,7 @@ export async function getEffectivePageKeys(userId, role, { strict = false } = {}
     keys = new Set(keys);
     keys.delete(REGISTRATION_PAGE_KEY);
     if (await callerHasRegistrationZone(userId)) keys.add(REGISTRATION_PAGE_KEY);
+    if (await callerHasLaZone(userId)) for (const k of ZONE_CALLER_PAGE_KEYS) keys.add(k);
   }
   // An Influencer Manager sees the Influencers page (limited to their allocated assemblies by the API).
   if (!keys.has("influencers") && (await isInfluencerManager(userId))) {
@@ -356,6 +366,7 @@ export async function userHoldsPageKey(session, pageKey) {
   const role = roleOf(session);
   if (isSuper(role)) return true;
   if (pageKey === REGISTRATION_PAGE_KEY && normalizeRole(role) === ROLES.CALLER) return callerHasRegistrationZone(session.user.id);
+  if (ZONE_CALLER_PAGE_KEYS.has(pageKey) && normalizeRole(role) === ROLES.CALLER && (await callerHasLaZone(session.user.id))) return true;
   if (await isUserManaged(session.user.id)) {
     return grantSetAllows(await getUserGrantKeys(session.user.id), pageKey); // managed → grants
   }
@@ -382,6 +393,7 @@ export async function pageAllowed(session, pageKey, roleOk) {
   const role = roleOf(session);
   if (isSuper(role)) return true;
   if (pageKey === REGISTRATION_PAGE_KEY && normalizeRole(role) === ROLES.CALLER) return callerHasRegistrationZone(session.user.id);
+  if (ZONE_CALLER_PAGE_KEYS.has(pageKey) && normalizeRole(role) === ROLES.CALLER && (await callerHasLaZone(session.user.id))) return true;
   if (await isUserManaged(session.user.id)) {
     return isValidPageKey(pageKey) && grantSetAllows(await getUserGrantKeys(session.user.id), pageKey);
   }

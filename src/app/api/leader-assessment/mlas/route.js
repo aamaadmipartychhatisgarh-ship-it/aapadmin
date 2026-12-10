@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, assessmentTotal, assessmentComplete, ageFromDob, syncAssemblies } from "@/lib/leaderAssessment";
 
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 // existing master assemblies appear; la_mla_profiles is unique per assembly, so
 // there are never duplicate MLA rows.
 export async function GET() {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     await syncAssemblies();
@@ -32,7 +33,7 @@ export async function GET() {
         WHERE mp.name IS NOT NULL AND TRIM(mp.name) <> ''
         ORDER BY ml.name ASC`
     );
-    const mlas = rows.map((r) => {
+    const mlas = laKeep(zone, rows, "assembly_id").map((r) => {   // Zone callers: their Zone only
       const assessment = {};
       for (const p of ASSESSMENT_PARAMS) { assessment[p.key] = r[p.key]; }
       return {

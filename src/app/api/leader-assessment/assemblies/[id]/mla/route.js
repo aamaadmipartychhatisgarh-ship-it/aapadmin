@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ensureMlaProfileColumns } from "@/lib/leaderAssessment";
 
@@ -21,10 +22,11 @@ const votesOrThrow = (v, label) => {
 // profile for this assembly (one row per assembly). Age is NEVER stored — only
 // date_of_birth; age is derived on read. Existing election history is untouched.
 export async function PUT(req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid assembly id." }, { status: 400 });
     // Self-heal the profile table's columns before writing. guard() already ran
     // the module's schema ensure, but that memoizes with a module-level flag and

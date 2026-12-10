@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { isAdmin } from "@/lib/permissions";
 import { userHoldsPageKey } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
@@ -19,8 +18,8 @@ const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-ag
 async function guard() {
   const session = await getServerSession(authOptions);
   if (!session) return { error: NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE }) };
-  if (!isAdmin(session) || !(await userHoldsPageKey(session, "influencers"))) {
-    return { error: NextResponse.json({ message: "Only an Admin can manage Influencer Managers." }, { status: 403, headers: NO_STORE }) };
+  if (!(await userHoldsPageKey(session, "influencers"))) {
+    return { error: NextResponse.json({ message: "Only a user with the Influencers page can manage Influencer Managers." }, { status: 403, headers: NO_STORE }) };
   }
   await ensureInfluencerManagers();
   return { session };

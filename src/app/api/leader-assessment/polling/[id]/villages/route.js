@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { villagesByAssembly } from "@/lib/pollingVillages";
 
@@ -14,9 +15,10 @@ async function assemblyName(id) {
 
 // GET — this Vidhan Sabha's villages.
 export async function GET(_req, { params }) {
-  const { error } = await guard({ allowPageKeys: ["polling_master"] });
+  const { error, zone } = await guard({ allowPageKeys: ["polling_master"] });
   if (error) return error;
   const { id } = await params;
+  { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
   if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid Vidhan Sabha." }, { status: 400 });
   if (!(await assemblyName(id))) return NextResponse.json({ message: "Vidhan Sabha not found." }, { status: 404 });
   const m = await villagesByAssembly([Number(id)]);

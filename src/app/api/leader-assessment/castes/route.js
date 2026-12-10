@@ -59,7 +59,7 @@ export async function GET(req) {
 // rejected with a clear message instead of creating a second record. New castes
 // are active by default.
 export async function POST(req) {
-  const { session, error } = await guard({ allowPageKeys: ["caste_master"] });
+  const { session, error } = await guard({ allowPageKeys: ["caste_master"], masterWrite: true });
   if (error) return error;
   try {
     const d = await req.json().catch(() => ({}));

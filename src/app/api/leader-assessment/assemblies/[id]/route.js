@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, assessmentTotal, assessmentComplete, assemblyComplete, ageFromDob, rankCandidates, parseList, assemblyElectorate, pollingForAssembly } from "@/lib/leaderAssessment";
 
@@ -11,10 +12,11 @@ export const dynamic = "force-dynamic";
 // strategy + a computed completion status. One call drives the whole page, so
 // switching assembly swaps every section with zero data leakage.
 export async function GET(_req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
     // Pull the assembly and its authoritative district name straight from the
     // Master Data (`locations`) via district_id, so the district/assembly
     // relationship shown on every tab (incl. Election History) always reflects

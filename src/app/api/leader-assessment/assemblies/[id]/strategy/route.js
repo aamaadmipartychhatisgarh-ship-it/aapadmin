@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 
 export const dynamic = "force-dynamic";
@@ -10,10 +11,11 @@ const strOrNull = (v) => { const s = String(v ?? "").trim(); return s ? s : null
 // strategic assessment / final-recommendation fields (admin-entered planning
 // notes; the ranking itself is computed, not stored here).
 export async function PUT(req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { id } = await params;
+    { const deny = await laDeny(zone, "assembly", id); if (deny) return deny; }   // Zone callers: own Zone only
     const [asm] = await query("SELECT id FROM la_assemblies WHERE id = ?", [id]);
     if (!asm) return NextResponse.json({ message: "Assembly not found." }, { status: 404 });
     const d = await req.json().catch(() => ({}));

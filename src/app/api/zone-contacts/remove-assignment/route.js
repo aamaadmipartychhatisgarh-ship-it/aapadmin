@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { normalizeRole, ROLES } from "@/lib/permissions";
-import { callerZoneAccess } from "@/lib/callerZoneScope";
 import { removeOwnAssignments } from "@/lib/contactAssign";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -16,7 +15,7 @@ export async function POST(req) {
     const session = await getServerSession(authOptions);
     if (!session?.user) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
     if (normalizeRole(session.user.role) !== ROLES.CALLER) return NextResponse.json({ message: "Only a Caller can remove their own assignments here." }, { status: 403, headers: NO_STORE });
-    if (!(await callerZoneAccess(session))) return NextResponse.json({ message: "You do not have access to Zone Contacts." }, { status: 403, headers: NO_STORE });
+    // No Zone / Wing requirement: removal is limited to contacts assigned to this caller (re-checked under lock).
     const body = await req.json().catch(() => ({}));
     if (!Array.isArray(body.contact_ids) || body.contact_ids.some((x) => !Number.isInteger(Number(x)) || Number(x) <= 0)) {
       return NextResponse.json({ message: "Invalid selection." }, { status: 400, headers: NO_STORE });

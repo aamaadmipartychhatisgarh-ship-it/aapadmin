@@ -14,7 +14,7 @@ import { usePageAccess } from "@/components/usePageAccess";
 import CommonPrintButton from "@/components/common/CommonPrintButton";
 import CommonPDFExportButton from "@/components/common/CommonPDFExportButton";
 import {
-  LayoutDashboard, Building2, UserSquare2, Users, ClipboardCheck,
+  LayoutDashboard, Building2, UserSquare2, Users, ClipboardCheck, ClipboardList,
   BarChart3, Brain, Plus, Pencil, Trash2, X, Loader2, Trophy, Medal, Award,
   CheckCircle2, AlertCircle, MapPin, Phone, Calendar, Wallet,
   Target, ShieldAlert, Star, Vote, Search, ChevronDown, ChevronUp,
@@ -51,6 +51,8 @@ const TABS = [
   // Vote-only comparison of the current MLA vs the AAP candidate, per assembly.
   { key: "comparison", label: "Results", icon: BarChart3, scoped: false },
   { key: "candidates", label: "AAP Candidates", icon: Users, scoped: false },
+  // Polling Station Area — the same PollingMaster used in Administration; the API limits a Zone caller to their Zone.
+  { key: "polling", label: "Polling Station Area", icon: ClipboardList, scoped: false },
   // Caste Master and Voter Master (Polling Station Master) were MOVED to
   // Administration → they are no longer tabs here. The CasteMaster / PollingMaster
   // components are still defined in this file and exported for that page to reuse
@@ -229,7 +231,11 @@ function Body() {
   const effective = new Set(accessKeys || []);
   // Unrestricted (role-based) users see every tab exactly as before; a restricted
   // user sees only the sub-sections they were granted.
-  const canTab = (key) => (restricted ? effective.has(LA_TAB_KEY[key]) : true);
+  const canTab = (key) => {
+    if (!restricted) return true;
+    if (key === "polling") return effective.has("polling_master") || effective.has("la_polling_area");
+    return effective.has(LA_TAB_KEY[key]);
+  };
   // Overview is shown to anyone granted Overview OR MLA Profile (the MLA section lives inside it now).
   const canSee = (key) => (key === "overview" ? canTab("overview") || canTab("mla") : canTab(key));
   const visibleTabs = TABS.filter((t) => canSee(t.key));
@@ -304,6 +310,7 @@ function Body() {
       )}
       {tab === "comparison" && canTab("comparison") && <VoteComparisonTab flash={flash} fail={fail} onEditMla={(assemblyId) => { setMlaEditAssembly(assemblyId); setTab("overview"); setScrollToMla(true); }} />}
       {tab === "candidates" && canTab("candidates") && <CandidatesTab flash={flash} fail={fail} />}
+      {tab === "polling" && canTab("polling") && <PollingMaster flash={flash} fail={fail} />}
     </div>
   );
 }

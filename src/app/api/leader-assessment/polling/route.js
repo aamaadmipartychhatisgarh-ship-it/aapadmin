@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laKeep } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { syncAssemblies } from "@/lib/leaderAssessment";
 import { villagesByAssembly } from "@/lib/pollingVillages";
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
 // assembly with no polling record comes back with null figures + has_data:false so
 // the UI can show "No polling data available" instead of a fake 0.
 export async function GET(req) {
-  const { error } = await guard({ allowPageKeys: ["polling_master"] });
+  const { error, zone } = await guard({ allowPageKeys: ["polling_master"] });
   if (error) return error;
   try {
     await syncAssemblies();
@@ -42,7 +43,7 @@ export async function GET(req) {
       params
     );
     const villages = await villagesByAssembly(null);   // every Vidhan Sabha's villages, one query
-    const items = rows.map((r) => ({
+    const items = laKeep(zone, rows, "assembly_id").map((r) => ({   // Zone callers: their Zone only
       villages: villages.get(r.assembly_id) || [],
       assembly_id: r.assembly_id,
       assembly_name: r.assembly_name,

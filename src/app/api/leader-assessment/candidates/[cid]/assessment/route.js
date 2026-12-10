@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, normalizeScore, assessmentTotal, assessmentComplete } from "@/lib/leaderAssessment";
 
@@ -10,10 +11,11 @@ export const dynamic = "force-dynamic";
 // TOTAL is never accepted from the client — it is always recomputed. Updates the
 // existing assessment in place (no duplicate rows).
 export async function PUT(req, { params }) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     const { cid } = await params;
+    { const deny = await laDeny(zone, "candidate", cid); if (deny) return deny; }   // Zone callers: own Zone only
     if (!/^\d+$/.test(String(cid))) return NextResponse.json({ message: "Invalid candidate id." }, { status: 400 });
     // A valid candidate id implies a valid assembly (FK); confirm both so an
     // assessment can never attach to a missing candidate/assembly.

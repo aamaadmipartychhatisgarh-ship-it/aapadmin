@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { syncAssemblies } from "@/lib/leaderAssessment";
 import { fetchComparisonDataset, comparisonSummary, fetchComparisonPartyTotals, fetchComparisonPartyCounts } from "@/lib/mlaComparison";
@@ -18,7 +19,7 @@ export const dynamic = "force-dynamic";
 // only slices `data`. The Excel/PDF exports call the SAME builder with the SAME
 // filters, so screen and exports always agree (§14).
 export async function GET(req) {
-  const { error } = await guard();
+  const { error, zone } = await guard();
   if (error) return error;
   try {
     // Keep the module's assembly mirror in step with Master Data before reading.
@@ -33,6 +34,7 @@ export async function GET(req) {
       party: searchParams.get("party"),
       category: searchParams.get("category"),
     };
+    if (zone) filters.zone_id = String(zone.zoneId);   // Zone callers: always their own Zone
 
     const all = await fetchComparisonDataset(filters);
     // Summary = per-assembly counts + party-wise vote totals (BJP/INC/AAP) over
