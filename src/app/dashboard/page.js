@@ -82,7 +82,7 @@ export default function UserDashboard() {
           the live registration data (same API the module's own Dashboard uses). */}
       {(isCaller(session) || previewingCaller) && <RegistrationSections />}
 
-      {/* Assembly-wise Breakdown (Worker by Assembly / Influencer by Assembly) — ONLY the assemblies of this caller's own Zone
+      {/* Assembly-wise Breakdown (Worker by Assembly only — Influencer by Assembly is not shown to callers) — ONLY the assemblies of this caller's own Zone
           (enforced by the server; hidden for a Temporary Caller or a caller with no Zone). */}
       {isCaller(session) && !previewingCaller && <AssemblyBreakdown zoneMode />}
 

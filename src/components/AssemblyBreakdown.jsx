@@ -218,7 +218,8 @@ export default function AssemblyBreakdown({ zoneMode = false }) {
       ) : err ? (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-center text-sm text-gray-500">{err}</div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        // Caller Dashboard (zoneMode): Worker by Assembly only — Influencer by Assembly is not shown there.
+        <div className={`grid grid-cols-1 ${zoneMode ? "" : "lg:grid-cols-2"} gap-4`}>
           <AssemblyBarChart zoneView={!!zone} prabhari={data?.prabhari || {}} kind="workers" title="Worker by Assembly" icon={Layers} rows={data?.workers || []} dataKey="workers" unitLabel="Workers" color="#164FA3"
             note={data?.workers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-worker-reconciliation">
@@ -229,7 +230,7 @@ export default function AssemblyBreakdown({ zoneMode = false }) {
               {data.workers_overall.duplicates_excluded > 0 ? ` Counted once per person: ${data.workers_overall.duplicates_excluded.toLocaleString("en-IN")} repeat contact record${data.workers_overall.duplicates_excluded === 1 ? "" : "s"} of the same number not counted.` : ""}
               </p>
             ) : null} />
-          <AssemblyBarChart zoneView={!!zone} groupByPerson candidates={Object.fromEntries(Object.entries(data?.managers || {}).map(([k, m]) => [k, [{ id: k, ...m }]]))} personLabel="Assembly Manager" kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
+          {!zoneMode && <AssemblyBarChart zoneView={!!zone} groupByPerson candidates={Object.fromEntries(Object.entries(data?.managers || {}).map(([k, m]) => [k, [{ id: k, ...m }]]))} personLabel="Assembly Manager" kind="influencers" title="Influencer by Assembly" icon={Star} rows={data?.influencers || []} dataKey="influencers" unitLabel="Influencers" color="#22a45d"
             totalOverride={data?.influencers_overall?.total}
             note={data?.influencers_overall ? (
               <p className="text-xs text-gray-600 mb-2" data-testid="assembly-influencer-reconciliation">
@@ -238,7 +239,7 @@ export default function AssemblyBreakdown({ zoneMode = false }) {
                 <strong className="text-gray-900">{data.influencers_overall.unmapped.toLocaleString("en-IN")}</strong>
                 {data.influencers_overall.unmapped > 0 ? ` (${data.influencers_overall.no_assembly.toLocaleString("en-IN")} with no assembly, ${data.influencers_overall.invalid_assembly.toLocaleString("en-IN")} with an invalid one)` : ""}.
               </p>
-            ) : null} />
+            ) : null} />}
         </div>
       )}
     </div>

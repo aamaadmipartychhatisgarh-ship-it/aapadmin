@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
-import { ensureUnfilteredAssignmentSchema, ensureUnfilteredCallLogSchema, unfilteredStatusCondition, parseCountFilters, unfilteredUserDateCondition } from "@/lib/unfilteredContacts";
+import { ensureUnfilteredAssignmentSchema, ensureUnfilteredCallLogSchema, unfilteredStatusCondition, parseCountFilters, unfilteredUserDateCondition, listUnfilteredBatches } from "@/lib/unfilteredContacts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -65,11 +65,7 @@ export async function GET(req) {
     );
     const [{ n: assignedN }] = await query(`SELECT COUNT(*) AS n FROM unfiltered_contacts u ${whereSql ? `${whereSql} AND` : "WHERE"} u.assigned_to_user_id IS NOT NULL`, params);
     const [{ all }] = await query("SELECT COUNT(*) AS `all` FROM unfiltered_contacts");
-    const batches = await query(
-      `SELECT b.id, b.file_name, b.total_rows, b.imported, b.duplicates, b.invalid, b.created_at, us.username AS imported_by
-         FROM unfiltered_import_batches b LEFT JOIN users us ON us.id = b.imported_by
-        ORDER BY b.id DESC LIMIT 10`
-    );
+    const batches = await listUnfilteredBatches();
     return NextResponse.json({ contacts: rows, truncated: allMode && Number(n) > rows.length, total: Number(n), all_total: Number(all), assigned_total: Number(assignedN), page, pageSize, batches }, { headers: NO_STORE });
   } catch (err) {
     console.error("unfiltered-contacts GET error:", err);

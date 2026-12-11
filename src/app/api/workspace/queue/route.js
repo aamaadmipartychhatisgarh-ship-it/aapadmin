@@ -248,17 +248,38 @@ export async function GET(req) {
       poolCount = n;
     }
 
-    // TOTAL ASSIGNED — every open contact assigned to this caller (any follow-up date), for the Workspace's "Total Assigned" card.
-    const [{ total_assigned }] = await query(
-      `SELECT COUNT(*) AS total_assigned FROM contacts c
-        WHERE c.assigned_to_user_id = ? AND c.is_completed = 0${notWrong}${notInterested}${repeatOff}${notPending}`,
+    // TOTAL ASSIGNED — EVERY contact assigned to this caller, whatever its Worker Status (Pending, Done) or follow-up date —
+    // exactly what Zone Contacts shows as "Assigned to you". Open = still to call (due + scheduled); Done = already completed
+    // contacts that were assigned (e.g. picked in Zone Contacts): they are listed in their own section and can be opened again.
+    const [{ total_assigned, open_assigned }] = await query(
+      `SELECT COUNT(*) AS total_assigned, COALESCE(SUM(c.is_completed = 0), 0) AS open_assigned FROM contacts c
+        WHERE c.assigned_to_user_id = ?${notWrong}${notInterested}${repeatOff}${notPending}`,
       [userId]
     );
+    const done = await query(
+      `SELECT c.id, c.person_name, c.phone_number, c.follow_up_date, c.assigned_at, c.is_completed, ld.name AS district_name,
+              (SELECT cs.name FROM call_logs cl JOIN call_statuses cs ON cs.id = cl.status_id WHERE cl.contact_id = c.id ORDER BY cl.id DESC LIMIT 1) AS last_status
+         FROM contacts c LEFT JOIN locations ld ON ld.id = c.district_id
+        WHERE c.assigned_to_user_id = ? AND c.is_completed = 1${notWrong}${notInterested}${repeatOff}${notPending}
+        ORDER BY c.assigned_at IS NULL ASC, c.assigned_at DESC, c.id DESC
+        LIMIT 1000`,
+      [userId]
+    ).catch(async (e) => {
+      if (!/call_logs|status_id|contact_id/i.test(e?.message || "")) throw e;
+      return query(
+        `SELECT c.id, c.person_name, c.phone_number, c.follow_up_date, c.assigned_at, c.is_completed, ld.name AS district_name, NULL AS last_status
+           FROM contacts c LEFT JOIN locations ld ON ld.id = c.district_id
+          WHERE c.assigned_to_user_id = ? AND c.is_completed = 1${notWrong}${notInterested}${repeatOff}${notPending}
+          ORDER BY c.assigned_at IS NULL ASC, c.assigned_at DESC, c.id DESC LIMIT 1000`, [userId]);
+    });
 
     return NextResponse.json({
       assigned,
       assigned_total,
       total_assigned: Number(total_assigned) || 0,
+      open_assigned: Number(open_assigned) || 0,
+      done,
+      done_total: (Number(total_assigned) || 0) - (Number(open_assigned) || 0),
       assigned_all_total: all_total,
       scheduled,
       scheduled_total,

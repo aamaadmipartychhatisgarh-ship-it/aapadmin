@@ -10,6 +10,7 @@ import { shareGenerated, responseToFile } from "@/components/pdfShare/fileShare"
 import * as XLSX from "xlsx";
 import PageHeader from "@/components/PageHeader";
 import { ImportModal } from "@/components/contacts/ContactsModule";
+import UnfilteredRecordModal from "@/components/unfiltered/UnfilteredRecordModal";
 import { usePageGuard } from "@/components/usePageGuard";
 import { isAdmin } from "@/lib/permissions";
 import { buildHeaderIndex } from "@/lib/importHeaders";
@@ -244,6 +245,21 @@ export default function UnfilteredContactsPage() {
   const [sel, setSel] = useState(() => new Map()); // id -> is assigned (selection spans pages)
   const [delConfirm, setDelConfirm] = useState(null); // { ids: [..] | null, all: bool, count, name? }
   const [delBusy, setDelBusy] = useState(false);
+  // Delete a previously imported file and all of its records (confirmed first).
+  const [openId, setOpenId] = useState(null);     // record whose details / Change Call Status modal is open
+  const [fileDel, setFileDel] = useState(null);   // batch row | null
+  const [fileDelBusy, setFileDelBusy] = useState(false);
+  async function doDeleteFile() {
+    if (!fileDel || fileDelBusy) return;
+    setFileDelBusy(true); setNotice(null);
+    try {
+      const res = await fetch(`/api/unfiltered-contacts/batches/${fileDel.id}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      setNotice({ err: !res.ok, text: d.message || (res.ok ? "Imported file deleted." : "Could not delete the imported file. Nothing was deleted.") });
+      if (res.ok) { setSel(new Map()); setAllMatching(false); setRefreshKey((k) => k + 1); await load(); }
+    } catch { setNotice({ err: true, text: "Could not delete the imported file — network error. Nothing was deleted." }); }
+    finally { setFileDelBusy(false); setFileDel(null); }
+  }
   const [allMatching, setAllMatching] = useState(false);
   const [bulkConfirm, setBulkConfirm] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -549,6 +565,28 @@ ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of 
 
       <AssignedCalls refreshKey={refreshKey} onDistributed={load} />
 
+      {openId && <UnfilteredRecordModal id={openId} onClose={() => setOpenId(null)} onSaved={() => { load(); setRefreshKey((k) => k + 1); }} />}
+
+      {fileDel && (
+        <div className="fixed inset-0 z-[150] bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" data-testid="file-delete-confirm">
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
+            <h3 className="text-lg font-bold text-gray-900">Delete imported file?</h3>
+            <p className="text-sm text-gray-600 mt-2">
+              The imported file <strong className="break-all">{fileDel.file_name || `#${fileDel.id}`}</strong> and its{" "}
+              <strong>{Number(fileDel.remaining || 0).toLocaleString("en-IN")}</strong> associated contact record{Number(fileDel.remaining) === 1 ? "" : "s"} will be
+              permanently deleted from Unfiltered Contacts, together with their call history and assignments. Records from other files are not
+              touched. This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 mt-5">
+              <button type="button" onClick={() => setFileDel(null)} disabled={fileDelBusy} data-testid="file-delete-cancel" className="px-4 py-2 text-sm rounded-lg border border-gray-200 hover:bg-gray-50">Cancel</button>
+              <button type="button" onClick={doDeleteFile} disabled={fileDelBusy} data-testid="file-delete-yes" className="px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white disabled:opacity-60">
+                {fileDelBusy ? "Deleting…" : "Delete File & Records"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {delConfirm && (
         <div className="fixed inset-0 z-[150] bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" data-testid="delete-confirm">
           <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
@@ -753,7 +791,8 @@ ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of 
               ) : rows.length === 0 ? (
                 <tr><td colSpan={11} className="px-4 py-8 text-center text-gray-400">{search || statusF ? "No unfiltered contacts match these filters." : "No unfiltered contacts yet — use Bulk Import to add some."}</td></tr>
               ) : rows.map((r) => (
-                <tr key={r.id} data-testid="unfiltered-row" className="hover:bg-gray-50">
+                <tr key={r.id} data-testid="unfiltered-row" data-id={r.id} className="hover:bg-gray-50 cursor-pointer" title="Open details / Change Call Status"
+                  onClick={(e) => { if (e.target.closest("input,select,button,a,label")) return; setOpenId(r.id); }}>
                   <td className="px-3 py-2"><input type="checkbox" checked={allMatching || sel.has(r.id)} disabled={allMatching} onChange={() => toggleRow(r)} aria-label={`Select ${r.person_name || r.phone_key}`} data-testid="bulk-select-row" /></td>
                   <td className="px-4 py-2 font-medium text-gray-900">{r.person_name || <span className="text-gray-300">—</span>}</td>
                   <td className="px-4 py-2 font-mono text-gray-700" data-testid="unfiltered-phone">{r.phone_key}</td>
@@ -808,17 +847,18 @@ ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of 
 
       {data?.batches?.length > 0 && (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-100"><h2 className="text-sm font-bold text-gray-900">Recent imports</h2></div>
+          <div className="px-4 py-3 border-b border-gray-100"><h2 className="text-sm font-bold text-gray-900">Imported files</h2><p className="text-xs text-gray-500 mt-0.5">Delete a file to remove it and every contact record imported from it.</p></div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[620px]" data-testid="unfiltered-batches">
+            <table className="w-full text-sm min-w-[820px]" data-testid="unfiltered-batches">
               <thead><tr className="bg-gray-50 text-left text-gray-500 text-xs uppercase tracking-wide">
                 <th className="px-4 py-2 font-semibold">File</th><th className="px-4 py-2 font-semibold">When</th><th className="px-4 py-2 font-semibold">By</th>
                 <th className="px-4 py-2 font-semibold text-right">Total</th><th className="px-4 py-2 font-semibold text-right">Imported</th>
                 <th className="px-4 py-2 font-semibold text-right">Duplicate / Skipped</th><th className="px-4 py-2 font-semibold text-right">Invalid / Missing Phone</th>
+                <th className="px-4 py-2 font-semibold text-right">Records now</th><th className="px-4 py-2 font-semibold text-right">Action</th>
               </tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {data.batches.map((b) => (
-                  <tr key={b.id}>
+                  <tr key={b.id} data-testid="batch-row" data-id={b.id}>
                     <td className="px-4 py-2 text-gray-800 max-w-[220px] truncate">{b.file_name || "—"}</td>
                     <td className="px-4 py-2 text-gray-500 whitespace-nowrap">{fmtDate(b.created_at)}</td>
                     <td className="px-4 py-2 text-gray-500">{b.imported_by || "—"}</td>
@@ -826,6 +866,11 @@ ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of 
                     <td className="px-4 py-2 text-right text-emerald-700">{b.imported}</td>
                     <td className="px-4 py-2 text-right text-amber-700">{b.duplicates}</td>
                     <td className="px-4 py-2 text-right text-red-600">{b.invalid}</td>
+                    <td className="px-4 py-2 text-right font-semibold text-gray-800" data-testid="batch-remaining">{b.remaining ?? "—"}</td>
+                    <td className="px-4 py-2 text-right">
+                      <button type="button" onClick={() => setFileDel(b)} disabled={fileDelBusy} data-testid="batch-delete"
+                        className="text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg px-2.5 py-1 disabled:opacity-50 whitespace-nowrap">Delete File</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

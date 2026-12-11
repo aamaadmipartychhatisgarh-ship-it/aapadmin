@@ -1012,19 +1012,18 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
             <Play size={18} /> Start Next Call
           </button>
 
-          {/* Total Assigned (all my open contacts) · Due Today · Not Assigned (the Zone pool I can take from). */}
-          <div className="mt-4 grid grid-cols-3 gap-2 text-sm">
-            <div className="bg-indigo-50 rounded-xl p-3" data-testid="ws-total-assigned" title="All open contacts assigned to you (any follow-up date)">
+          {/* Total Assigned (all my open contacts) · Due Today. (The Not Assigned card was removed.) */}
+          <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
+            <div className="bg-indigo-50 rounded-xl p-3" data-testid="ws-total-assigned" title="Every contact assigned to you — to call (due + scheduled) and already Done">
               <div className="text-indigo-900 font-bold text-2xl tabular-nums">{Number(queue.total_assigned ?? queue.assigned_all_total ?? 0).toLocaleString("en-IN")}</div>
               <div className="text-indigo-700 text-[11px] uppercase tracking-wide font-medium">Total Assigned</div>
+              {queue.open_assigned != null && (
+                <div className="text-[10px] text-indigo-600 mt-0.5" data-testid="ws-total-split">{Number(queue.open_assigned).toLocaleString("en-IN")} to call · {Number(queue.done_total || 0).toLocaleString("en-IN")} Done</div>
+              )}
             </div>
             <div className="bg-blue-50 rounded-xl p-3" data-testid="ws-due-today">
               <div className="text-blue-900 font-bold text-2xl tabular-nums">{Number(queue.assigned_total ?? queue.assigned.length).toLocaleString("en-IN")}</div>
               <div className="text-blue-700 text-[11px] uppercase tracking-wide font-medium">Due Today</div>
-            </div>
-            <div className="bg-amber-50 rounded-xl p-3" data-testid="ws-not-assigned" title="Unassigned contacts of your Zone you can take (Zone Contacts → Assign to me, or Start Next Call)">
-              <div className="text-amber-900 font-bold text-2xl tabular-nums">{Number(queue.pool_count || 0).toLocaleString("en-IN")}</div>
-              <div className="text-amber-700 text-[11px] uppercase tracking-wide font-medium">Not Assigned</div>
             </div>
           </div>
         </div>
@@ -1243,6 +1242,27 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         {/* The contacts this user added — each already in the Contact List, with an Edit link. */}
         <MySubmittedContacts refreshKey={submissionsKey} />
         <FollowUpCalls scheduled={queue.scheduled || []} disabled={!!active || claiming} onOpen={(id, ids) => { startFollowUpRun("scheduled", ids); claim(id); }} />
+
+        {/* Done contacts ASSIGNED to this caller (e.g. taken in Zone Contacts): part of Total Assigned, shown here so every
+            assignment is visible; open one to call it again (its status is not changed until a new call is logged). */}
+        {(queue.done_total || 0) > 0 && (
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4" data-testid="ws-done-assigned">
+            <h3 className="font-bold text-sm text-gray-900 flex items-center gap-2"><CheckCircle2 size={16} className="text-emerald-600" /> Assigned to you · already Done <span className="text-gray-500 font-semibold">({Number(queue.done_total).toLocaleString("en-IN")})</span></h3>
+            <p className="text-[11px] text-gray-500 mt-0.5">These contacts are assigned to you and already completed. Open one to call again.</p>
+            <ul className="mt-2 divide-y divide-gray-100 max-h-72 overflow-y-auto">
+              {(queue.done || []).map((c) => (
+                <li key={c.id} className="py-2 flex items-center justify-between gap-2" data-testid="ws-done-row" data-id={c.id}>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-gray-900 truncate">{c.person_name || "—"}</div>
+                    <div className="text-[11px] text-gray-500 truncate">{c.phone_number}{c.district_name ? ` · ${c.district_name}` : ""}{c.last_status ? ` · ${c.last_status}` : ""}</div>
+                  </div>
+                  <button type="button" onClick={() => claim(c.id)} disabled={!!active || claiming} data-testid="ws-done-open"
+                    className="shrink-0 text-xs font-semibold text-[#164FA3] border border-blue-200 rounded-lg px-2.5 py-1 hover:bg-blue-50 disabled:opacity-40">Open</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <ProgressPanel refreshKey={progressKey} />
       </div>

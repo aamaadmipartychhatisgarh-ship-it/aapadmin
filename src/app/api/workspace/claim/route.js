@@ -90,14 +90,16 @@ export async function POST(req) {
         // one with a future-dated follow-up reminder (so a same-day call-back
         // works). Pool contacts still respect the due-date and lock rules.
         const [rows] = await conn.execute(
+          // A Done contact ASSIGNED to this caller (e.g. taken in Zone Contacts) can be opened again from My Workspace; an
+          // unassigned Done contact stays out of the pool.
           `SELECT * FROM contacts WHERE id = ?
-             AND is_completed = 0${notWrong}${notInterested}${repeatOff}${notPending}
+             AND (is_completed = 0 OR assigned_to_user_id = ?)${notWrong}${notInterested}${repeatOff}${notPending}
              AND (locked_by_user_id IS NULL OR locked_by_user_id = ? OR locked_at < NOW() - INTERVAL 10 MINUTE)
              AND (assigned_to_user_id = ?${temporary ? "" : `
                   OR (assigned_to_user_id IS NULL
                        AND ${dueSql} AND ${postContactSql("contacts")}${poolTerr.where})`})
            FOR UPDATE`,
-          [explicitId, userId, userId, ...(temporary ? [] : poolTerr.params)]
+          [explicitId, userId, userId, userId, ...(temporary ? [] : poolTerr.params)]
         );
         row = rows[0];
       } else {

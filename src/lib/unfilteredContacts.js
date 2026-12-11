@@ -618,14 +618,18 @@ export { UNFILTERED_FINAL_STATUSES };
 // Log a disposition for one of the acting caller's OWN pending Unfiltered Calls.
 // The row is locked for the check + write, so it can't be logged against
 // someone else's record, after completion, or completed twice.
-export async function logUnfilteredCall({ id, callerId, loggedBy, statusId, remarks, durationSeconds, sentiment, wrongReason, followUpDate, followUpTime }) {
+// asAdmin: an Admin / Super Admin changing the Call Status from Unfiltered Contacts — the SAME statuses, options and validation,
+// but for ANY record (assigned or not, pending or completed); the log is written for the assignee (or the admin when unassigned)
+// with logged_by = the admin.
+export async function logUnfilteredCall({ id, callerId, loggedBy, statusId, remarks, durationSeconds, sentiment, wrongReason, followUpDate, followUpTime, asAdmin = false }) {
   await ensureUnfilteredCallLogSchema();
   const [st] = await query("SELECT id, name FROM call_statuses WHERE id = ?", [Number(statusId) || 0]);
   if (!st) return { status: 400, message: "Please pick a status." };
   if (UNFILTERED_HIDDEN_STATUSES.includes(st.name)) return { status: 400, message: `"${st.name}" is not available on Unfiltered Calls.` };
   // Ownership first: someone else's call is a 404 whatever the payload (validation never masks it).
   const [own] = await query("SELECT assigned_to_user_id FROM unfiltered_contacts WHERE id = ?", [Number(id) || 0]);
-  if (!own || Number(own.assigned_to_user_id) !== Number(callerId)) return { status: 404, message: "This call is not assigned to you." };
+  if (!own) return { status: 404, message: asAdmin ? "This record no longer exists." : "This call is not assigned to you." };
+  if (!asAdmin && Number(own.assigned_to_user_id) !== Number(callerId)) return { status: 404, message: "This call is not assigned to you." };
   // Wrong Number needs exactly one of the two supported reasons; an unsupported value is refused for any status.
   const reasonIn = String(wrongReason ?? "").trim();
   if (reasonIn && !UNFILTERED_WRONG_REASON_VALUES.includes(reasonIn)) return { status: 400, message: "Unsupported Wrong Number reason." };
@@ -654,8 +658,11 @@ export async function logUnfilteredCall({ id, callerId, loggedBy, statusId, rema
   try {
     await conn.beginTransaction();
     const [[row]] = await conn.query("SELECT * FROM unfiltered_contacts WHERE id = ? FOR UPDATE", [Number(id) || 0]);
-    if (!row || Number(row.assigned_to_user_id) !== Number(callerId)) { await conn.rollback(); return { status: 404, message: "This call is not assigned to you." }; }
-    if (row.completed_at) { await conn.rollback(); return { status: 409, message: "This call is already completed." }; }
+    if (!row) { await conn.rollback(); return { status: 404, message: asAdmin ? "This record no longer exists." : "This call is not assigned to you." }; }
+    if (!asAdmin && Number(row.assigned_to_user_id) !== Number(callerId)) { await conn.rollback(); return { status: 404, message: "This call is not assigned to you." }; }
+    if (!asAdmin && row.completed_at) { await conn.rollback(); return { status: 409, message: "This call is already completed." }; }
+    const actor = asAdmin ? Number(loggedBy) : Number(callerId);
+    const logCaller = asAdmin ? (row.assigned_to_user_id != null ? Number(row.assigned_to_user_id) : actor) : Number(callerId);
     const notes = remarks ? String(remarks).slice(0, 2000) : null;
     const dur = Math.max(0, Math.min(86400, Math.round(Number(durationSeconds) || 0)));
     // Sentiment only applies to a connected ("Phone Picked") call, as in a regular call.
@@ -663,7 +670,7 @@ export async function logUnfilteredCall({ id, callerId, loggedBy, statusId, rema
     const [ins] = await conn.query(
       `INSERT INTO unfiltered_call_logs (unfiltered_contact_id, caller_id, logged_by, status_id, status_name, remarks, duration_seconds, sentiment, wrong_number_reason, follow_up_date, follow_up_time)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [row.id, callerId, loggedBy || callerId, st.id, st.name, notes, dur, sent, wrongNo, fuD, fuT]
+      [row.id, logCaller, loggedBy || callerId, st.id, st.name, notes, dur, sent, wrongNo, fuD, fuT]
     );
     const final = UNFILTERED_FINAL_STATUSES.includes(st.name);
     await conn.query(
@@ -672,12 +679,12 @@ export async function logUnfilteredCall({ id, callerId, loggedBy, statusId, rema
               completed_at = CASE WHEN ? THEN NOW() ELSE NULL END,
               completed_by = CASE WHEN ? THEN ? ELSE NULL END
         WHERE id = ?`,
-      [st.id, st.name, notes, sent, wrongNo, fuD, fuT, final ? 1 : 0, final ? 1 : 0, callerId, row.id]
+      [st.id, st.name, notes, sent, wrongNo, fuD, fuT, final ? 1 : 0, final ? 1 : 0, actor, row.id]
     );
     // Positive / Supporter -> create or update the Contact List record, in the SAME transaction as the
     // log (both saved or neither), serialized by the row lock above.
     let sync = null;
-    if (sent && CONTACT_SENTIMENTS.includes(sent)) sync = await syncUnfilteredToContact(conn, row, { sentiment: sent, userId: callerId });
+    if (sent && CONTACT_SENTIMENTS.includes(sent)) sync = await syncUnfilteredToContact(conn, row, { sentiment: sent, userId: actor });
     await conn.commit();
     const syncMsg = sync?.action === "created" ? " Added to the Contact List." : sync?.action === "updated" ? " Contact List record updated." : sync?.action === "skipped" ? ` Not added to the Contact List (${sync.reason}).` : "";
     return { status: 200, message: (final ? "Saved — call completed." : "Saved — kept pending for a retry.") + syncMsg, completed: final, log_id: ins.insertId, contact_sync: sync };
@@ -1305,4 +1312,70 @@ export async function convertActiveUnfilteredToContacts({ ids = [], allMatching 
     message: `${converted} record${converted === 1 ? "" : "s"} converted (${created} new Contact${created === 1 ? "" : "s"}, ${linked} linked to an existing Contact).` +
       `${skipped.length ? ` ${skipped.length} skipped.` : ""}${failed.length ? ` ${failed.length} failed.` : ""}`,
   };
+}
+
+// IMPORTED FILES (batches) — an Admin can delete a previously imported file: the file leaves the imported-files list and
+// every Unfiltered record that came from THAT file (import_batch_id) is deleted with its call logs, exactly like the bulk
+// Delete. Records of other files are never touched; a Contact already converted from a record is kept (only its link back
+// is cleared). The batch row itself is kept with deleted_at/deleted_by (audit), and hidden from the list.
+let ensuredBatchDel = false;
+export async function ensureUnfilteredBatchDeleteSchema() {
+  if (ensuredBatchDel) return;
+  await ensureUnfilteredSchema();
+  const cols = await query(
+    `SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'unfiltered_import_batches'`
+  );
+  const have = new Set(cols.map((r) => r.c));
+  if (!have.has("deleted_at")) await query("ALTER TABLE unfiltered_import_batches ADD COLUMN deleted_at DATETIME NULL");
+  if (!have.has("deleted_by")) await query("ALTER TABLE unfiltered_import_batches ADD COLUMN deleted_by INT NULL");
+  if (!have.has("deleted_records")) await query("ALTER TABLE unfiltered_import_batches ADD COLUMN deleted_records INT NULL");
+  ensuredBatchDel = true;
+}
+
+// Every imported file not deleted, newest first, with how many of its records are still in Unfiltered Contacts.
+export async function listUnfilteredBatches() {
+  await ensureUnfilteredBatchDeleteSchema();
+  return query(
+    `SELECT b.id, b.file_name, b.total_rows, b.imported, b.duplicates, b.invalid, b.created_at, us.username AS imported_by,
+            (SELECT COUNT(*) FROM unfiltered_contacts u WHERE u.import_batch_id = b.id) AS remaining
+       FROM unfiltered_import_batches b LEFT JOIN users us ON us.id = b.imported_by
+      WHERE b.deleted_at IS NULL
+      ORDER BY b.id DESC`
+  );
+}
+
+export async function deleteUnfilteredBatch({ batchId, userId = null }) {
+  const id = Number(batchId);
+  if (!Number.isInteger(id) || id <= 0) return { status: 400, message: "Invalid file." };
+  await ensureUnfilteredBatchDeleteSchema();
+  await ensureUnfilteredCallLogSchema();
+  const conn = await getPool().getConnection();
+  try {
+    await conn.beginTransaction();
+    const [[b]] = await conn.query("SELECT id, file_name, deleted_at FROM unfiltered_import_batches WHERE id = ? FOR UPDATE", [id]);
+    if (!b || b.deleted_at) { await conn.rollback(); return { status: 404, message: "This imported file was not found (it may already be deleted)." }; }
+    const [rows] = await conn.query("SELECT id FROM unfiltered_contacts WHERE import_batch_id = ? ORDER BY id FOR UPDATE", [id]);
+    const target = rows.map((r) => r.id);
+    let deleted = 0;
+    for (let i = 0; i < target.length; i += 500) {
+      const chunk = target.slice(i, i + 500);
+      const ph = chunk.map(() => "?").join(",");
+      // eslint-disable-next-line no-await-in-loop
+      await conn.query(`DELETE FROM unfiltered_call_logs WHERE unfiltered_contact_id IN (${ph})`, chunk);
+      // eslint-disable-next-line no-await-in-loop
+      await conn.query(`UPDATE contacts SET source_unfiltered_contact_id = NULL WHERE source_unfiltered_contact_id IN (${ph})`, chunk).catch((e) => { if (!/Unknown column/i.test(e?.message || "")) throw e; });
+      // eslint-disable-next-line no-await-in-loop
+      const [res] = await conn.query(`DELETE FROM unfiltered_contacts WHERE id IN (${ph}) AND import_batch_id = ?`, [...chunk, id]);
+      deleted += res.affectedRows || 0;
+    }
+    await conn.query("UPDATE unfiltered_import_batches SET deleted_at = NOW(), deleted_by = ?, deleted_records = ? WHERE id = ?", [userId, deleted, id]);
+    await conn.commit();
+    return { status: 200, deleted, file_name: b.file_name,
+      message: `Deleted the imported file "${b.file_name || `#${id}`}" and its ${deleted} contact record${deleted === 1 ? "" : "s"}.` };
+  } catch (e) {
+    await conn.rollback().catch(() => {});
+    throw e;
+  } finally {
+    conn.release();
+  }
 }
