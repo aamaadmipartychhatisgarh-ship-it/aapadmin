@@ -120,6 +120,8 @@ export async function GET(req) {
     params.push(...scope.params);
     // post_only=1: only contacts managed by the Zone's Permanent Caller (designation other than Member).
     if (searchParams.get("post_only") === "1") where += ` AND ${postContactSql("c")}`;
+    // unassigned=1: only contacts nobody holds — independent of the Worker Status (Done / Pending / any), unlike status=pool.
+    if (searchParams.get("unassigned") === "1") where += " AND c.assigned_to_user_id IS NULL";
 
     const workerJoin = "LEFT JOIN workers w ON w.id = c.worker_id";
     const rows = await query(`SELECT c.id FROM contacts c ${workerJoin} ${where}`, params);

@@ -228,7 +228,7 @@ export default function ZoneContactsPage() {
     } catch { setProgress(null); setNotice({ err: true, text: "Could not assign the contacts — network error." }); }
     finally { busyRef.current = false; setAssigning(false); }
   }
-  // Select EVERY unassigned (pool) contact of my Zone matching the filters — all pages, no limit (Member contacts are left out:
+  // Select EVERY unassigned contact of my Zone matching the filters (any Worker Status) — all pages, no limit (Member contacts are left out:
   // an Admin assigns those).
   const [selectingAllPool, setSelectingAllPool] = useState(false);
   async function selectAllPool() {
@@ -236,7 +236,9 @@ export default function ZoneContactsPage() {
     setSelectingAllPool(true); setNotice(null);
     try {
       const base = new URLSearchParams(qs); base.delete("page"); base.delete("page_size");
-      base.set("status", "pool"); base.set("post_only", "1");
+      // Every UNASSIGNED contact, whatever its Worker Status (Done, Pending or any other) — the Status filter, if one is
+      // chosen, is kept as it is (the "pool" status would leave Done contacts out).
+      base.set("unassigned", "1"); base.set("post_only", "1");
       const r = await fetch(`/api/contacts/ids?${base}`, { cache: "no-store" });
       if (!r.ok) throw new Error();
       const ids = (await r.json()).ids || [];
@@ -359,7 +361,7 @@ export default function ZoneContactsPage() {
           </div>
           <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-status">
             <FilterMultiSelect label="statuses" selected={statusFs} onChange={setStatusFs}
-              items={[{ id: "pending", name: "Pending" }, { id: "done", name: "Done" }, { id: "assigned", name: "Assigned to a caller" }, { id: "pool", name: "Unassigned (pool)" }]} />
+              items={[{ id: "pending", name: "Pending" }, { id: "done", name: "Done" }, { id: "assigned", name: "Assigned to a caller" }, { id: "unassigned", name: "Unassigned (any status)" }]} />
           </div>
         </div>
         {/* Photo / No Photo / Address / No Address — same as Admin → Contact List. */}

@@ -28,6 +28,8 @@ function statusWhereOne(status, alias = "c") {
     case "done": return `${alias}.is_completed = 1`;
     case "assigned": return `${alias}.assigned_to_user_id IS NOT NULL`;
     case "pool": return `${alias}.assigned_to_user_id IS NULL AND ${alias}.is_completed = 0`;
+    // Not assigned to anyone, whatever the Worker Status (Done included) — Zone Contacts' assignment filter.
+    case "unassigned": return `${alias}.assigned_to_user_id IS NULL`;
     default: return null;
   }
 }
