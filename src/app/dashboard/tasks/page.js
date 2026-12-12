@@ -59,15 +59,6 @@ function completionPct(t) {
   if (t.status === "cancelled") return null;
   return 0;
 }
-function RemainingCell({ t, today }) {
-  if (t.status === "completed" || t.status === "cancelled" || !t.deadline) return <span className="text-gray-300">—</span>;
-  const rem = daysBetween(today, t.deadline);
-  if (rem === null) return <span className="text-gray-300">—</span>;
-  if (rem < 0) return <span className="text-red-600 font-bold">{Math.abs(rem)}d overdue</span>;
-  if (rem === 0) return <span className="text-amber-600 font-semibold">Due today</span>;
-  return <span className="text-gray-600">{rem}d left</span>;
-}
-
 const PRIORITY = {
   urgent: "bg-red-100 text-red-700", high: "bg-orange-100 text-orange-700",
   medium: "bg-amber-100 text-amber-700", low: "bg-gray-100 text-gray-600",
@@ -86,16 +77,6 @@ const SORT_OPTIONS = [
   { k: "title_az", l: "Title A–Z" },
   { k: "title_za", l: "Title Z–A" },
 ];
-
-// "31/07/2026 • 05:15 PM" in the application timezone (Asia/Kolkata).
-function fmtAssignedOn(v) {
-  if (!v) return "—";
-  const d = new Date(v);
-  if (isNaN(d.getTime())) return "—";
-  const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" }).format(d);
-  const time = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true }).format(d);
-  return { date, time };
-}
 
 export default function Page() {
   const { data: session, status } = useSession();
@@ -228,12 +209,10 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
   // the grouped body can render it; keeps every existing column/action and adds
   // an individual Delete button that deletes ONLY this task by its real id.
   const renderTaskRow = (t, num) => {
-    const overdue = t.deadline && t.deadline.slice(0, 10) < today && t.status !== "completed";
     const next = STATUS_FLOW[STATUS_FLOW.indexOf(t.status) + 1];
     const hasSubs = (t.subtask_total || 0) > 0;
     const isOpen = expanded.has(t.id);
     const pct = hasSubs ? Math.round((t.subtask_done / t.subtask_total) * 100) : 0;
-    const assignedOn = fmtAssignedOn(t.assigned_at || t.created_at);
     const completion = completionPct(t);
     return (
       <Fragment key={t.id}>
@@ -261,18 +240,8 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
             </div>
           </td>
           <td className="px-4 py-3"><span className={`text-[11px] font-semibold px-2 py-1 rounded-full ${PRIORITY[t.priority]}`}>{t.priority}</span></td>
-          <td className="px-4 py-3 text-gray-600">{t.assignee_name || t.team_name || "Unassigned"}</td>
           <td className="px-4 py-3 text-gray-600">{t.created_by_name || "—"}</td>
           <td className="px-4 py-3 text-xs text-gray-600 whitespace-nowrap">{durationLabel(t)}</td>
-          <td className="px-4 py-3 text-xs text-gray-600 whitespace-nowrap">
-            {typeof assignedOn === "object" ? (
-              <><div className="font-medium text-gray-800">{assignedOn.date}</div><div className="text-gray-400">{assignedOn.time}</div></>
-            ) : "—"}
-          </td>
-          <td className={`px-4 py-3 text-xs ${overdue ? "text-red-600 font-bold" : "text-gray-600"}`}>
-            {t.deadline ? formatDate(t.deadline) : "—"}{overdue ? " (overdue)" : ""}
-          </td>
-          <td className="px-4 py-3 text-xs whitespace-nowrap"><RemainingCell t={t} today={today} /></td>
           <td className="px-4 py-3">
             {completion === null ? <span className="text-gray-300 text-xs">—</span> : (
               <div className="flex items-center gap-2 min-w-[70px]">
@@ -304,7 +273,7 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
         </tr>
         {hasSubs && isOpen && (
           <tr className="bg-gray-50/60">
-            <td colSpan={12} className="px-12 py-3">
+            <td colSpan={8} className="px-12 py-3">
               <SubtaskChecklist subtasks={t.subtasks} onProgress={(done, total, status) => onSubProgress(t.id, done, total, status)} />
             </td>
           </tr>
@@ -367,11 +336,8 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
                 { header: "Task", flex: 2.4 },
                 { header: "District", flex: 1.2 },
                 { header: "Priority", flex: 0.9 },
-                { header: "Assignee", flex: 1.3 },
                 { header: "Created By", flex: 1.3 },
                 { header: "Duration", flex: 1 },
-                { header: "Assigned On", flex: 1 },
-                { header: "Due Date", flex: 1 },
                 { header: "Completion", flex: 0.9 },
                 { header: "Status", flex: 1 },
               ],
@@ -382,11 +348,8 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
                   t.title || "",
                   t.district_name || "—",
                   t.priority || "—",
-                  t.assignee_name || t.team_name || "Unassigned",
                   t.created_by_name || "—",
                   durationLabel(t),
-                  t.assigned_at || t.created_at ? formatDate(t.assigned_at || t.created_at) : "—",
-                  t.deadline ? formatDate(t.deadline) : "—",
                   pct === null ? "—" : `${pct}%`,
                   (t.status || "").replace(/_/g, " "),
                 ];
@@ -446,12 +409,8 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
                 <th className="px-4 py-3 font-semibold text-gray-600 w-12">S.No.</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Task</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Priority</th>
-                <th className="px-4 py-3 font-semibold text-gray-600">Assignee</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Created By</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Duration</th>
-                <th className="px-4 py-3 font-semibold text-gray-600">Assigned On</th>
-                <th className="px-4 py-3 font-semibold text-gray-600">Due Date</th>
-                <th className="px-4 py-3 font-semibold text-gray-600">Remaining</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Completion</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Status</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Action</th>
@@ -462,7 +421,7 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
                 <Fragment key={g.key}>
                   {/* DATE header */}
                   <tr className="bg-[#0B3A82]/[0.06] border-t-2 border-[#0B3A82]/15">
-                    <td colSpan={12} className="px-4 py-2">
+                    <td colSpan={8} className="px-4 py-2">
                       <div className="flex items-center gap-2 text-sm font-bold text-[#0B3A82]">
                         <Calendar size={15} className="text-[#164FA3]" />
                         <span>{g.label}</span>
@@ -482,7 +441,7 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
                     return (
                       <Fragment key={u.key}>
                         <tr className="bg-gray-50 border-t border-gray-100">
-                          <td colSpan={12} className="px-4 py-1.5">
+                          <td colSpan={8} className="px-4 py-1.5">
                             <button
                               type="button"
                               onClick={() => multi && toggleGroup(gk)}
