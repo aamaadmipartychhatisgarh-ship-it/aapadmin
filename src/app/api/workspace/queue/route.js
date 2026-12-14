@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { ensureContactAssignmentsSchema } from "@/lib/contactAssignments";
 import { postContactSql, reconcilePostAssignments, releaseMisroutedFor } from "@/lib/contactManagedBy";
 import { isMemberContact } from "@/lib/memberWorkflow";
 import { getServerSession } from "next-auth/next";
@@ -248,38 +249,45 @@ export async function GET(req) {
       poolCount = n;
     }
 
-    // TOTAL ASSIGNED — EVERY contact assigned to this caller, whatever its Worker Status (Pending, Done) or follow-up date —
-    // exactly what Zone Contacts shows as "Assigned to you". Open = still to call (due + scheduled); Done = already completed
-    // contacts that were assigned (e.g. picked in Zone Contacts): they are listed in their own section and can be opened again.
-    const [{ total_assigned, open_assigned }] = await query(
-      `SELECT COUNT(*) AS total_assigned, COALESCE(SUM(c.is_completed = 0), 0) AS open_assigned FROM contacts c
-        WHERE c.assigned_to_user_id = ?${notWrong}${notInterested}${repeatOff}${notPending}`,
+    // TOTAL ASSIGNED = every open contact assigned to this caller (any follow-up date) + "Done & assigned": contacts that were
+    // ALREADY Done when they were assigned to this caller (e.g. taken in Zone Contacts) and have not been called since. A contact
+    // the caller completed themselves keeps its assignment (history), so "completed + assigned" alone would count every call the
+    // caller ever finished — that is NOT used. The Done set is read from the open assignment records (indexed by caller) and
+    // checked against calls by contact (indexed), so it stays small and cheap on every 10-second refresh.
+    const [{ total_open }] = await query(
+      `SELECT COUNT(*) AS total_open FROM contacts c
+        WHERE c.assigned_to_user_id = ? AND c.is_completed = 0${notWrong}${notInterested}${repeatOff}${notPending}`,
       [userId]
     );
-    const done = await query(
-      `SELECT c.id, c.person_name, c.phone_number, c.follow_up_date, c.assigned_at, c.is_completed, ld.name AS district_name,
-              (SELECT cs.name FROM call_logs cl JOIN call_statuses cs ON cs.id = cl.status_id WHERE cl.contact_id = c.id ORDER BY cl.id DESC LIMIT 1) AS last_status
-         FROM contacts c LEFT JOIN locations ld ON ld.id = c.district_id
-        WHERE c.assigned_to_user_id = ? AND c.is_completed = 1${notWrong}${notInterested}${repeatOff}${notPending}
-        ORDER BY c.assigned_at IS NULL ASC, c.assigned_at DESC, c.id DESC
-        LIMIT 1000`,
-      [userId]
-    ).catch(async (e) => {
-      if (!/call_logs|status_id|contact_id/i.test(e?.message || "")) throw e;
-      return query(
-        `SELECT c.id, c.person_name, c.phone_number, c.follow_up_date, c.assigned_at, c.is_completed, ld.name AS district_name, NULL AS last_status
-           FROM contacts c LEFT JOIN locations ld ON ld.id = c.district_id
-          WHERE c.assigned_to_user_id = ? AND c.is_completed = 1${notWrong}${notInterested}${repeatOff}${notPending}
-          ORDER BY c.assigned_at IS NULL ASC, c.assigned_at DESC, c.id DESC LIMIT 1000`, [userId]);
-    });
-
+    let done = [];
+    try {
+      await ensureContactAssignmentsSchema();
+      done = await query(
+        `SELECT c.id, c.person_name, c.phone_number, c.assigned_at, ld.name AS district_name
+           FROM contact_assignments a
+           JOIN contacts c ON c.id = a.contact_id
+           LEFT JOIN locations ld ON ld.id = c.district_id
+          WHERE a.caller_id = ? AND a.ended_at IS NULL
+            AND c.assigned_to_user_id = ? AND c.is_completed = 1${notWrong}${notInterested}${repeatOff}${notPending}
+            AND NOT EXISTS (SELECT 1 FROM calls k WHERE k.contact_id = c.id AND k.called_at >= a.assigned_at)
+          ORDER BY a.assigned_at DESC, c.id DESC
+          LIMIT 500`,
+        [userId, userId]
+      );
+      const seenDone = new Set();
+      done = done.filter((r) => (seenDone.has(r.id) ? false : (seenDone.add(r.id), true)));
+    } catch (e) {
+      console.error("workspace queue: done-assigned lookup failed:", e?.message || e);
+      done = [];
+    }
+    const total_assigned = (Number(total_open) || 0) + done.length;
     return NextResponse.json({
       assigned,
       assigned_total,
-      total_assigned: Number(total_assigned) || 0,
-      open_assigned: Number(open_assigned) || 0,
+      total_assigned,
+      open_assigned: Number(total_open) || 0,
       done,
-      done_total: (Number(total_assigned) || 0) - (Number(open_assigned) || 0),
+      done_total: done.length,
       assigned_all_total: all_total,
       scheduled,
       scheduled_total,
