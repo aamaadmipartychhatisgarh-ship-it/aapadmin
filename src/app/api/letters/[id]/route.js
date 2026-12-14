@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { ensureLetterTables, letterSession, docTitle, readLetterBody, letterStatus } from "@/lib/letters";
 import { normalizeDocument } from "@/lib/letterTemplates";
+import { markAnnouncedFromLetter } from "@/lib/announcementPending";
 import { saveLetterWithRegister, markLetterDeleted } from "@/lib/letterRegister";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,13 @@ export async function PUT(req, { params }) {
   // status: "final" (Mark as Final) | "draft" | omitted (keeps the letter's own status).
   const r = await saveLetterWithRegister({ docId: Number(id), doc, title: docTitle, template: String(doc.template || "custom").slice(0, 40), userId: session.user.id, status: body?.status || null });
   if (r.error) return NextResponse.json({ message: r.error }, { status: r.status });
-  return NextResponse.json({ id: r.id, ref_no: r.ref_no, renumbered: r.renumbered, status: r.status, message: "Saved." });
+  // FINAL only: the people this letter announces leave Announcement Pending (a Draft never removes anyone).
+  let announced = 0;
+  if (r.status === "final") {
+    try { announced = await markAnnouncedFromLetter(r.id, { ...doc, ref_no: r.ref_no }); }
+    catch (e) { console.error("[announcement-pending] final:", e?.message || e); }
+  }
+  return NextResponse.json({ id: r.id, ref_no: r.ref_no, renumbered: r.renumbered, status: r.status, announced, message: "Saved." });
 }
 
 export async function DELETE(_req, { params }) {

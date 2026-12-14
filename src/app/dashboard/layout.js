@@ -87,7 +87,7 @@ const CALLER_NAV = [
   { name: "Contacts", href: "/dashboard/zone-contacts", icon: Users },
   { name: "Complaints", href: "/dashboard/complaints", icon: MessageSquare },
   { name: "My Tasks", href: "/dashboard/tasks", icon: ClipboardList },
-  // Callers run the Worker & Voter Registration drive on the ground (access is also
+  // Callers run the Worker Registration drive on the ground (access is also
   // enforced by role in the page guard + every /api/registration route).
   { name: "Registrations", href: "/dashboard/admin/voter-registration?tab=people", icon: Vote },
   { name: "Worker Registration", href: "/dashboard/admin/voter-registration?tab=workers", icon: UserCheck },
@@ -356,7 +356,7 @@ export default function DashboardLayout({ children }) {
       { name: "Tasks", href: "/dashboard/tasks", icon: ClipboardList },
       { name: "Announcement", href: "/dashboard/admin/announcement", icon: Megaphone },
       { name: "Leader Assessment", href: "/dashboard/leader-assessment", icon: Gauge },
-      { name: "Worker & Voter Registration", href: "/dashboard/admin/voter-registration", icon: Vote },
+      { name: "Worker Registration", href: "/dashboard/admin/voter-registration", icon: Vote },
       { name: "Events", href: "/dashboard/admin/events", icon: CalendarClock },
       { name: "Complaints", href: "/dashboard/admin/complaints", icon: MessageSquare },
       // Reports Audit Phase 0: these three were present for state_admin down
@@ -394,7 +394,7 @@ export default function DashboardLayout({ children }) {
       { name: "Caller Report", href: "/dashboard/admin/caller-report", icon: TrendingUp },
       { name: "Tasks", href: "/dashboard/tasks", icon: ClipboardList },
       { name: "Announcement", href: "/dashboard/admin/announcement", icon: Megaphone },
-      { name: "Worker & Voter Registration", href: "/dashboard/admin/voter-registration", icon: Vote },
+      { name: "Worker Registration", href: "/dashboard/admin/voter-registration", icon: Vote },
       { name: "Complaints", href: "/dashboard/admin/complaints", icon: MessageSquare },
       { name: "Social Command", href: "/dashboard/social-management", icon: Share2 },
       { name: "Media", href: "/dashboard/media", icon: Newspaper },

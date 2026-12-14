@@ -80,11 +80,11 @@ export async function wrongNumberSourceFilter(value, alias = "c") {
 
 // Unified Status Management page: every record maps to exactly one of three origins, from the existing fields only -
 //   unfiltered_calls : contacts.source = 'unfiltered_calls' OR contacts.source_unfiltered_contact_id set (Unfiltered rows themselves)
-//   registration     : contacts.source_registration_id set (Worker & Voter Registration), and not from Unfiltered Calls
+//   registration     : contacts.source_registration_id set (Worker Registration), and not from Unfiltered Calls
 //   contact_page     : every other contact - it lives in the Contact module with no other recorded origin marker
 export const STATUS_SOURCES = [
   { value: "contact_page", label: "Contact Page" },
-  { value: "registration", label: "Worker & Voter Registration Page" },
+  { value: "registration", label: "Worker Registration Page" },
   { value: "unfiltered_calls", label: "Unfiltered Calls" },
 ];
 export async function sourceKeySql(alias = "c") {

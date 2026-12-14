@@ -35,7 +35,7 @@ export default function Page() {
 
 // Status Management - the ONE consolidated page for the former Wrong Number, Not Interested, 10+ Times Switched Off and
 // 10+ Times Incoming Off pages: a single Status dropdown (every calling status + Not Interested) and a single Source dropdown
-// (Contact Page / Worker & Voter Registration Page / Unfiltered Calls) over one server-side list (/api/admin/status-management).
+// (Contact Page / Worker Registration Page / Unfiltered Calls) over one server-side list (/api/admin/status-management).
 // Exported so the Contacts page can render the SAME dashboard as its Status Management tab - one component, one data source.
 export function WrongNumbersDashboard({ session, oversight, canDelete }) {
   return <Body canDelete={canDelete} readOnly={!oversight} embedded />;
@@ -253,7 +253,7 @@ function Body({ canDelete, readOnly = false }) {
         <select value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)} className={sel}><option value="">All assemblies</option>{assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
         <select value={caller} onChange={(e) => setCaller(e.target.value)} className={sel}><option value="">All callers</option>{callers.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}</select>
         <select value={statusF} onChange={(e) => setStatusF(e.target.value)} className={sel} aria-label="Status" data-testid="sm-status-filter"><option value="">All statuses</option>{statusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}{statusF && !statusOpts.some((o) => o.value === statusF) && <option value={statusF}>{statusF}</option>}</select>
-        <select value={sourceF} onChange={(e) => setSourceF(e.target.value)} className={sel} aria-label="Source" data-testid="sm-source-filter"><option value="">All sources</option>{(sourceOpts.length ? sourceOpts : [{ value: "contact_page", label: "Contact Page" }, { value: "registration", label: "Worker & Voter Registration Page" }, { value: "unfiltered_calls", label: "Unfiltered Calls" }]).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+        <select value={sourceF} onChange={(e) => setSourceF(e.target.value)} className={sel} aria-label="Source" data-testid="sm-source-filter"><option value="">All sources</option>{(sourceOpts.length ? sourceOpts : [{ value: "contact_page", label: "Contact Page" }, { value: "registration", label: "Worker Registration Page" }, { value: "unfiltered_calls", label: "Unfiltered Calls" }]).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
         <select value={assignF} onChange={(e) => setAssignF(e.target.value)} className={sel} aria-label="Assignment" data-testid="sm-assign-filter"><option value="">Any assignment</option><option value="assigned">Assigned</option><option value="unassigned">Unassigned</option></select>
         <select value={reasonF} onChange={(e) => setReasonF(e.target.value)} className={sel}><option value="">Any reason</option>{WRONG_NUMBER_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</select>
         <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} title="Marked from" className={sel} />

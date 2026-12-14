@@ -324,7 +324,7 @@ export default function RegistrationApp() {
         <div className="max-w-md w-full bg-white border border-gray-200 rounded-2xl shadow-sm p-8 text-center">
           <div className="w-14 h-14 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto mb-4"><Shield size={26} /></div>
           <h2 className="text-lg font-bold text-gray-900">Access Denied</h2>
-          <p className="text-sm text-gray-500 mt-2">Worker &amp; Voter Registration is available to administrators and to Callers with an assigned Zone.</p>
+          <p className="text-sm text-gray-500 mt-2">Worker Registration is available to administrators and to Callers with an assigned Zone.</p>
           <button onClick={() => router.push("/dashboard")} className={`${btnCls} mt-6 text-white`} style={{ background: BRAND }}>Back to Dashboard</button>
         </div>
       </div>
@@ -351,7 +351,7 @@ export default function RegistrationApp() {
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white" style={{ background: BRAND }}><Vote size={22} /></div>
           <div>
-            <h1 className="text-xl font-bold text-gray-900">Worker &amp; Voter Registration</h1>
+            <h1 className="text-xl font-bold text-gray-900">Worker Registration</h1>
             <p className="text-sm text-gray-500">Unique worker links · automatic attribution</p>
           </div>
         </div>
@@ -1518,7 +1518,15 @@ function PeopleTab({ filterQs, onError, canDelete = false, canConvert = false, p
                   <td className="px-3 py-2.5">
                     <Avatar name={p.name} src={p.photo_url} size={34} square className="bg-[#164FA3]/10 border border-gray-200" textClassName="text-[#164FA3] text-[11px]" />
                   </td>
-                  <td className="px-3 py-2.5 font-semibold text-gray-900">{p.name}</td>
+                  <td className="px-3 py-2.5 font-semibold text-gray-900">
+                    {p.name}
+                    {/* Worker / Candidate — picked as the first field of the /join form. */}
+                    {p.person_type === "worker" && (
+                      <span data-testid="reg-kind" className={`block w-fit mt-1 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded ${p.registration_kind === "candidate" ? "bg-amber-100 text-amber-800" : "bg-blue-50 text-[#164FA3]"}`}>
+                        {p.registration_kind === "candidate" ? "Candidate" : "Worker"}
+                      </span>
+                    )}
+                  </td>
                   <td className="px-3 py-2.5 whitespace-nowrap">
                     {p.mobile || "—"}
                     <PhoneActions phone={p.mobile} name={p.name} size={14} className="mt-1 flex"

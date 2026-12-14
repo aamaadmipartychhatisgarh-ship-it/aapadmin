@@ -226,6 +226,20 @@ export async function PUT(req, { params }) {
     // case-insensitively, or create it) and store its id in ward_id — so the
     // value keeps displaying across Workers/Contacts/Reports, which read the
     // ward via that id. Empty text clears the ward.
+    // LOCATION RETENTION: Zone / Lok Sabha / District / Assembly / Block (ward) / Booth are
+    // never cleared by a blank that rides along with an unrelated edit, a status change or a
+    // form that was opened without the value. A blank only clears a field when the form
+    // was opened WITH a value for it (location_prev) — i.e. the user deliberately emptied
+    // it or changed a parent location. A non-blank value is a manual edit and is saved.
+    {
+      const blank = (v) => v == null || String(v).trim() === "";
+      const prev = data.location_prev && typeof data.location_prev === "object" ? data.location_prev : {};
+      for (const f of ["zone_id", "lok_sabha_id", "district_id", "assembly_id", "ward_id", "booth_id"]) {
+        if (f in data && blank(data[f]) && blank(prev[f])) delete data[f];
+      }
+      if ("ward_name" in data && blank(data.ward_name) && blank(prev.ward_name) && blank(prev.ward_id)) delete data.ward_name;
+      delete data.location_prev;
+    }
     if ("ward_name" in data) {
       data.ward_id = await resolveOrCreateWard(data.ward_name, ("assembly_id" in data && data.assembly_id) ? data.assembly_id : null);
     }

@@ -24,7 +24,7 @@ function linkMobile(v) {
   return k && k.length === 10 ? k : null;
 }
 
-// POST { contact_id }  —  Generate (or REUSE) a Worker & Voter Registration link
+// POST { contact_id }  —  Generate (or REUSE) a Worker Registration link
 // for an existing Contact (§Contacts↔Registration integration). The Contact is the
 // source of truth: its name + phone are reused, and the worker row keeps the stable
 // contact_id so the roster/registration always resolve back to the same Contact

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Languages, Loader2, ShieldAlert, UserPlus, Vote, ImagePlus, Camera, List as ListIcon, ArrowLeft, FileDown, Pencil } from "lucide-react";
+import { CheckCircle2, Languages, Loader2, ShieldAlert, UserPlus, ImagePlus, Camera, List as ListIcon, ArrowLeft, FileDown, Pencil } from "lucide-react";
 import { RatingScale } from "@/components/KaryakartaRating";
 import { prepareImageForUpload } from "@/lib/clientImage";
 import PhoneActions from "@/components/PhoneActions";
@@ -52,18 +52,19 @@ const STRINGS = {
     loadingBlocks: "ब्लॉक लोड हो रहे हैं…",
     errBlockName: "कृपया ब्लॉक चुनें.",
     blocksLoadErr: "ब्लॉक लोड नहीं हो सके. कृपया दोबारा प्रयास करें.",
-    list: "सूची", myVoters: "मेरे वोटर", myWorkers: "मेरे Worker", exportPdf: "PDF डाउनलोड करें",
+    list: "सूची", myWorkers: "मेरे Worker", exportPdf: "PDF डाउनलोड करें",
     callAct: "कॉल करें", smsAct: "SMS भेजें", waAct: "WhatsApp", noValidMobile: "मान्य मोबाइल नंबर नहीं है",
     lastAction: "अंतिम कार्रवाई", initiated: "शुरू की गई", actCall: "कॉल", actSms: "SMS", actWa: "WhatsApp",
     edit: "संपादित करें", editTitle: "रिकॉर्ड संपादित करें", saveChanges: "बदलाव सहेजें", cancel: "रद्द करें", updated: "रिकॉर्ड अपडेट हो गया.", editFailed: "बदलाव सहेजे नहीं जा सके. कृपया दोबारा प्रयास करें.",
-    backToForm: "फॉर्म पर वापस जाएँ", totalVoters: "कुल वोटर", totalWorkers: "कुल Worker",
+    backToForm: "फॉर्म पर वापस जाएँ", totalWorkers: "कुल Worker",
     noRecords: "अभी तक कोई रिकॉर्ड नहीं.", listLoadErr: "सूची लोड नहीं हो सकी. कृपया दोबारा प्रयास करें.",
     handledBy: "पंजीयन कर रहे हैं", logout: "लॉगआउट",
     handlerTitle: "Worker पंजीयन", enterRegdMobile: "अपना पंजीकृत मोबाइल नंबर दर्ज करें",
-    loginTitle: "Worker लॉगिन", loginHint: "अपने इन-चार्ज से मिला उपयोगकर्ता नाम और पासवर्ड दर्ज करें.",
-    usernameLabel: "उपयोगकर्ता नाम (आपका नाम)", usernamePh: "आपका नाम", passwordLabel: "पासवर्ड", passwordPh: "पासवर्ड",
+    loginTitle: "Worker लॉगिन", loginHint: "Worker या Candidate चुनें, फिर अपना मोबाइल नंबर और पासवर्ड दर्ज करें.",
+    usernameLabel: "मोबाइल नंबर", usernamePh: "10 अंकों का मोबाइल नंबर",
+    kindLabel: "Worker / Candidate", candidate: "Candidate (प्रत्याशी)", errKind: "कृपया Worker या Candidate चुनें.", passwordLabel: "पासवर्ड", passwordPh: "पासवर्ड",
     signIn: "साइन इन करें", signingIn: "साइन इन हो रहा है…",
-    errLogin: "गलत उपयोगकर्ता नाम या पासवर्ड.", errLoginFields: "कृपया उपयोगकर्ता नाम और पासवर्ड भरें.",
+    errLogin: "गलत मोबाइल नंबर या पासवर्ड.", errLoginFields: "कृपया मोबाइल नंबर और पासवर्ड भरें.",
     generateOtp: "OTP भेजें", otpVerifyTitle: "OTP सत्यापन", enterOtp: "OTP दर्ज करें",
     verifyOtp: "OTP सत्यापित करें", resendOtp: "OTP दोबारा भेजें", changeMobile: "नंबर बदलें",
     otpSentTo: "OTP भेजा गया:", notRegistered: "आप पंजीकृत नहीं हैं.", addAnother: "एक और Worker जोड़ें",
@@ -75,12 +76,8 @@ const STRINGS = {
     verifyUnavailable: "मोबाइल सत्यापन अभी उपलब्ध नहीं है. कृपया बाद में प्रयास करें.",
     section1: "पंजीयन फॉर्म",
     personType: "प्रकार",
-    voter: "मतदाता",
     worker: "Worker",
-    chooseTypeTitle: "आप किसका पंजीयन करना चाहते हैं?",
-    chooseTypeSub: "आरंभ करने के लिए प्रकार चुनें",
     workerDesc: "पार्टी Worker के रूप में पंजीयन करें",
-    voterDesc: "मतदाता के रूप में पंजीयन करें",
     changeType: "प्रकार बदलें",
     name: "नाम", namePh: "पूरा नाम",
     mobile: "मोबाइल नंबर", mobilePh: "10 अंकों का नंबर",
@@ -127,18 +124,19 @@ const STRINGS = {
     loadingBlocks: "Loading Blocks…",
     errBlockName: "Please select a Block.",
     blocksLoadErr: "Could not load Blocks. Please try again.",
-    list: "List", myVoters: "My Voters", myWorkers: "My Workers", exportPdf: "Export PDF",
+    list: "List", myWorkers: "My Workers", exportPdf: "Export PDF",
     callAct: "Call", smsAct: "Send SMS", waAct: "WhatsApp", noValidMobile: "No valid mobile number",
     lastAction: "Last action", initiated: "initiated", actCall: "Call", actSms: "SMS", actWa: "WhatsApp",
     edit: "Edit", editTitle: "Edit record", saveChanges: "Save changes", cancel: "Cancel", updated: "Record updated.", editFailed: "Could not save the changes. Please try again.",
-    backToForm: "Back to form", totalVoters: "Total Voters", totalWorkers: "Total Workers",
+    backToForm: "Back to form", totalWorkers: "Total Workers",
     noRecords: "No records yet.", listLoadErr: "Could not load the list. Please try again.",
     handledBy: "Registration handled by", logout: "Logout",
     handlerTitle: "Worker Registration", enterRegdMobile: "Enter your registered mobile number",
-    loginTitle: "User Login", loginHint: "Enter the username and password given to you by your in-charge.",
-    usernameLabel: "Username (your name)", usernamePh: "Your name", passwordLabel: "Password", passwordPh: "Password",
+    loginTitle: "User Login", loginHint: "Select Worker or Candidate, then enter your mobile number and password.",
+    usernameLabel: "Mobile Number", usernamePh: "10-digit mobile number",
+    kindLabel: "Worker / Candidate", candidate: "Candidate", errKind: "Please select Worker or Candidate.", passwordLabel: "Password", passwordPh: "Password",
     signIn: "Sign In", signingIn: "Signing in…",
-    errLogin: "Incorrect username or password.", errLoginFields: "Please enter your username and password.",
+    errLogin: "Incorrect mobile number or password.", errLoginFields: "Please enter your mobile number and password.",
     generateOtp: "Generate OTP", otpVerifyTitle: "OTP Verification", enterOtp: "Enter OTP",
     verifyOtp: "Verify OTP", resendOtp: "Resend OTP", changeMobile: "Change number",
     otpSentTo: "OTP sent to:", notRegistered: "You are not registered.", addAnother: "Add another worker",
@@ -150,12 +148,8 @@ const STRINGS = {
     verifyUnavailable: "Mobile verification is not available right now. Please try again later.",
     section1: "Registration Form",
     personType: "Person Type",
-    voter: "Voter",
     worker: "Worker",
-    chooseTypeTitle: "What would you like to register?",
-    chooseTypeSub: "Choose a type to begin",
     workerDesc: "Register as a party worker",
-    voterDesc: "Register as a voter",
     changeType: "Change type",
     name: "Name", namePh: "Full name",
     mobile: "Mobile Number", mobilePh: "10-digit number",
@@ -271,7 +265,14 @@ export default function PublicRegistrationForm({ token }) {
   // deliberate up-front choice, not a buried Yes/No. Kept in sessionStorage so a
   // refresh mid-session cannot silently flip Worker↔Voter (§7); browser
   // back/forward never touch it because it is pure client state, not the URL (§8).
-  const [regType, setRegType] = useState("worker"); // always "worker" — the Worker / Voter choice step is gone
+  // Worker / Candidate — the FIRST field of /join (chosen on the sign-in screen and
+  // changeable at the top of the form). Saved with the registration (registration_kind).
+  // Kept per tab in sessionStorage so a refresh does not lose it.
+  const [regKind, setRegKindState] = useState("");
+  const setRegKind = (k) => {
+    setRegKindState(k);
+    try { if (k) sessionStorage.setItem(REGKIND_KEY, k); else sessionStorage.removeItem(REGKIND_KEY); } catch { /* storage off */ }
+  };
   const [workerRating, setWorkerRating] = useState("");
   const [name, setName] = useState("");
   const [mobile, setMobile] = useState("");
@@ -367,6 +368,7 @@ export default function PublicRegistrationForm({ token }) {
   // Per-tab, per-link key: /join and each /r/<token> keep their own choice, so a
   // choice made on one link never leaks into another opened in the same tab.
   const REGTYPE_KEY = `aap_reg_type_${token || "join"}`;
+  const REGKIND_KEY = `aap_reg_kind_${token || "join"}`;
 
   // Restore the language this phone last used, and keep the clock ticking for
   // the "what is about to be recorded" line (the real stamp is server-side).
@@ -376,6 +378,7 @@ export default function PublicRegistrationForm({ token }) {
     // form (§7). The data fetch below keeps the loader up until it resolves, so
     // this synchronous restore lands before the selection/form choice is drawn.
     try { sessionStorage.removeItem(REGTYPE_KEY); } catch { /* storage off */ }
+    try { const k = sessionStorage.getItem(REGKIND_KEY); if (k === "worker" || k === "candidate") setRegKindState(k); } catch { /* storage off */ }
     const tick = () => setNow(new Date());
     tick();
     const id = setInterval(tick, 30000);
@@ -444,25 +447,6 @@ export default function PublicRegistrationForm({ token }) {
     // register.
   }
 
-  // First-step choice: pick Worker or Voter, then the matching form opens. The
-  // choice sets the record type directly and is remembered for this session.
-  function chooseType(next) {
-    setRegType(next);
-    setPersonType(next);
-    setErr("");
-    try { sessionStorage.setItem(REGTYPE_KEY, next); } catch { /* storage off */ }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  // Go back to the selection screen (user-initiated) and clear the person fields
-  // so nothing typed under one type carries into the other.
-  function backToSelection() {
-    setRegType(null);
-    try { sessionStorage.removeItem(REGTYPE_KEY); } catch { /* storage off */ }
-    resetPerson();
-    setErr("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
 
   // Upload the chosen photo to the persistent store; keep a local preview. The photo is OPTIONAL: any problem here only shows a message
   // and the form can still be submitted without it. prepareImageForUpload accepts what phones really hand over (empty mime type, HEIC,
@@ -494,9 +478,8 @@ export default function PublicRegistrationForm({ token }) {
     setSession({ required: true, authenticated: false });
     setSubmittedWorker(false);
     resetPerson();
-    // A new handler may log in next — make them choose the type afresh.
-    setRegType(null);
-    try { sessionStorage.removeItem(REGTYPE_KEY); } catch { /* ignore */ }
+    // A new handler may log in next — make them choose Worker / Candidate afresh.
+    setRegKind("");
   }
 
   // Verification is required only when the drive says so AND a provider is
@@ -588,6 +571,7 @@ export default function PublicRegistrationForm({ token }) {
     setErr("");
     // The top question decides the record type: हाँ → worker, ना → voter.
     const isWorker = personType === "worker";
+    if (!regKind) { setErr(t.errKind); return; }
     if (!name.trim()) { setErr(t.errName); return; }
     if (!validMobile(mobile)) { setErr(t.errMobile); return; }
     if (!assemblyId) { setErr(t.errConstituency); return; }
@@ -608,6 +592,7 @@ export default function PublicRegistrationForm({ token }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           person_type: effectiveType,
+          registration_kind: regKind,
           name: name.trim(),
           mobile: mobile.trim(),
           address: address.trim(),
@@ -711,7 +696,7 @@ export default function PublicRegistrationForm({ token }) {
     const onAuthed = (handler) => setSession({ required: true, authenticated: true, handler });
     return token
       ? <RegOtpGate base={otpBase} t={t} campaignName={boot?.campaign?.name} toggleLang={toggleLang} onVerified={onAuthed} />
-      : <RegLoginGate t={t} campaignName={boot?.campaign?.name} toggleLang={toggleLang} onLoggedIn={onAuthed} />;
+      : <RegLoginGate t={t} campaignName={boot?.campaign?.name} toggleLang={toggleLang} onLoggedIn={onAuthed} kind={regKind} onKind={setRegKind} />;
   }
 
   if (loading) {
@@ -741,65 +726,6 @@ export default function PublicRegistrationForm({ token }) {
 
   const c = boot.campaign || {};
 
-  // STEP 1 — the first thing shown once the link is valid (and, on a worker
-  // link, once the handler has verified): choose Worker or Voter. No worker
-  // fields, and no old "कार्यकर्ता बनना है?" Yes/No — the type is picked here and
-  // then the matching form opens (§1–§4).
-  if (!regType) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <header className="text-white" style={{ background: BRAND }}>
-          <div className="max-w-xl mx-auto px-4 py-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-white/70">{t.org}</p>
-                <h1 className="text-lg font-bold mt-0.5">{c.name || t.fallbackTitle}</h1>
-              </div>
-              {LangButton}
-            </div>
-          </div>
-        </header>
-
-        <main className="max-w-xl mx-auto px-4 py-6 space-y-5">
-          {/* Who is handling this session (worker link) stays visible here too. */}
-          {session?.authenticated && session.handler && (
-            <HandlerBadge handler={session.handler} onLogout={handlerLogout} t={t} />
-          )}
-
-          <div className="text-center pt-2">
-            <h2 className="text-lg font-bold text-gray-900">{t.chooseTypeTitle}</h2>
-            <p className="text-sm text-gray-500 mt-1">{t.chooseTypeSub}</p>
-          </div>
-
-          {/* Two large, stacked-on-mobile choices — simple and thumb-friendly. */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button type="button" onClick={() => chooseType("worker")}
-                    className="rounded-2xl border-2 border-gray-200 bg-white p-5 text-left hover:border-[#164FA3] hover:shadow-sm transition flex items-start gap-3">
-              <span className="w-12 h-12 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: ACCENT }}>
-                <UserPlus size={22} />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-base font-bold text-gray-900">{t.worker}</span>
-                <span className="block text-[13px] text-gray-500 mt-0.5">{t.workerDesc}</span>
-              </span>
-            </button>
-            <button type="button" onClick={() => chooseType("voter")}
-                    className="rounded-2xl border-2 border-gray-200 bg-white p-5 text-left hover:border-[#164FA3] hover:shadow-sm transition flex items-start gap-3">
-              <span className="w-12 h-12 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: ACCENT }}>
-                <Vote size={22} />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-base font-bold text-gray-900">{t.voter}</span>
-                <span className="block text-[13px] text-gray-500 mt-0.5">{t.voterDesc}</span>
-              </span>
-            </button>
-          </div>
-
-          <p className="text-center text-[11px] text-gray-400 pt-2">{t.footer}</p>
-        </main>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -851,15 +777,9 @@ export default function PublicRegistrationForm({ token }) {
           <input ref={honeypot} name="website" tabIndex={-1} autoComplete="off" aria-hidden="true"
                  className="absolute opacity-0 h-0 w-0 -z-10 pointer-events-none" />
 
-          {/* The registration type was chosen on the first step (§1–§3). It is
-              shown here as a compact, changeable summary — never the old
-              "कार्यकर्ता बनना है?" Yes/No. "Change type" returns to that step. */}
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5">
-            <span className="inline-flex items-center gap-2 text-sm font-semibold text-gray-800">
-              {personType === "worker" ? <UserPlus size={16} style={{ color: ACCENT }} /> : <Vote size={16} style={{ color: ACCENT }} />}
-              {personType === "worker" ? t.worker : t.voter}
-            </span>
-          </div>
+          {/* FIRST field: Worker / Candidate (picked on the sign-in screen; can be
+              changed here). Saved with the registration and shown on its record. */}
+          <KindPicker t={t} value={regKind} onChange={setRegKind} />
 
           {/* Worker identity — the matched Contact's photo alongside the worker's
               name, Worker/Contact ID and mobile (§1). Appears the moment the entered
@@ -1067,7 +987,7 @@ export default function PublicRegistrationForm({ token }) {
           </div>
           {token
             ? <RegOtpGate base={otpBase} t={t} campaignName={boot?.campaign?.name} toggleLang={toggleLang} onVerified={onReauthed} />
-            : <RegLoginGate t={t} campaignName={boot?.campaign?.name} toggleLang={toggleLang} onLoggedIn={onReauthed} />}
+            : <RegLoginGate t={t} campaignName={boot?.campaign?.name} toggleLang={toggleLang} onLoggedIn={onReauthed} kind={regKind} onKind={setRegKind} />}
           <div className="max-w-xl mx-auto px-4 pb-6">
             <button type="button" onClick={() => { resubmitRef.current = false; setReauth(false); }} className="w-full text-sm text-gray-500 underline">{t.cancel || "Cancel"}</button>
           </div>
@@ -1120,7 +1040,7 @@ function PublicList({ token, t, lang, constituencies, initial, onBack, toggleLan
       <main className="max-w-xl mx-auto px-4 py-5 space-y-4">
 
         <div className="flex items-baseline justify-between px-1">
-          <span className="text-sm font-semibold text-gray-700">{type === "worker" ? t.totalWorkers : t.totalVoters}</span>
+          <span className="text-sm font-semibold text-gray-700">{t.totalWorkers}</span>
           <span className="text-2xl font-bold" style={{ color: BRAND }}>{total}</span>
         </div>
 
@@ -1257,7 +1177,7 @@ function EditRegistration({ record, token, t, lang, constituencies, onCancel, on
       <form onSubmit={save} className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[92vh] overflow-y-auto p-4 space-y-4" data-testid="edit-form">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-gray-900">{t.editTitle}</h2>
-          <span className="text-xs font-semibold px-2 py-1 rounded-lg bg-gray-100 text-gray-600">{isWorker ? t.myWorkers : t.myVoters}</span>
+          <span className="text-xs font-semibold px-2 py-1 rounded-lg bg-gray-100 text-gray-600">{record.registration_kind === "candidate" ? t.candidate : t.worker}</span>
         </div>
         <Field label={t.name} required>
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder={t.namePh} maxLength={160} />
@@ -1405,10 +1325,33 @@ function ListThumb({ src, name }) {
   return <div className="w-11 h-11 rounded-full bg-blue-50 border border-blue-100 flex items-center justify-center text-[#164FA3] font-bold shrink-0">{String(name || "?").trim().charAt(0).toUpperCase() || "?"}</div>;
 }
 
+// Worker / Candidate selector — the first field of the /join flow (sign-in screen
+// and the top of the form). Two big buttons; the chosen one is highlighted.
+function KindPicker({ t, value, onChange }) {
+  const opts = [["worker", t.worker], ["candidate", t.candidate]];
+  return (
+    <div data-testid="kind-picker">
+      <span className="block text-sm font-semibold text-gray-800 mb-1.5">{t.kindLabel} <span className="text-red-600">*</span></span>
+      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t.kindLabel}>
+        {opts.map(([k, label]) => {
+          const on = value === k;
+          return (
+            <button key={k} type="button" role="radio" aria-checked={on} data-testid={`kind-${k}`} onClick={() => onChange(k)}
+                    className={`min-h-[48px] rounded-xl border-2 px-3 text-sm font-bold inline-flex items-center justify-center gap-2 transition ${on ? "text-white" : "bg-white text-gray-800 border-gray-200 hover:border-[#164FA3]"}`}
+                    style={on ? { background: BRAND, borderColor: BRAND } : undefined}>
+              {on ? <CheckCircle2 size={16} /> : <UserPlus size={16} style={{ color: ACCENT }} />}{label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // The login gate for the COMMON registration link (/join). The karyakarta signs
 // in with their Name (username) + generated password; the backend verifies it
 // against reg_workers (bcrypt) and issues the session. No per-user URL, no OTP.
-function RegLoginGate({ t, campaignName, toggleLang, onLoggedIn }) {
+function RegLoginGate({ t, campaignName, toggleLang, onLoggedIn, kind, onKind }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1435,6 +1378,7 @@ function RegLoginGate({ t, campaignName, toggleLang, onLoggedIn }) {
   async function submit(e) {
     e?.preventDefault?.();
     setErr("");
+    if (!kind) { setErr(t.errKind); return; }
     if (!username.trim() || !password) { setErr(t.errLoginFields); return; }
     setBusy(true);
     try {
@@ -1472,9 +1416,11 @@ function RegLoginGate({ t, campaignName, toggleLang, onLoggedIn }) {
             <h2 className="text-base font-bold text-gray-900">{t.loginTitle}</h2>
             <p className="text-sm text-gray-500 mt-1">{t.loginHint}</p>
           </div>
+          {/* 1. Worker / Candidate  2. Mobile Number  3. Password */}
+          <KindPicker t={t} value={kind} onChange={onKind} />
           <label className="block">
             <span className="block text-sm font-semibold text-gray-800 mb-1.5">{t.usernameLabel}</span>
-            <input className={inputCls} value={username} onChange={(e) => setUsername(e.target.value)} placeholder={t.usernamePh} autoComplete="username" autoCapitalize="words" />
+            <input className={inputCls} value={username} onChange={(e) => setUsername(e.target.value)} placeholder={t.usernamePh} autoComplete="username" inputMode="tel" data-testid="login-mobile" />
           </label>
           {/* User's existing photo, shown above the password once the username
               identifies them (§2). Placeholder (initials) when no photo exists. */}

@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import {
   Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
   ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw, FileUp, Bold, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop, BadgeCheck, FilePen,
+  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop, BadgeCheck, FilePen, ClipboardPaste,
 } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichText";
@@ -15,6 +15,7 @@ import {
   resolveTextStyle, letterheadBase, LETTERHEAD_LINES, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
+import { resolvePaste, readStoredClip } from "@/lib/announcementClip";
 
 // ANNOUNCEMENT — edit a party-letterhead document (Announcement table, Letter, Appointment Letter, Notice, or a blank
 // letterhead for any other form) with one or more pages, choose fonts / bold / size / alignment for each text block, and
@@ -883,7 +884,7 @@ export default function LetterEditor() {
         : quiet ? (nowStatus === "final" ? "Saved to the Announcement Register." : "Saved as a Draft.")
         : nowStatus === "draft" ? (asNew || !docId ? "Saved as a new Draft." : "Draft saved.")
         : "Saved — the Announcement Register is updated.";
-      flash(`${what}${d.renumbered ? ` Reference No. ${body.ref_no} was already used — this announcement is now ${d.ref_no}.` : ""}`);
+      flash(`${what}${d.announced ? ` ${d.announced} name${d.announced === 1 ? "" : "s"} removed from Announcement Pending.` : ""}${d.renumbered ? ` Reference No. ${body.ref_no} was already used — this announcement is now ${d.ref_no}.` : ""}`);
     }
     loadList();
     return d;
@@ -1021,6 +1022,45 @@ export default function LetterEditor() {
       else setActive({ page: pageI, key: "flow", t: nb.id });
     }
     setPageAt(pageI, { flow }); setPi(pageI);
+  }
+  // PASTE FROM ANNOUNCEMENT PENDING (or any tab-separated copy, e.g. Excel): the table becomes EXACTLY the copied
+  // rows × columns, in the copied order — no extra blank rows or columns. The copied people (RfA review ids) ride along
+  // in pending_refs: a Draft keeps them in Pending; marking the letter Final removes them.
+  const pastedTable = (data, base) => {
+    const columns = data.columns.map((label, i) => ({ label: String(label || `Column ${i + 1}`), width: /name|नाम/i.test(label) && !/पद|designation/i.test(label) ? 3 : 2 }));
+    const rows = data.rows.map((r) => columns.map((_, i) => String(r[i] ?? "")));
+    return { columns, rows, merges: [], cell_bg: {}, cell_nowrap: {}, serial_sizes: {}, pending_refs: data.refs || [], ...(base || {}) };
+  };
+  async function pasteRows(mode, clipText) {
+    setErr(""); setMsg("");
+    const data = await resolvePaste(clipText);
+    if (!data || !data.columns.length) { setErr("Nothing to paste — copy rows on the Announcement Pending page first."); return false; }
+    if (!data.rows.length) { setErr("The copied data has no rows."); return false; }
+    // Close the cell being edited first, so its open editor cannot keep (or write back) the old cell text.
+    try { document.activeElement?.blur?.(); } catch { /* ignore */ }
+    setActive(null); setEditor(null); setCellSel(null);
+    if (mode === "replace" && tbl) {
+      const hasContent = tbl.rows.some((r) => r.some((x) => docToText(x).trim()));
+      if (hasContent && clipText === undefined && !window.confirm("Replace this table’s content with the copied rows?")) return false;
+      setTable(pastedTable(data));
+    } else {
+      const nb = newTable({ head_bg: T.head_bg, head_color: T.head_color, ...pastedTable(data) });
+      setPageAt(pageIdx, { flow: [...page.flow, nb] });
+      setSelTable(nb.id); setOpen((o) => ({ ...o, table: true }));
+    }
+    setMsg(`Pasted ${data.rows.length} row${data.rows.length === 1 ? "" : "s"} × ${data.columns.length} column${data.columns.length === 1 ? "" : "s"}.`);
+    return true;
+  }
+  // Ctrl+V on a table cell with rows copied from Announcement Pending (or several cells from Excel) → the whole table.
+  function onPreviewPaste(e) {
+    if (!e.target?.closest?.('[data-type="table"]')) return;
+    const html = e.clipboardData?.getData("text/html") || "";
+    const text = e.clipboardData?.getData("text/plain") || "";
+    const stored = readStoredClip();
+    const ours = html.includes("data-ann-pending") || (stored && text.trim() && text.replace(/\r\n?/g, "\n").trim() === String(stored.tsv || "").trim());
+    if (!ours && !(text.includes("\t") && text.includes("\n"))) return;   // a normal single-cell paste stays a normal paste
+    e.preventDefault(); e.stopPropagation();
+    pasteRows(tbl ? "replace" : "new", text);
   }
   const addColumn = () => setTable({ columns: [...T.columns, { label: "New column", width: 2 }], rows: T.rows.map((r) => [...r, ""]) });
   const removeColumn = (i) => {
@@ -1318,6 +1358,13 @@ export default function LetterEditor() {
               ))}
               <button type="button" onClick={() => blockAction(pageIdx, "addTable", null)} className="h-8 px-3 rounded-lg bg-blue-50 text-[#164FA3] text-xs font-semibold inline-flex items-center gap-1 hover:bg-blue-100" data-testid="letter-add-table">
                 <Plus size={13} /> Add table</button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="letter-paste-bar">
+              {tbl && <button type="button" onClick={() => pasteRows("replace")} className="h-8 px-3 rounded-lg bg-amber-50 text-amber-800 text-xs font-semibold inline-flex items-center gap-1 hover:bg-amber-100" data-testid="letter-paste-table">
+                <ClipboardPaste size={13} /> Paste copied rows into Table {tables.indexOf(tbl) + 1}</button>}
+              <button type="button" onClick={() => pasteRows("new")} className="h-8 px-3 rounded-lg bg-amber-50 text-amber-800 text-xs font-semibold inline-flex items-center gap-1 hover:bg-amber-100" data-testid="letter-paste-new-table">
+                <ClipboardPaste size={13} /> Paste as new table</button>
+              <span className="text-[11px] text-gray-500">From Announcement Pending: the table becomes exactly the copied rows × columns.</span>
             </div>
             {!tbl && <p className="text-[11px] text-gray-500">No table on this page. “Add table” puts one at the end of the page; “+ Table” on any text block (hover it on the page) puts one right below that text.</p>}
             {tbl && (<>
@@ -1657,7 +1704,7 @@ export default function LetterEditor() {
               cellNowrap={cellTargetValid ? !!targetTable.cell_nowrap[`${cellTarget.r}:${cellTarget.c1}`] : false} onCellNowrap={setCellNowrap}
               onMessage={(m) => flash(m)} />
           </div>
-          <div className="space-y-6" ref={wrapRef}>
+          <div className="space-y-6" ref={wrapRef} onPasteCapture={onPreviewPaste}>
           {doc.pages.map((p, i) => (
             <PagePreview key={i} doc={doc} page={p} index={i} total={doc.pages.length} scale={scale} selected={i === pageIdx}
               onSelect={() => setPi(i)} setPage={(patch) => setPageAt(i, patch)} setCell={(t, ri, ci, v) => setCellAt(i, t, ri, ci, v)} setDoc={set}

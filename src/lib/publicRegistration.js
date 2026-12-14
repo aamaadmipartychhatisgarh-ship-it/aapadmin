@@ -222,7 +222,7 @@ export async function publicOwnList(req, token, type) {
     // signed-in karyakarta's own registrations, never anyone else's).
     if (new URL(req.url).searchParams.get("format") === "pdf") {
       const all = await query(
-        `SELECT p.id, p.person_type, p.name, p.mobile, p.address, p.assembly_name, p.ward_number,
+        `SELECT p.id, p.person_type, p.registration_kind, p.name, p.mobile, p.address, p.assembly_name, p.ward_number,
                 p.ward_name, p.area_booth, p.worker_rating, p.registered_at, w.name AS worker_name
            FROM reg_people p LEFT JOIN reg_workers w ON w.id = p.worker_id
           WHERE ${where.join(" AND ")}
@@ -242,7 +242,7 @@ export async function publicOwnList(req, token, type) {
     }
 
     const rows = await query(
-      `SELECT p.id, p.person_type, p.name, p.mobile, p.photo_url, p.address, p.assembly_id, p.assembly_name,
+      `SELECT p.id, p.person_type, p.registration_kind, p.name, p.mobile, p.photo_url, p.address, p.assembly_id, p.assembly_name,
               p.ward_number, p.ward_name, p.block_id, p.area_booth, p.worker_rating, p.registered_at,
               p.last_contact_action, p.last_contact_at
          FROM reg_people p
@@ -372,7 +372,9 @@ async function validateRegistrationFields(d, link, { fixedType = null } = {}) {
   if (personType === "worker" && !blockId) {
     return { error: NextResponse.json({ message: "Please select a Block." }, { status: 400, headers: NO_STORE }) };
   }
-  return { v: { name, mobile, personType, wantsWorker, workerRating, ward, areaBooth, wardName, blockId, address, photoUrl, assemblyId, assemblyName } };
+  // Worker / Candidate (first field of the form). Anything else falls back to worker.
+  const registrationKind = String(d.registration_kind || "").toLowerCase() === "candidate" ? "candidate" : "worker";
+  return { v: { registrationKind, name, mobile, personType, wantsWorker, workerRating, ward, areaBooth, wardName, blockId, address, photoUrl, assemblyId, assemblyName } };
 }
 
 // POST — record one person. The registration timestamp is set server-side in IST
@@ -416,7 +418,7 @@ export async function submitPublicRegistration(req, token) {
 
     const checked = await validateRegistrationFields(d, link);
     if (checked.error) return checked.error;
-    const { name, mobile, personType, wantsWorker, workerRating, ward, areaBooth, wardName, blockId, address, photoUrl, assemblyId, assemblyName } = checked.v;
+    const { registrationKind, name, mobile, personType, wantsWorker, workerRating, ward, areaBooth, wardName, blockId, address, photoUrl, assemblyId, assemblyName } = checked.v;
 
     // WHO gets the credit is the OTP-verified karyakarta from the session,
     // resolved above (a worker link's owner, or whoever signed in on /join / a
@@ -457,11 +459,11 @@ export async function submitPublicRegistration(req, token) {
       const contact = await findContactByPhoneKey(key);
       const insertCols = `campaign_id, worker_id, person_type, name, mobile, address, assembly_id, assembly_name,
           ward_number, ward_name, block_id, area_booth, wants_worker, worker_rating, photo_url,
-          mobile_verified, status, source_ip, registered_at, contact_id`;
+          mobile_verified, status, source_ip, registered_at, contact_id, registration_kind`;
       const insertArgs = [link.campaign_id, workerId, personType, name.slice(0, 160), mobile, address,
          assemblyId, assemblyName, ward, wardName, blockId, areaBooth, wantsWorker, workerRating, photoUrl,
-         verificationId ? 1 : 0, ip, regNow(), contact?.id || null];
-      const ins = await query(`INSERT INTO reg_people (${insertCols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', ?, ?, ?)`, insertArgs);
+         verificationId ? 1 : 0, ip, regNow(), contact?.id || null, registrationKind];
+      const ins = await query(`INSERT INTO reg_people (${insertCols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', ?, ?, ?, ?)`, insertArgs);
       return { verificationId, contactId: contact?.id || null, newId: ins?.insertId || null };
     });
     if (locked.busy) {
@@ -565,10 +567,12 @@ export async function updateOwnRegistration(req, token) {
     await query(
       `UPDATE reg_people
           SET name = ?, mobile = ?, address = ?, assembly_id = ?, assembly_name = ?, ward_number = ?, ward_name = ?,
-              block_id = ?, area_booth = ?, worker_rating = ?, photo_url = ?, mobile_verified = ?, updated_at = NOW()
+              block_id = ?, area_booth = ?, worker_rating = ?, photo_url = ?, mobile_verified = ?,
+              registration_kind = COALESCE(?, registration_kind), updated_at = NOW()
         WHERE id = ? AND worker_id = ? AND campaign_id = ?`,
       [v.name, v.mobile, v.address, v.assemblyId, v.assemblyName, v.ward, v.wardName,
        v.blockId, v.areaBooth, v.workerRating, photo, mobileChanged ? (verificationId ? 1 : 0) : rec.mobile_verified,
+       d.registration_kind !== undefined ? v.registrationKind : null,
        id, workerId, link.campaign_id]
     );
     if (verificationId) await consumeVerification(verificationId);
@@ -576,7 +580,7 @@ export async function updateOwnRegistration(req, token) {
     await afterRegistrationSaved(id, { before: rec, source: "edit" });
 
     const [row] = await query(
-      `SELECT id, person_type, name, mobile, photo_url, address, assembly_id, assembly_name,
+      `SELECT id, person_type, registration_kind, name, mobile, photo_url, address, assembly_id, assembly_name,
               ward_number, ward_name, block_id, area_booth, worker_rating, registered_at
          FROM reg_people WHERE id = ?`,
       [id]

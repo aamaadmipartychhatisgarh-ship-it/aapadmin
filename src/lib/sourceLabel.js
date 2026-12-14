@@ -4,7 +4,7 @@
 export const SOURCE_NOT_AVAILABLE = "Not Available";
 export function contactSourceLabel(r = {}) {
   if (r.source_unfiltered_contact_id || r.source === "unfiltered_calls") return "Unfiltered Calls";
-  if (r.source_registration_id) return "Worker & Voter Registration";
+  if (r.source_registration_id) return "Worker Registration";
   const s = String(r.source ?? "").trim();
   if (!s) return null;
   return s.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());

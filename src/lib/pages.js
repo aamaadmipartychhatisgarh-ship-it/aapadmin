@@ -61,7 +61,7 @@ export const PAGES = [
   // These are the only two SEPARATELY-ACCESSIBLE sections; the individual
   // disposition reasons (Opponent / Switched Off / Rude Behavior / …) are call
   // outcome CATEGORIES used to filter these lists, not routable pages.
-  // Contacts -> Generate Link (Worker & Voter Registration link for a contact). Central admins already have it through the
+  // Contacts -> Generate Link (Worker Registration link for a contact). Central admins already have it through the
   // registration module; a Supervisor holds it by role (and a Super Admin can switch it off per user in Page Access), within
   // the Supervisor's own territory (enforced by the API).
   { key: "contact_registration_link", label: "Contacts · Generate Registration Link", href: "/dashboard/supervisor/contacts", prefixes: [], tab: true, parent: "contacts", hideFromNav: true, icon: "Link2",
@@ -212,7 +212,7 @@ export const PAGES = [
   // role (dashboard cards + nav + page + API), alongside the central admins.
   // hideFromAccess: not offered in the Page Access console (no manual assignment);
   // the page, its route/API guards and every existing grant keep working unchanged.
-  { key: "voter_registration", label: "Worker & Voter Registration", href: "/dashboard/admin/voter-registration", prefixes: ["/dashboard/admin/voter-registration"], icon: "Vote", hideFromAccess: true,
+  { key: "voter_registration", label: "Worker Registration", href: "/dashboard/admin/voter-registration", prefixes: ["/dashboard/admin/voter-registration"], icon: "Vote", hideFromAccess: true,
     roles: [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN, ROLES.CALLER] },
   // Designation Approval — the 8-stage sequential approval chain. The page itself
   // is visible to oversight (they also get the "All Requests" view). The initiate

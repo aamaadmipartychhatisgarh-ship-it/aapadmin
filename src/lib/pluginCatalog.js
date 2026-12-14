@@ -81,7 +81,7 @@ export const PLUGIN_CATALOG = [
     pending: [],
   },
   {
-    key: "voter_registration", name: "Worker & Voter Registration", icon: "Vote",
+    key: "voter_registration", name: "Worker Registration", icon: "Vote",
     purpose: "Public link drive run from the ground.",
     benchmark: "Typeform + VAN", verdict: "exceed",
     scores: { aap: [91, 96, 97, 92], best: [93, 65, 55, 90] },

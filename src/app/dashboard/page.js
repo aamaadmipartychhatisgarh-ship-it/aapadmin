@@ -178,9 +178,9 @@ function RegistrationSections() {
       <Link href="/dashboard/admin/voter-registration?tab=people" className="group bg-white rounded-2xl shadow-sm border border-gray-100 p-5 flex items-center gap-4 hover:border-[#164FA3]/40 hover:shadow-md transition">
         <div className="w-12 h-12 rounded-xl bg-[#164FA3]/10 text-[#164FA3] flex items-center justify-center shrink-0"><Vote size={22} /></div>
         <div className="min-w-0 flex-1">
-          <div className="font-bold text-gray-900">Voter Registration</div>
-          <div className="text-sm text-gray-500">Register voters and review submissions</div>
-          <div className="text-xs text-gray-500 mt-1"><span className="font-semibold text-gray-900">{n(sum?.voters)}</span> voters registered · <span className="font-semibold text-gray-900">{n(sum?.new_workers)}</span> new workers</div>
+          <div className="font-bold text-gray-900">Registrations</div>
+          <div className="text-sm text-gray-500">Review Worker / Candidate submissions</div>
+          <div className="text-xs text-gray-500 mt-1"><span className="font-semibold text-gray-900">{n(sum?.new_workers)}</span> new workers</div>
         </div>
         <ArrowRight size={18} className="text-gray-300 group-hover:text-[#164FA3]" />
       </Link>

@@ -192,7 +192,7 @@ export default function ContactsModule({ session, mode }) {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  // Contacts → Worker & Voter Registration: generate (or reuse) a registration link
+  // Contacts → Worker Registration: generate (or reuse) a registration link
   // for a selected Contact. genBusyId = the contact whose link is being generated;
   // genResult = the returned link/credentials to show once.
   // The Generate Link action: Admin mode as before, or a Supervisor who holds the "contact_registration_link" permission (the API re-checks it).
@@ -1356,7 +1356,7 @@ export default function ContactsModule({ session, mode }) {
                       ) : null}
                       {c.source_registration_id ? (
                         <span
-                          title={`Converted from Worker & Voter Registration #${c.source_registration_id}`}
+                          title={`Converted from Worker Registration #${c.source_registration_id}`}
                           data-testid="converted-from-registration"
                           className="block w-fit mt-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 whitespace-nowrap"
                         >
@@ -1449,7 +1449,7 @@ export default function ContactsModule({ session, mode }) {
                         BOTH Contact List views: their own Supervisor list and the main Contacts page they
                         reach through a Contacts Page-Access grant. POST /api/rfa re-checks the role. */}
                     <RfaControl contact={c} canSubmit={isSupervisorRole(session)} onDone={(m) => { setMessage(m); load(); }} onFail={setError} />
-                    {/* Generate (or reuse) a Worker & Voter Registration link for this
+                    {/* Generate (or reuse) a Worker Registration link for this
                         Contact — uses the Contact's existing name/phone/photo; the
                         worker row keeps the stable contact_id (admin only). */}
                     {(mode === "admin" || canGenerateLink) && (
@@ -1548,7 +1548,7 @@ const PAGE_SIZE_OPTIONS = [20, 25, 50, 100];
 // name + phone (reused, not re-entered), the generated/existing User ID, the
 // password (shown ONCE for a fresh account), and the common link. On a reuse the
 // account already existed — no new password is shown. The worker now appears in
-// Worker & Voter Registration → Workers Link with this same Contact photo.
+// Worker Registration → Workers Link with this same Contact photo.
 function GenerateLinkResult({ data, onClose }) {
   const c = data.contact || {};
   const w = data.worker || {};
@@ -1593,7 +1593,7 @@ function GenerateLinkResult({ data, onClose }) {
           <Row label="User ID (username)" value={cred?.username || w.username} copyKey="user" />
           {cred?.password ? <Row label="Password" value={cred.password} copyKey="pass" /> : null}
           <Row label="Registration link" value={link} copyKey="link" />
-          <p className="text-[11px] text-gray-400">This contact now appears in Worker &amp; Voter Registration → Workers &amp; Links, linked by contact ID. The registration form shows this same contact photo.</p>
+          <p className="text-[11px] text-gray-400">This contact now appears in Worker Registration → Workers &amp; Links, linked by contact ID. The registration form shows this same contact photo.</p>
         </div>
       </div>
     </div>
@@ -1926,6 +1926,9 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
         assembly_id: form.assembly_id || null,
         ward_id: form.ward_id || null,
         booth_id: form.booth_id || null,
+        // The locations this form was opened with: a blank only clears a field that had a value (server rule).
+        location_prev: { zone_id: contact.zone_id || "", lok_sabha_id: contact.lok_sabha_id || "", district_id: contact.district_id || "",
+                         assembly_id: contact.assembly_id || "", ward_id: contact.ward_id || "", booth_id: contact.booth_id || "" },
       } : {}),
     };
     const r = await fetch(contactUrl(contact.id), {

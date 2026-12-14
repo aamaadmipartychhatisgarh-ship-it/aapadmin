@@ -4,7 +4,7 @@ import { last10Sql } from "@/lib/phone";
 import { syncContactDesignations } from "@/lib/contactDesignations";
 import { hasApprovalStatusColumn } from "@/lib/contactExtras";
 
-// Worker & Voter Registration → Contact conversion.
+// Worker Registration → Contact conversion.
 //
 // ELIGIBLE: a Worker registration (reg_people.person_type = 'worker') that is
 // counted (status 'active' — not a duplicate / rejected entry) with a Karyakarta

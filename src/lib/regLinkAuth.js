@@ -272,11 +272,21 @@ export async function handleRegUserPhoto(username) {
     if (!entry) return json({}, 200);
     const uname = String(username || "").replace(/\s+/g, " ").trim();
     if (!uname) return json({}, 200);
-    const [w] = await query(
-      `SELECT name, mobile, contact_id FROM reg_workers
-        WHERE campaign_id = ? AND username = ? AND status = 'active' LIMIT 1`,
-      [entry.campaign_id, uname]
-    );
+    // The login box is "Mobile Number" (a username is still accepted): a 10-digit
+    // number is matched on the worker's mobile, anything else as a username.
+    const asMobile = phoneKey(uname);
+    const byMobile = /^\+?[\d\s-]+$/.test(uname) && asMobile && asMobile.length === 10;
+    const [w] = byMobile
+      ? await query(
+          `SELECT name, mobile, contact_id FROM reg_workers
+            WHERE campaign_id = ? AND ${last10Sql("mobile")} = ? AND status = 'active' LIMIT 1`,
+          [entry.campaign_id, asMobile]
+        )
+      : await query(
+          `SELECT name, mobile, contact_id FROM reg_workers
+            WHERE campaign_id = ? AND username = ? AND status = 'active' LIMIT 1`,
+          [entry.campaign_id, uname]
+        );
     if (!w) return json({}, 200);
     // contact_id first (the reliable link), mobile only as a fallback — so the
     // login screen shows the user's real Contact photo even when their reg_worker

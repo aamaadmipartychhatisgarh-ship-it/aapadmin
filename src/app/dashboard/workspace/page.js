@@ -852,6 +852,9 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         body: JSON.stringify({
           ...(({ designation_id, ...rest }) => rest)(edit),   // the single designation is replaced by the Wing + Designation rows
           address_prev: active.address || "",
+          // The locations this contact was opened with: a blank never clears a saved location unless it was there to remove.
+          location_prev: { zone_id: active.zone_id || "", lok_sabha_id: active.lok_sabha_id || "", district_id: active.district_id || "",
+                           assembly_id: active.assembly_id || "", ward_id: active.ward_id || "", ward_name: active.ward_name || "" },
           ...(dwRows && dwPrev ? { designation_rows: normalizeRows(dwRows), designation_rows_prev: dwPrev } : {}),
         }),
       });
@@ -877,6 +880,9 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         ...fromServer,
         district_name: districtName,
         ward_name: edit.ward_name || null,
+        // The saved locations as the server kept them (a blank never clears a retained location).
+        ...(srv.id ? { zone_id: srv.zone_id ?? "", lok_sabha_id: srv.lok_sabha_id ?? "", district_id: srv.district_id ?? "", assembly_id: srv.assembly_id ?? "",
+                       ward_id: srv.ward_id ?? null, ward_name: srv.ward_name || null, district_name: srv.district_name || null } : {}),
         designation_id: keptDesignation.designation_id ?? (dwRows ? (fromServer.designation_id ?? null) : (edit.designation_id || null)),
       });
       setForm({ ...form, person_name: edit.person_name, phone_number: edit.phone_number });

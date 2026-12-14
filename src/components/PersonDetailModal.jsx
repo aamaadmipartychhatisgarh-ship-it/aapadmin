@@ -308,6 +308,9 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
         district_id: form.district_id || null,
         assembly_id: form.assembly_id || null,
         ward_id: form.ward_id || null,
+        // The locations this form was opened with: a blank only clears a field that had a value (server rule).
+        location_prev: { zone_id: contact.zone_id || "", lok_sabha_id: contact.lok_sabha_id || "", district_id: contact.district_id || "",
+                         assembly_id: contact.assembly_id || "", ward_id: contact.ward_id || "", booth_id: contact.booth_id || "" },
       } : {}),
     };
     try {

@@ -1,4 +1,4 @@
-// PWA manifest of the Worker & Voter Registration app (/join and /r/<token>) - served at /registration-app.webmanifest.
+// PWA manifest of the Worker Registration app (/join and /r/<token>) - served at /registration-app.webmanifest.
 // The installed name and the label under the icon are both "AAP". It is a separate install from the admin app
 // (/manifest.webmanifest, "AAP Admin"): its own id and start_url, so installing one never replaces the other.
 import { REGISTRATION_APP_NAME } from "@/lib/registrationAppMeta";
@@ -10,7 +10,7 @@ export function GET() {
     id: "/join",
     name: REGISTRATION_APP_NAME,
     short_name: REGISTRATION_APP_NAME,
-    description: "Aam Aadmi Party Chhattisgarh — Worker & Voter Registration",
+    description: "Aam Aadmi Party Chhattisgarh — Worker Registration",
     start_url: "/join",
     scope: "/",
     display: "standalone",

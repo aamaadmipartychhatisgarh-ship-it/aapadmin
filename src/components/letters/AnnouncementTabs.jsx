@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Megaphone, BookOpenText } from "lucide-react";
+import { Megaphone, BookOpenText, ClipboardList } from "lucide-react";
 
-// Sub-pages of Announcement: the letter editor and the Announcement Register.
+// Sub-pages of Announcement: the letter editor, Announcement Pending and the Announcement Register.
 const TABS = [
   { href: "/dashboard/admin/announcement", label: "Announcement Letters", icon: Megaphone, testId: "ann-tab-letters" },
+  { href: "/dashboard/admin/announcement/pending", label: "Announcement Pending", icon: ClipboardList, testId: "ann-tab-pending" },
   { href: "/dashboard/admin/announcement/register", label: "Announcement Register", icon: BookOpenText, testId: "ann-tab-register" },
 ];
 export default function AnnouncementTabs() {

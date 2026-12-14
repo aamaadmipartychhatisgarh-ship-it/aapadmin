@@ -251,6 +251,9 @@ export async function ensureRegistrationSchema() {
     // which marks a Contact CREATED / adopted through "Convert to Contact".
     await ensureColumn("reg_people", "contact_id", "INT NULL");
     await ensureIndex("reg_people", "idx_reg_people_contact", "contact_id");
+    // Worker / Candidate — the kind picked as the FIRST field of the /join form.
+    // Additive: existing rows default to 'worker' (what they all were).
+    await ensureColumn("reg_people", "registration_kind", "VARCHAR(16) NOT NULL DEFAULT 'worker'");
 
     ensured = true;
   } catch (e) {

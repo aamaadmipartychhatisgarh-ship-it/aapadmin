@@ -393,7 +393,7 @@ export async function loadUserScope(session, query) {
 }
 
 
-// Worker & Voter Registration: who may MANAGE the drive (create/edit a drive,
+// Worker Registration: who may MANAGE the drive (create/edit a drive,
 // switch the public link on/off) as opposed to registering and reviewing people.
 // Central admins, or anyone who holds the page other than by the caller role.
 // Pure (no DB) so the UI and the API guard apply the identical rule.

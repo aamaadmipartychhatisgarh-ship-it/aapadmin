@@ -1,4 +1,4 @@
-// Login credentials for the common Worker & Voter Registration link.
+// Login credentials for the common Worker Registration link.
 //
 //   Username  = the karyakarta's Name (whitespace tidied, never altered beyond
 //               trimming/collapsing spaces).

@@ -307,6 +307,9 @@ export function normalizeTable(t) {
     serial_sizes: Object.fromEntries(Object.entries(t?.serial_sizes && typeof t.serial_sizes === "object" ? t.serial_sizes : {})
       .filter(([k, v]) => /^\d+$/.test(k) && Number(k) < rows.length && Number.isFinite(Number(v)))
       .map(([k, v]) => [k, Math.max(5, Math.min(48, Number(v)))])),   // one SRL number's own size: { row: size }
+    // People pasted from Announcement Pending (their RfA review ids). Marking the letter Final removes them from Pending.
+    pending_refs: (Array.isArray(t?.pending_refs) ? t.pending_refs.slice(0, 300) : [])
+      .map((x) => ({ id: Number(x?.id) || 0, name: String(x?.name ?? "").slice(0, 255) })).filter((x) => x.id > 0),
   };
 }
 function normalizeBlock(b) {
