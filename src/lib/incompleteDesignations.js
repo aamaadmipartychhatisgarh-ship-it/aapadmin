@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { effectiveZoneSql } from "@/lib/assignmentRules";
 import { scopeFilterSync } from "@/lib/permissions";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
 import { ensureContactDesignationsSchema, effectiveWingSql } from "@/lib/contactDesignations";
@@ -37,7 +38,7 @@ export const LEVEL_LABEL = {
 // The contact's location id at a given level: its own column, or derived up the
 // district hierarchy for zone / lok_sabha.
 const LEVEL_ID_EXPR = {
-  zone: "COALESCE(c.zone_id, lz.id)",
+  zone: effectiveZoneSql("c"),
   lok_sabha: "COALESCE(c.lok_sabha_id, lls.id)",
   district: "c.district_id",
   assembly: "c.assembly_id",
@@ -251,7 +252,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
          ${desJoin("?")}
          LEFT JOIN workers w ON w.id = c.worker_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id
+         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
          LEFT JOIN locations lz ON lz.id = lls.parent_id
          LEFT JOIN locations lac ON lac.id = c.assembly_id
         WHERE 1=1${fixedWhere} ${notWrong} ${scope.where}

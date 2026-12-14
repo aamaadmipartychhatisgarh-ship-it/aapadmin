@@ -7,7 +7,7 @@ import { query } from "@/lib/db";
 import { notWrongNumberClause, notNotInterestedClause, notPendingClause } from "@/lib/contactExtras";
 import { ensureContactDesignationsSchema, DESIGNATION_NAMES_SQL } from "@/lib/contactDesignations";
 import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
-import { zoneNameSql } from "@/lib/assignmentRules";
+import { zoneNameSql, effectiveZoneSql } from "@/lib/assignmentRules";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +28,7 @@ const LEVEL_EXPR = {
 // Each contact's location ID at a given level (contact's own column, or derived
 // up the district hierarchy for zone / lok sabha).
 const LEVEL_ID_EXPR = {
-  zone: "COALESCE(c.zone_id, lz.id)",
+  zone: effectiveZoneSql("c"),
   lok_sabha: "COALESCE(c.lok_sabha_id, lls.id)",
   district: "c.district_id",
   assembly: "c.assembly_id",
@@ -132,7 +132,7 @@ export async function GET(req) {
          JOIN contact_designations cd ON cd.contact_id = c.id
          LEFT JOIN workers w ON w.id = c.worker_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id
+         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
          LEFT JOIN locations lz ON lz.id = lls.parent_id
         WHERE 1=1 ${notWrong}${desFilter} ${scope.where}
         ORDER BY c.person_name

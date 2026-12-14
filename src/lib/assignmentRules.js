@@ -44,13 +44,24 @@ export function parseIds(csv) {
 // query time, so an edit moves the contact to the new Zone at once. `alias` "" = the bare `contacts` table.
 export function effectiveZoneSql(alias = "c") {
   const a = alias || "contacts";
-  return `COALESCE(${a}.zone_id,
-    (SELECT zls.parent_id FROM locations zd JOIN locations zls ON zls.id = zd.parent_id AND zls.type = 'lok_sabha'
-      WHERE zd.id = ${a}.district_id AND zd.type = 'district'),
-    (SELECT zls2.parent_id FROM locations zx JOIN locations zd2 ON zd2.id = zx.parent_id AND zd2.type = 'district'
-       JOIN locations zls2 ON zls2.id = zd2.parent_id AND zls2.type = 'lok_sabha'
-      WHERE zx.id = ${a}.assembly_id AND zx.type = 'assembly'),
-    (SELECT zls3.parent_id FROM locations zls3 WHERE zls3.id = ${a}.lok_sabha_id AND zls3.type = 'lok_sabha'))`;
+  return `COALESCE(${a}.zone_id, ${zoneAncestorSql(`${a}.district_id`, "district", "zd")}, ${zoneAncestorSql(`${a}.assembly_id`, "assembly", "zx")},
+    ${zoneAncestorSql(`${a}.lok_sabha_id`, "lok_sabha", "zl")}, ${zoneAncestorSql(`${a}.ward_id`, "ward", "zw")})`;
+}
+
+// The Zone a location sits in, found by walking UP its real parent chain (up to 4 levels: ward → assembly → district →
+// Lok Sabha → Zone). The tree is not always complete: a district can hang DIRECTLY under its Zone (seeded "orphan"
+// districts, or a Lok Sabha that was never created), and an assembly / ward then also skips a level. The old fixed-shape
+// rule (district → Lok Sabha → Zone only) returned NO Zone for those, so their contacts vanished from Zone Contacts and the
+// Contact List's Zone filter while the caller still held and called them (My Calls). `p` = unique alias prefix.
+function zoneAncestorSql(col, type, p) {
+  return `(SELECT CASE WHEN ${p}1.type = 'zone' THEN ${p}1.id WHEN ${p}2.type = 'zone' THEN ${p}2.id
+                       WHEN ${p}3.type = 'zone' THEN ${p}3.id WHEN ${p}4.type = 'zone' THEN ${p}4.id END
+             FROM locations ${p}0
+             LEFT JOIN locations ${p}1 ON ${p}1.id = ${p}0.parent_id
+             LEFT JOIN locations ${p}2 ON ${p}2.id = ${p}1.parent_id
+             LEFT JOIN locations ${p}3 ON ${p}3.id = ${p}2.parent_id
+             LEFT JOIN locations ${p}4 ON ${p}4.id = ${p}3.parent_id
+            WHERE ${p}0.id = ${col} AND ${p}0.type = '${type}')`;
 }
 
 // Constrain contacts to a Zone (the rule above). Returns { where, params } (an AND-fragment), or no condition when no

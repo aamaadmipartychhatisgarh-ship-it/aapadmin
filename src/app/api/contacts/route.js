@@ -204,7 +204,7 @@ export async function GET(req) {
     // Geographic scope: the role's scope, or — for a caller — EXACTLY their current Zone (the same Zone rule as the Admin
     // list's Zone filter), so Zone Contacts and the Admin Contact List always show the same contacts for the same filters.
     // (A caller's own added contacts filed in another Zone are no longer listed here; they belong to that Zone.)
-    const scope = callerZone ? zoneContactClause(callerZone.zoneId, "c") : scopeFilterSync(session.user, "c");
+    const scope = callerZone ? zoneContactClause(callerZone.zoneId, "c", callerZone.userId) : scopeFilterSync(session.user, "c");
     where += " " + scope.where;
     params.push(...scope.params);
 
@@ -337,7 +337,7 @@ export async function GET(req) {
          ${workerJoin}
          LEFT JOIN users u ON u.id = c.assigned_to_user_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id
+         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
          LEFT JOIN locations lz ON lz.id = lls.parent_id
          LEFT JOIN locations cz ON cz.id = c.zone_id
          LEFT JOIN locations cls ON cls.id = c.lok_sabha_id

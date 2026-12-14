@@ -228,7 +228,7 @@ export async function GET(req) {
          ${workerJoin}
          LEFT JOIN users u ON u.id = c.assigned_to_user_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id
+         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
          LEFT JOIN locations lz ON lz.id = lls.parent_id
          LEFT JOIN locations cz ON cz.id = c.zone_id
          LEFT JOIN locations cls ON cls.id = c.lok_sabha_id

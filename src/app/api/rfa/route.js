@@ -39,7 +39,7 @@ export async function GET(req) {
          LEFT JOIN contacts c ON c.id = r.contact_id
          LEFT JOIN locations la ON la.id = c.assembly_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id
+         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
          LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
          ${where}
         ORDER BY r.id DESC LIMIT 1000`,
