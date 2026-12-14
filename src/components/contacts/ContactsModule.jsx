@@ -1788,6 +1788,34 @@ function contactToForm(contact, canEditGeo) {
 // doesn't fight normal text-field cursor movement), a live "N of Total"
 // counter, and an unsaved-changes guard on every way out (Cancel, backdrop,
 // Escape, Prev/Next, and browser close/refresh) round out the workflow.
+// Open the full Edit Contact form for ONE contact by its id (e.g. from Incomplete Designation): its saved record is
+// fetched fresh, so every existing detail appears in its editable field, and saving updates that same contact (PUT).
+export function EditContactById({ contactId, contactUrl = (id) => `/api/contacts/${id}`, canEditGeo = true, onClose, onSaved }) {
+  const [contact, setContact] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let alive = true;
+    setContact(null); setErr("");
+    fetch(contactUrl(contactId), { cache: "no-store" })
+      .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.message || "Could not load this contact."); return d; })
+      .then((d) => { if (alive) setContact(d.contact); })
+      .catch((e) => { if (alive) setErr(e.message); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contactId]);
+  if (!contact) {
+    return (
+      <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} data-testid="edit-by-id-loading">
+        <div className="bg-white rounded-2xl shadow-xl px-6 py-5 text-sm text-gray-700 flex items-center gap-2">
+          {err ? <><span className="text-red-700">{err}</span><button onClick={onClose} className="ml-3 text-xs font-semibold text-gray-600 underline">Close</button></> : <><Loader2 size={16} className="animate-spin text-[#164FA3]" /> Loading contact…</>}
+        </div>
+      </div>
+    );
+  }
+  return <EditContactModal contact={contact} contactUrl={contactUrl} canEditGeo={canEditGeo} position={null} total={0}
+    hasPrev={false} hasNext={false} navBusy={false} onPrev={() => {}} onNext={() => {}} onClose={onClose} onSaved={onSaved} />;
+}
+
 function EditContactModal({ contact, contactUrl, canEditGeo, position, total, hasPrev, hasNext, navBusy, onPrev, onNext, onClose, onSaved }) {
   const [form, setForm] = useState(() => contactToForm(contact, canEditGeo));
   const [zones, setZones] = useState([]);
@@ -1887,9 +1915,9 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
   useEffect(() => {
     if (!canEditGeo) return;
     const url = form.lok_sabha_id ? `/api/locations?parent_id=${form.lok_sabha_id}` : "/api/locations?type=district";
-    // Several assigned districts (multi): only those districts are offered.
-    const own = territory?.level === "multi" ? new Set((territory.districts || []).map((x) => String(x.id))) : null;
-    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))))));
+    // (Edit form: geography is editable only in admin mode, which has no supervisor territory — every district is offered.
+    // It used to read the Add form's `territory` here, which does not exist in this component and crashed the form.)
+    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district")));
   }, [canEditGeo, form.lok_sabha_id]);
   useEffect(() => {
     if (!canEditGeo || !form.district_id) { setAssemblies([]); return; }

@@ -6,7 +6,7 @@ import Avatar from "@/components/Avatar";
 import { MultiSelect } from "@/components/MultiSelect";
 import { wingShortLabel } from "@/lib/wingLabel";
 import { districtColor } from "@/lib/districtColor";
-import { AddContactModal } from "@/components/contacts/ContactsModule";
+import { AddContactModal, EditContactById } from "@/components/contacts/ContactsModule";
 
 // CONTACTS → INCOMPLETE DESIGNATION — Level & Designation-wise assignment.
 //
@@ -30,6 +30,7 @@ const inp = "h-10 px-3 rounded-lg border border-gray-200 bg-white text-sm text-g
 const PERSONS_PAGE_SIZE = 50;
 
 export default function IncompleteDesignationView() {
+  const [editId, setEditId] = useState(null);   // contact whose Edit form is open
   const [level, setLevel] = useState("state");
   const [designationId, setDesignationId] = useState("");
   // Wing filter by Wing-master id. null = the DEFAULT view (not touched yet): the request carries no Wing and the server applies
@@ -262,6 +263,11 @@ export default function IncompleteDesignationView() {
 
       {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-2.5 text-sm">{error}</div>}
       {addMsg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-2.5 text-sm" data-testid="idv-add-msg">{addMsg}</div>}
+      {/* Click a worker → their Edit Contact form, filled from the saved record; saving updates that contact and the list. */}
+      {editId && (
+        <EditContactById contactId={editId} onClose={() => setEditId(null)}
+          onSaved={(c) => { setEditId(null); setAddMsg(`Saved ${c?.person_name || "the worker"} — the list is updated.`); load(); setTimeout(() => setAddMsg(""), 6000); }} />
+      )}
       {addFor && (
         <AddContactModal addUrl="/api/contacts" preset={presetFor(addFor)}
           notice={`Adding a contact for the vacant post: ${addFor.location_name} — ${addFor.designation_name}. Location and designation are filled in; check and save.`}
@@ -320,7 +326,8 @@ export default function IncompleteDesignationView() {
                       <span className="inline-flex items-center gap-2">
                         <Avatar name={p.person_name} src={p.photo_url} size={28} className="bg-[#164FA3]/10 border border-gray-200" textClassName="text-[#164FA3] text-[10px]" />
                         <span className="leading-tight">
-                          <span className="block text-gray-900 font-medium">{p.person_name}</span>
+                          <button type="button" onClick={() => setEditId(p.contact_id)} data-testid="idv-edit-person" title="Edit this worker"
+                            className="block text-left text-gray-900 font-medium hover:text-[#164FA3] hover:underline">{p.person_name}</button>
                           {/* The worker's own saved Assembly (from Contacts), shown under the name. */}
                           <span className={`block text-[11px] ${p.assembly_name ? "text-gray-600" : "text-gray-600 italic"}`}>{p.assembly_name || "Assembly not set"}</span>
                         </span>
@@ -396,13 +403,14 @@ export default function IncompleteDesignationView() {
                       {r.filled ? (
                         <div className="flex flex-wrap gap-x-4 gap-y-1.5">
                           {r.people.map((p) => (
-                            <span key={p.id} className="inline-flex items-center gap-2">
+                            <button type="button" key={p.id} onClick={() => setEditId(p.id)} data-testid="idv-edit-person" title="Edit this worker"
+                              className="inline-flex items-center gap-2 text-left rounded-lg hover:bg-white/70 hover:ring-1 hover:ring-[#164FA3]/30 px-1 -mx-1">
                               <Avatar name={p.person_name} src={p.photo_url} size={28} className="bg-[#164FA3]/10 border border-gray-200" textClassName="text-[#164FA3] text-[10px]" />
                               <span className="leading-tight">
                                 <span className="block text-gray-900">{p.person_name}</span>
                                 <span className={`block text-[11px] ${p.assembly_name ? "text-gray-600" : "text-gray-600 italic"}`}>{p.assembly_name || "Assembly not set"}</span>
                               </span>
-                            </span>
+                            </button>
                           ))}
                         </div>
                       ) : (
