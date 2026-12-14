@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { isSuperAdmin, normalizeRole, ROLES } from "@/lib/permissions";
+import { canReviewRfa, normalizeRole, ROLES } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import { notPendingClause, hasContactRemarksColumn } from "@/lib/contactExtras";
@@ -13,13 +13,13 @@ import { ensureVehicleColumn } from "@/lib/contactVehicle";
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
 
-// GET /api/rfa?status=Pending|Correct|Incorrect — the Super Admin's RfA Review
+// GET /api/rfa?status=Pending|Correct|Incorrect — the RfA Review (Super Admin and Supervisor-2, same data)
 // List (every submission, newest first) + per-status counts.
 export async function GET(req) {
   try {
     const session = await getServerSession(authOptions);
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    if (!isSuperAdmin(session)) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    if (!canReviewRfa(session)) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
     await ensureRfaSchema();
     // Qualification / Vehicle are lazily-added Contact columns — make sure they exist.
     await ensureQualificationColumns().catch(() => {});

@@ -86,6 +86,10 @@ export function isTopAdmin(session) {
 export function isSuperAdmin(session) {
   return roleOf(session) === ROLES.SUPER_ADMIN;
 }
+// RfA Review page (list + Correct / Incorrect verdicts): Super Admin and Supervisor-2, with identical access.
+export function canReviewRfa(session) {
+  return [ROLES.SUPER_ADMIN, ROLES.SUPERVISOR].includes(roleOf(session));
+}
 export function isOversight(session) {
   return OVERSIGHT_ROLES.includes(roleOf(session));
 }

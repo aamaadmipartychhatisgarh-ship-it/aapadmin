@@ -52,6 +52,8 @@ const SUPERVISOR_NAV = [
       { name: "Follow-Ups", href: "/dashboard/supervisor/follow-ups", icon: PhoneCall },
       { name: "Remarks", href: "/dashboard/supervisor/remarks", icon: FileText },
       { name: "Status Management", href: "/dashboard/admin/wrong-numbers", icon: AlertCircle },
+      // RfA Review — the same page, records and actions as the Super Admin's.
+      { name: "RfA Review", href: "/dashboard/admin/rfa", icon: ClipboardList },
     ],
   },
   // Influencers — its own route and "influencers" page-access key (baseline for

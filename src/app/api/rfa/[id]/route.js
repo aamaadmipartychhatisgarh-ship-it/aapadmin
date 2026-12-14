@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { isSuperAdmin } from "@/lib/permissions";
+import { canReviewRfa } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import { ensureRfaSchema } from "@/lib/rfa";
@@ -9,8 +9,8 @@ import { ensureRfaSchema } from "@/lib/rfa";
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
 
-// PATCH /api/rfa/[id] { status: "Correct" | "Incorrect", remark } — Super Admin's
-// verdict on a Pending review. Correct keeps the Contact's active slot (no new
+// PATCH /api/rfa/[id] { status: "Correct" | "Incorrect", remark } — the verdict (Super Admin
+// or Supervisor-2) on a Pending review. Correct keeps the Contact's active slot (no new
 // submission); Incorrect REQUIRES a non-empty remark/reason (400 otherwise, nothing
 // saved) and releases the slot so the Contact can be submitted again. The UPDATE
 // only matches a still-Pending row, so a repeated verdict changes nothing and never
@@ -19,7 +19,7 @@ export async function PATCH(req, { params }) {
   try {
     const session = await getServerSession(authOptions);
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    if (!isSuperAdmin(session)) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    if (!canReviewRfa(session)) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
     await ensureRfaSchema();
     const { id } = await params;
     const rid = parseInt(id, 10);
