@@ -13,6 +13,7 @@ import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
 import { normalizeDurationSeconds } from "@/lib/callDuration";
 import { callTextLimits, fitToColumn } from "@/lib/callColumns";
 import { ensureCallerTypeColumn, normalizeCallerType, isTemporaryCaller } from "@/lib/callerType";
+import { syncCallContacts, syncCallContactsThrottled } from "@/lib/callContactSync";
 
 // One-time, idempotent cleanup of historical INVALID durations: any row whose
 // stored duration_seconds is negative (a legacy start/end pair that resolved
@@ -72,6 +73,8 @@ export async function GET(req) {
 
     // Build the WHERE once so the data query and the total count stay identical.
     // Every clause references only c.* columns, so the count needs no joins.
+    // Every person in a call history must be a real contact (Zone Contacts / Contact List): link or create in the background.
+    syncCallContactsThrottled();
     let where = " WHERE 1=1";
     const params = [];
 
@@ -449,6 +452,10 @@ async function postOnce(req, body, canRetry) {
     );
 
     insertedCallId = res.insertId;
+    // Logged without a contact (Log a Call): link it to the contact with this number, or create that contact.
+    if (!contact_id) {
+      try { await syncCallContacts({ phone: phone_number }); } catch (e) { console.error("[call-contact-sync] new call:", e?.message || e); }
+    }
     // Persist the optional exact follow-up time on the call (feature-detected).
     const hasFupTime = await hasFollowUpTimeColumn();
     if (hasFupTime) {

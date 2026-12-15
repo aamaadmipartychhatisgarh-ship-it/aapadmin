@@ -768,6 +768,10 @@ export default function LetterEditor() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
+  // Rows pasted from Announcement Pending are converted to Hindi (editable afterwards) unless this is switched off.
+  const [pasteHindi, setPasteHindi] = useState(true);
+  useEffect(() => { try { if (localStorage.getItem("aap_letter_paste_hindi") === "0") setPasteHindi(false); } catch { /* storage off */ } }, []);
+  const togglePasteHindi = (on) => { setPasteHindi(on); try { localStorage.setItem("aap_letter_paste_hindi", on ? "1" : "0"); } catch { /* storage off */ } };
   const [open, setOpen] = useState({ pages: true, doc: true, table: true, text: false, items: false, style: false, sign: false, copy: false, lh: false });
   const [picker, setPicker] = useState(false);
   const [selTable, setSelTable] = useState(null);   // selected table (id) — the Table section edits it
@@ -1031,11 +1035,30 @@ export default function LetterEditor() {
     const rows = data.rows.map((r) => columns.map((_, i) => String(r[i] ?? "")));
     return { columns, rows, merges: [], cell_bg: {}, cell_nowrap: {}, serial_sizes: {}, pending_refs: data.refs || [], ...(base || {}) };
   };
+  // English → Hindi for a pasted grid (headings + every cell), keeping the exact rows × columns. The copied people keep
+  // their RfA ids, plus their Hindi name, so marking the letter Final still finds them.
+  async function hindiGrid(data) {
+    const texts = [...new Set(data.rows.flat().map((v) => String(v ?? "")).filter((v) => /[A-Za-z]/.test(v)))];
+    const r = await fetch("/api/letters/hindi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texts, headings: data.columns }) });
+    if (!r.ok) throw new Error("Hindi conversion failed");
+    const d = await r.json();
+    const tr = (v) => (d.texts && Object.prototype.hasOwnProperty.call(d.texts, String(v ?? "")) ? d.texts[String(v ?? "")] : String(v ?? ""));
+    return {
+      columns: data.columns.map((c, i) => d.headings?.[i] || c),
+      rows: data.rows.map((row) => row.map(tr)),
+      refs: (data.refs || []).map((x) => ({ ...x, name_hi: tr(x.name) })),
+    };
+  }
   async function pasteRows(mode, clipText) {
     setErr(""); setMsg("");
-    const data = await resolvePaste(clipText);
+    let data = await resolvePaste(clipText);
     if (!data || !data.columns.length) { setErr("Nothing to paste — copy rows on the Announcement Pending page first."); return false; }
     if (!data.rows.length) { setErr("The copied data has no rows."); return false; }
+    let hindiNote = "";
+    if (pasteHindi) {
+      try { data = await hindiGrid(data); hindiNote = " Converted to Hindi — click any cell to correct the spelling before marking Final."; }
+      catch { hindiNote = " (Could not convert to Hindi — pasted as copied.)"; }
+    }
     // Close the cell being edited first, so its open editor cannot keep (or write back) the old cell text.
     try { document.activeElement?.blur?.(); } catch { /* ignore */ }
     setActive(null); setEditor(null); setCellSel(null);
@@ -1048,7 +1071,7 @@ export default function LetterEditor() {
       setPageAt(pageIdx, { flow: [...page.flow, nb] });
       setSelTable(nb.id); setOpen((o) => ({ ...o, table: true }));
     }
-    setMsg(`Pasted ${data.rows.length} row${data.rows.length === 1 ? "" : "s"} × ${data.columns.length} column${data.columns.length === 1 ? "" : "s"}.`);
+    setMsg(`Pasted ${data.rows.length} row${data.rows.length === 1 ? "" : "s"} × ${data.columns.length} column${data.columns.length === 1 ? "" : "s"}.${hindiNote}`);
     return true;
   }
   // Ctrl+V on a table cell with rows copied from Announcement Pending (or several cells from Excel) → the whole table.
@@ -1242,6 +1265,9 @@ export default function LetterEditor() {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {docId && <button type="button" onClick={remove} disabled={!!busy} className="h-9 px-3 rounded-lg border border-red-200 text-red-600 text-sm inline-flex items-center gap-1.5 hover:bg-red-50 disabled:opacity-50"><Trash2 size={14} /> Delete</button>}
           {docId && <button type="button" onClick={() => save(true)} disabled={!!busy} className="h-9 px-3 rounded-lg border border-gray-200 text-sm inline-flex items-center gap-1.5 hover:bg-gray-50 disabled:opacity-50"><CopyPlus size={14} /> Save as new</button>}
+          <button type="button" onClick={() => { const empty = tbl && !tbl.rows.some((r) => r.some((x) => docToText(x).trim())); pasteRows(empty ? "replace" : "new"); }} disabled={!!busy} data-testid="letter-paste"
+            title={`Paste the rows copied on Announcement Pending as a table on this page${pasteHindi ? " (converted to Hindi)" : ""}`}
+            className="h-9 px-3 rounded-lg bg-amber-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-amber-600 disabled:opacity-50"><ClipboardPaste size={14} /> Paste{pasteHindi ? " (Hindi)" : ""}</button>
           <button type="button" onClick={() => save(false)} disabled={!!busy} data-testid="letter-save" className="h-9 px-3 rounded-lg border border-[#164FA3] text-[#164FA3] text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-blue-50 disabled:opacity-50">
             {busy === "save" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} {status === "final" ? "Save" : "Save Draft"}</button>
           {status === "draft" && (
@@ -1364,6 +1390,7 @@ export default function LetterEditor() {
                 <ClipboardPaste size={13} /> Paste copied rows into Table {tables.indexOf(tbl) + 1}</button>}
               <button type="button" onClick={() => pasteRows("new")} className="h-8 px-3 rounded-lg bg-amber-50 text-amber-800 text-xs font-semibold inline-flex items-center gap-1 hover:bg-amber-100" data-testid="letter-paste-new-table">
                 <ClipboardPaste size={13} /> Paste as new table</button>
+              <label className="text-xs text-gray-700 inline-flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={pasteHindi} onChange={(e) => togglePasteHindi(e.target.checked)} className="accent-[#164FA3]" data-testid="letter-paste-hindi" /> Convert to Hindi</label>
               <span className="text-[11px] text-gray-500">From Announcement Pending: the table becomes exactly the copied rows × columns.</span>
             </div>
             {!tbl && <p className="text-[11px] text-gray-500">No table on this page. “Add table” puts one at the end of the page; “+ Table” on any text block (hover it on the page) puts one right below that text.</p>}

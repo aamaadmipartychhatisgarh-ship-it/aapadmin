@@ -1313,6 +1313,7 @@ export default function ContactsModule({ session, mode }) {
                 <th className="px-4 py-3 font-semibold text-gray-600">Qualification</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Vehicle</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">RfA Status</th>
+                <th className="px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Announcement</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Status</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Assigned To</th>
                 {isSuperAdmin(session) && <th className="px-4 py-3 font-semibold text-gray-600">Convert</th>}
@@ -1404,6 +1405,21 @@ export default function ContactsModule({ session, mode }) {
                   <td className="px-4 py-3 whitespace-nowrap" data-testid="rfa-status-cell">
                     {c.rfa_status && RFA_CHIP[c.rfa_status]
                       ? <span className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md border ${RFA_CHIP[c.rfa_status]}`}>RfA {c.rfa_status}</span>
+                      : <span className="text-gray-400">—</span>}
+                  </td>
+                  {/* Announcement Status / Announced On / Announcement Letter — set when a letter announcing this contact is
+                      marked Final (or with Announced on Announcement Pending). */}
+                  <td className="px-4 py-3 whitespace-nowrap text-xs" data-testid="announcement-cell" data-status={c.announcement_status || ""}>
+                    {c.announcement_status === "Announced" ? (
+                      <div className="space-y-0.5">
+                        <span className="inline-block font-semibold px-2 py-0.5 rounded-md border bg-emerald-50 text-emerald-700 border-emerald-200">Announced</span>
+                        {c.announced_on && <div className="text-gray-600" data-testid="announced-on">{new Date(c.announced_on).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</div>}
+                        {c.announcement_doc_id
+                          ? <a href={`/dashboard/admin/announcement?doc=${c.announcement_doc_id}`} className="text-[#164FA3] hover:underline" data-testid="announcement-letter" onClick={(e) => e.stopPropagation()}>{c.announcement_ref || `Letter #${c.announcement_doc_id}`}</a>
+                          : <div className="text-gray-400">Marked manually</div>}
+                      </div>
+                    ) : c.announcement_status === "Pending" || c.rfa_status === "Correct"
+                      ? <span className="inline-block font-semibold px-2 py-0.5 rounded-md border bg-amber-50 text-amber-700 border-amber-200">Pending</span>
                       : <span className="text-gray-400">—</span>}
                   </td>
                   <td className="px-4 py-3">

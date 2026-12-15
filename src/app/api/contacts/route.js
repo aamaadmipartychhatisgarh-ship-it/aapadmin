@@ -25,6 +25,7 @@ import { ensureVehicleColumn, normalizeVehicle } from "@/lib/contactVehicle";
 import { buildContactOrderBy, CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { callerZoneAccess, zoneContactClause } from "@/lib/callerZoneScope";
+import { syncCallContactsThrottled } from "@/lib/callContactSync";
 import { ensureRfaSchema, RFA_STATUS_SQL, rfaStatusFilterClause } from "@/lib/rfa";
 import { ensureCallerTypeColumn, isTemporaryCaller } from "@/lib/callerType";
 import { zoneNameSql } from "@/lib/assignmentRules";
@@ -66,6 +67,7 @@ export async function GET(req) {
     const canManage = await pageAllowed(session, "contacts", session && isSupervisor(session));
     // Post contacts held by anyone but their own Zone's Permanent Caller go back to that Zone (throttled; lib/contactManagedBy).
     if (session?.user) await reconcilePostAssignments();
+    if (session?.user) syncCallContactsThrottled();   // people in call histories without a contact record (lib/callContactSync)
     await ensureBusColumn();   // so every row carries has_bus (Bus icon)
     const callerZone = canManage ? null : await callerZoneAccess(session);
     if (!canManage && !callerZone) {

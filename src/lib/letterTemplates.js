@@ -309,7 +309,7 @@ export function normalizeTable(t) {
       .map(([k, v]) => [k, Math.max(5, Math.min(48, Number(v)))])),   // one SRL number's own size: { row: size }
     // People pasted from Announcement Pending (their RfA review ids). Marking the letter Final removes them from Pending.
     pending_refs: (Array.isArray(t?.pending_refs) ? t.pending_refs.slice(0, 300) : [])
-      .map((x) => ({ id: Number(x?.id) || 0, name: String(x?.name ?? "").slice(0, 255) })).filter((x) => x.id > 0),
+      .map((x) => ({ id: Number(x?.id) || 0, name: String(x?.name ?? "").slice(0, 255), ...(x?.name_hi ? { name_hi: String(x.name_hi).slice(0, 255) } : {}) })).filter((x) => x.id > 0),
   };
 }
 function normalizeBlock(b) {

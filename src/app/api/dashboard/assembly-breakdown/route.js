@@ -50,8 +50,9 @@ export async function GET() {
 
     // Influencers by Assembly + the overall total, from ONE shared dataset (lib/influencerCounts): every influencer record once, under its
     // own valid assembly_id; records with no / an invalid assembly are reported separately (influencers_overall), never under an assembly.
+    // Caller Dashboard (a caller's own Zone): Influencer by Assembly is not part of it at all — not shown, not sent.
     let influencers = [], influencers_overall = null;
-    try {
+    if (scope.all) try {
       const ic = await influencerAssemblyCounts();
       influencers = asmRows
         .map((a) => ({ id: a.id, assembly: a.name, influencers: ic.byAssembly.get(a.id) || 0 }))

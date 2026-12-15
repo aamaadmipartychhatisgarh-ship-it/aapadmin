@@ -628,15 +628,6 @@ ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of 
       {notice && <div className={`rounded-lg border px-3 py-2 text-sm ${notice.err ? "bg-red-50 border-red-200 text-red-800" : "bg-emerald-50 border-emerald-200 text-emerald-800"}`} data-testid="unassign-notice">{notice.text}</div>}
 
       <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap items-center gap-2">
-        <form className="flex items-center gap-2 flex-1 min-w-[220px]" onSubmit={(e) => { e.preventDefault(); setPage(1); setSearch(q.trim()); }}>
-          <div className="relative flex-1">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or phone…" aria-label="Search"
-              className="w-full border border-gray-200 rounded-lg pl-9 pr-8 py-2 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
-            {q && <button type="button" onClick={() => { setQ(""); setSearch(""); setPage(1); }} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400"><X size={14} /></button>}
-          </div>
-          <button className="px-3 py-2 text-sm border border-gray-200 rounded-lg hover:bg-gray-50">Search</button>
-        </form>
         <select value={statusF} onChange={(e) => { setStatusF(e.target.value); setPage(1); }} aria-label="Status" data-testid="unfiltered-status-filter"
           className="border border-gray-200 rounded-lg px-2 py-2 text-sm bg-white">
           <option value="">All statuses</option>
@@ -711,7 +702,17 @@ ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of 
       </div>
 
       {/* Bulk Remove Assignment */}
-      <div className="flex flex-wrap items-center gap-3" data-testid="bulk-bar">
+      {/* Search + bulk actions, directly above the list and kept in view while scrolling. */}
+      <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border border-gray-200 rounded-xl p-3 flex flex-wrap items-center gap-3 shadow-sm" data-testid="bulk-bar">
+        <form className="flex items-center gap-2 flex-1 min-w-[240px] max-w-xl" data-testid="unfiltered-search-form" onSubmit={(e) => { e.preventDefault(); setPage(1); setSearch(q.trim()); }}>
+          <div className="relative flex-1">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or phone…" aria-label="Search" data-testid="unfiltered-search"
+              className="w-full border border-gray-200 rounded-lg pl-9 pr-8 py-2 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
+            {q && <button type="button" onClick={() => { setQ(""); setSearch(""); setPage(1); }} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400"><X size={14} /></button>}
+          </div>
+          <button className="px-3 py-2 text-sm border border-gray-200 rounded-lg hover:bg-gray-50">Search</button>
+        </form>
         <button type="button" onClick={() => setBulkConfirm(true)} disabled={!removeCount || bulkBusy} data-testid="bulk-remove"
           className="inline-flex items-center gap-2 px-3 py-2 text-sm font-semibold rounded-lg border border-red-200 text-red-700 bg-white hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed">
           Bulk Remove Assignment{removeCount ? ` (${removeCount})` : ""}
