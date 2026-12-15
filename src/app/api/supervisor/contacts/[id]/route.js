@@ -9,6 +9,7 @@ import { query, getPool } from "@/lib/db";
 import { ensureQualificationColumns, normalizeQualification } from "@/lib/contactQualification";
 import { ensureVehicleColumn, normalizeVehicle } from "@/lib/contactVehicle";
 import { logAudit } from "@/lib/audit";
+import { snapshotContact, logContactChanges } from "@/lib/contactHistory";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
 import { supervisorScopeFilter, supervisorCallerScopeFilter } from "@/lib/supervisorScope";
 import { phoneAlreadyRegistered, duplicatePhoneResponse } from "@/lib/contactDuplicate";
@@ -61,6 +62,7 @@ export async function PUT(req, { params }) {
     }
     const { id } = await params;
     const data = await req.json();
+    const historyBefore = await snapshotContact(id); // field-by-field change history (lib/contactHistory)
 
     // Multi-designation (PROMPT 5): sync the join table below; keep the legacy
     // primary column aligned to the first id.
@@ -142,6 +144,9 @@ export async function PUT(req, { params }) {
       // /api/contacts/[id]: an unrelated edit submitting an empty photo_url would
       // otherwise wipe a photo whose blob still exists. Clearing goes through the
       // dedicated photo endpoint.
+      // A blank Name / Mobile never wipes the saved one (they are required) - a form that was opened
+      // without them, or a stale copy, must not erase who this contact is.
+      if ((f === "person_name" || f === "phone_number") && String(data[f] ?? "").trim() === "") continue;
       sets.push(`${f} = ?`); vals.push(data[f] === "" ? null : data[f]);
     }
     // Same as the bulk Distribute: a (re)assigned / returned contact leaves the previous caller's queue.
@@ -202,6 +207,7 @@ export async function PUT(req, { params }) {
       if (designationIds !== null) await syncContactDesignations(id, designationIds);
       if ("wings" in data) await syncContactWings(id, data.wings);
       await applyRowWings(id, rowsRes.rows);
+      await logContactChanges(session, id, historyBefore, await snapshotContact(id), "supervisor_contact_edit");
       return NextResponse.json({ ok: true, contact: await resolveContactCard(id) });
     }
     if (sets.length === 0) {
@@ -271,6 +277,7 @@ export async function PUT(req, { params }) {
     await logAudit(session, { action: "contact.update", entityType: "contact", entityId: id, details: { supervisor: true, fields: Object.keys(data) } });
     // Fully-resolved record (all display names) so the client shows fresh data.
     updated = await resolveContactCard(id);
+    await logContactChanges(session, id, historyBefore, await snapshotContact(id), "supervisor_contact_edit");
     return NextResponse.json({ ok: true, contact: updated, ...(photoIgnored ? { photo_ignored: true } : {}), ...(addressConflict ? { address_conflict: true } : {}), ...(remarksConflict ? { remarks_conflict: true } : {}), ...(designationConflict ? { designation_conflict: true } : {}) });
   } catch (err) {
     console.error("supervisor contacts PUT error:", err);

@@ -54,10 +54,13 @@ export async function GET() {
           current_member_role: m ? "Vidhansabha Prabhari" : null,
           current_member_contact_id: m?.contact_id || null,
           current_member_phone: m?.phone || null,
+          // Shown from the remembered holder (the live record lost it without a recorded change) — Admin can restore.
+          current_member_last_known: !!m?.last_known,
           // Vidhansabha Sangathan Mantri (same resolution as the Prabhari) — shown right of the Prabhari, with photo + mobile.
           sangathan_mantri_name: smByLoc.get(Number(r.id))?.name || null,
           sangathan_mantri_photo: smByLoc.get(Number(r.id))?.photo_url || null,
           sangathan_mantri_phone: smByLoc.get(Number(r.id))?.phone || null,
+          sangathan_mantri_last_known: !!smByLoc.get(Number(r.id))?.last_known,
         };
       })
       // Highest worker count first; ties broken by name for a stable order.

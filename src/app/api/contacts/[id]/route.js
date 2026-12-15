@@ -9,6 +9,7 @@ import { resolveActingUserId } from "@/lib/actAs";
 import { ensurePhotoVerifiedColumn } from "@/lib/contactPhotoRecovery";
 import { query, getPool } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
+import { snapshotContact, logContactChanges } from "@/lib/contactHistory";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
 import { phoneAlreadyRegistered, duplicatePhoneResponse } from "@/lib/contactDuplicate";
 import { isContactNotInterested, ensureContactRemarksColumn } from "@/lib/contactExtras";
@@ -115,6 +116,7 @@ export async function PUT(req, { params }) {
     // Strict id: a loosely formatted one ("12abc") would be cast by the database to ANOTHER contact's id.
     const id = parseContactId(rawId);
     if (id == null) return NextResponse.json({ message: "Invalid contact id." }, { status: 400 });
+    const historyBefore = await snapshotContact(id); // field-by-field change history (lib/contactHistory)
     // Admins + Supervisors (oversight) OR a "contacts" Page-Access grant → full
     // management of any contact, INCLUDING removing the Address. isOversight covers
     // the Supervisor role explicitly (the Address spec: only Caller + Supervisor
@@ -214,6 +216,7 @@ export async function PUT(req, { params }) {
         assignedNow = !!ar.changed && !!ar.assigned_to_user_id;
         delete data.assigned_to_user_id;
         if (Object.keys(data).length === 0) {
+          await logContactChanges(session, id, historyBefore, await snapshotContact(id), "contact_edit");
           return NextResponse.json({ ok: true, assignment: ar.message, contact: await resolveContactCard(id) });
         }
       } else {
@@ -281,6 +284,9 @@ export async function PUT(req, { params }) {
       // the pointer here, so the contact stops showing a photo whose blob still
       // exists. Setting/removing a photo goes through the dedicated
       // /api/contacts/[id]/photo endpoint; a blank value here means "leave it".
+      // A blank Name / Mobile never wipes the saved one (they are required) - a form that was opened
+      // without them, or a stale copy, must not erase who this contact is.
+      if ((f === "person_name" || f === "phone_number") && String(data[f] ?? "").trim() === "") continue;
       sets.push(`${f} = ?`); vals.push(data[f] === "" ? null : data[f]);
     }
     // Stamp assigned_at whenever the owner changes, so stale-reclaim can tell how
@@ -331,6 +337,7 @@ export async function PUT(req, { params }) {
       if (designationIds !== null) await syncContactDesignations(id, designationIds);
       if ("wings" in data) await syncContactWings(id, data.wings);
       await applyRowWings(id, rowsRes.rows);
+      await logContactChanges(session, id, historyBefore, await snapshotContact(id), "contact_edit");
       return NextResponse.json({ ok: true, contact: await resolveContactCard(id) });
     }
     if (sets.length === 0) {
@@ -403,6 +410,7 @@ export async function PUT(req, { params }) {
     // username, resolved photo) — the exact shape the list renders — so the
     // client replaces its row with fresh data and never shows a stale name.
     updated = await resolveContactCard(id);
+    await logContactChanges(session, id, historyBefore, await snapshotContact(id), "contact_edit");
     return NextResponse.json({ ok: true, contact: updated, ...(releasedFrom ? { released_assignment: releasedFrom } : {}), ...(photoIgnored ? { photo_ignored: true } : {}), ...(addressConflict ? { address_conflict: true } : {}), ...(remarksConflict ? { remarks_conflict: true } : {}), ...(designationConflict ? { designation_conflict: true } : {}) });
   } catch (err) {
     console.error("contacts PUT error:", err);

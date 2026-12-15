@@ -5,6 +5,7 @@ import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { checkUploadExists } from "@/lib/mediaFileStore";
+import { logAudit } from "@/lib/audit";
 
 // Contact photo audit / repair (Admin).
 //   GET  → a NON-destructive report: how many contact photo references point at a
@@ -27,7 +28,7 @@ async function guard() {
   return { session };
 }
 
-async function scan(apply) {
+async function scan(apply, session = null) {
   const rows = await query(
     `SELECT id, photo_url FROM contacts
       WHERE photo_url IS NOT NULL AND photo_url <> '' AND photo_url LIKE '/uploads/%'
@@ -43,6 +44,9 @@ async function scan(apply) {
     if (apply) {
       // eslint-disable-next-line no-await-in-loop
       await query("UPDATE contacts SET photo_url = NULL WHERE id = ? AND photo_url = ?", [r.id, r.photo_url]).catch(() => {});
+      // Recorded with the old reference, so it can be traced and put back if the file reappears.
+      // eslint-disable-next-line no-await-in-loop
+      await logAudit(session, { action: "contact.photo_remove", entityType: "contact", entityId: String(r.id), details: { photo_url: null, previous: r.photo_url, via: "photo_audit_repair" } });
       cleared += 1;
     }
   }
@@ -63,9 +67,9 @@ export async function GET() {
 
 export async function POST() {
   try {
-    const { error } = await guard();
+    const { error, session } = await guard();
     if (error) return error;
-    const result = await scan(true);
+    const result = await scan(true, session);
     return NextResponse.json({ mode: "repair", ...result }, { headers: NO_STORE });
   } catch (err) {
     console.error("[contacts] photo-audit POST error:", err?.message || err);
