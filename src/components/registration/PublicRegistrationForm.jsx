@@ -17,7 +17,7 @@ import { postContactAction, contactActionText } from "@/lib/contactActionClient"
 // So the form asks nothing about who is collecting. It cannot: there is no field
 // to put a name in, which is also why nobody can claim someone else's work.
 //
-// After OTP the person picks Worker or Voter, then fills that person's details.
+// Worker Registration only: Worker / Candidate is chosen first, then the worker's details.
 //
 // Field-first design: one column, large touch targets, and no dependency on the
 // dashboard's chrome — this page is opened on a phone over mobile data, usually

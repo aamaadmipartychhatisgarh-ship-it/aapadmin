@@ -575,7 +575,7 @@ function DashboardTab({ filterQs, onWard, onError }) {
       </div>
 
       {/* Assembly-wise graph — ALL assemblies (all 90) from live data, each with
-          its Worker and Voter registration counts; zero-registration assemblies
+          its Worker registration count; zero-registration assemblies
           still appear with 0. Fixed-width chart inside a horizontal scroller so no
           assembly is hidden on desktop or mobile (§8). */}
       <AssemblyRegistrationGraph assemblies={data.assemblies} />
@@ -723,7 +723,7 @@ function AssemblyRegistrationGraph({ assemblies }) {
           <CartesianGrid strokeDasharray="3 3" stroke="#eee" vertical={false} />
           <XAxis dataKey="name" interval={0} angle={-60} textAnchor="end" height={96} tick={{ fontSize: 10, fill: "#6b7280" }} />
           <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#6b7280" }} />
-          {/* itemSorter={null}: keep the bar order (Workers, then Voters) — recharts
+          {/* itemSorter={null}: keep the bar order — recharts
               otherwise sorts legend/tooltip entries alphabetically. */}
           <Tooltip cursor={{ fill: "rgba(22,79,163,0.05)" }} itemSorter={null} />
           <Legend itemSorter={null} />
@@ -1719,19 +1719,8 @@ function EditPersonDialog({ person, onClose, onSaved, onError }) {
             <span className="text-xs text-gray-400">{photoChanged ? "Photo will be updated on save." : "Photo is kept unless you change it."}</span>
           </div>
           <div><label className={lbl}>Name *</label><input className={inp} value={f.name} onChange={(e) => set("name", e.target.value)} /></div>
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className={lbl}>Mobile</label><input className={inp} value={f.mobile} onChange={(e) => set("mobile", e.target.value)} inputMode="numeric" /></div>
-            {/* Worker Registration only: the Type can only move an OLD voter record to Worker, never back. */}
-            {person.person_type === "voter" ? (
-              <div>
-                <label className={lbl}>Type</label>
-                <select className={inp} value={f.person_type} onChange={(e) => set("person_type", e.target.value)}>
-                  <option value="voter">Voter (old record)</option>
-                  <option value="worker">Worker</option>
-                </select>
-              </div>
-            ) : <div />}
-          </div>
+          {/* Worker Registration only: no Voter / Type field. A record keeps the type it was saved with. */}
+          <div><label className={lbl}>Mobile</label><input className={inp} value={f.mobile} onChange={(e) => set("mobile", e.target.value)} inputMode="numeric" /></div>
           {f.person_type === "worker" && (
             <div><label className={lbl}>User Rating (1–10) *</label>
               <input type="number" min="1" max="10" className={inp} value={f.worker_rating} onChange={(e) => set("worker_rating", e.target.value)} /></div>
