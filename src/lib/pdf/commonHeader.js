@@ -63,7 +63,7 @@ export async function loadPdfHeaderPhoto() {
 
 // The fixed common header element. `subtitle` is an optional small second line
 // (e.g. the report name). `photo` may be passed in; otherwise it self-loads.
-export function PdfHeader({ photo, subtitle }) {
+export function PdfHeader({ photo, subtitle, title, titleStyle }) {
   const src = photo !== undefined ? photo : getPdfHeaderPhoto();
   return React.createElement(
     View,
@@ -74,8 +74,8 @@ export function PdfHeader({ photo, subtitle }) {
     React.createElement(
       View,
       null,
-      React.createElement(Text, { style: styles.title }, PARTY_NAME),
-      subtitle ? React.createElement(Text, { style: styles.sub }, subtitle) : null
+      React.createElement(Text, { style: titleStyle ? [styles.title, titleStyle] : styles.title }, title || PARTY_NAME),
+      subtitle ? React.createElement(Text, { style: titleStyle ? [styles.sub, titleStyle] : styles.sub }, subtitle) : null
     )
   );
 }

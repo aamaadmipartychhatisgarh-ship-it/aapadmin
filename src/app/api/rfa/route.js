@@ -7,13 +7,13 @@ import { logAudit } from "@/lib/audit";
 import { notPendingClause, hasContactRemarksColumn } from "@/lib/contactExtras";
 import { supervisorScopeFilter } from "@/lib/supervisorScope";
 import { ensureRfaSchema, RFA_STATUSES } from "@/lib/rfa";
+import { renderRfaPdfHindi } from "@/lib/rfaPdf";
 import { ensureQualificationColumns } from "@/lib/contactQualification";
 import { ensureVehicleColumn } from "@/lib/contactVehicle";
 import { DESIGNATION_NAMES_SQL, ensureContactDesignationsSchema } from "@/lib/contactDesignations";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import { vehicleLabel } from "@/lib/vehicleOptions";
 import ExcelJS from "exceljs";
-import { generateCommonPDF } from "@/lib/pdf/generatePdf";
 
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
@@ -159,17 +159,8 @@ async function exportRfa(rows, format, status, session) {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "Content-Disposition": `attachment; filename="${name}"` } });
   }
-  const pdfCols = EXPORT_COLS.filter(([h]) => !["Qualification", "Vehicle", "Reviewed On"].includes(h));
-  const buf = await generateCommonPDF({
-    title: "RfA Review",
-    subtitle: `${label} · ${rows.length} record${rows.length === 1 ? "" : "s"}`,
-    orientation: "landscape",
-    generatedBy: session?.user?.name || session?.user?.username || "",
-    table: {
-      columns: pdfCols.map(([header, width]) => ({ header, flex: Math.max(0.6, width / 12) })),
-      rows: rows.map((r, i) => pdfCols.map(([, , get]) => String(get(r, i) ?? ""))),
-    },
-  });
+  // PDF in Hindi, fixed column widths with wrapping (no overlapping text) — see lib/rfaPdf.
+  const buf = await renderRfaPdfHindi({ rows, label, fmtDate, generatedBy: session?.user?.name || session?.user?.username || "" });
   return new NextResponse(buf, { status: 200, headers: { ...NO_STORE,
     "Content-Type": "application/pdf",
     "Content-Disposition": `attachment; filename="${name}"` } });
