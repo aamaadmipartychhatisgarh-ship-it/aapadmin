@@ -1,3 +1,4 @@
+import { locationUsage } from "@/lib/politicalLocation";
 import { NextResponse as Response } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -60,6 +61,9 @@ export async function DELETE(req, { params }) {
     if (Number(n) > 0) {
       return Response.json({ message: `This location has ${n} sub-location(s). Move or delete them first.` }, { status: 409 });
     }
+    // Records still using it would silently lose that field (ON DELETE SET NULL) - refuse instead.
+    const used = await locationUsage(id);
+    if (used > 0) return Response.json({ message: `This location is used by ${used} record(s) (contacts / workers / calls). It cannot be deleted - those records would lose it. Mark it inactive instead.` }, { status: 409 });
     const res = await query("DELETE FROM locations WHERE id = ?", [id]);
     if (res.affectedRows === 0) return Response.json({ message: "Not found" }, { status: 404 });
     return Response.json({ ok: true });

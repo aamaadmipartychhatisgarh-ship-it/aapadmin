@@ -40,11 +40,31 @@ export async function blocksForAssembly(assemblyId) {
   await ensureBlockColumns();
   const id = Number(assemblyId);
   if (!Number.isInteger(id) || id <= 0) return [];
+  // A REMOVED Block (status 'removed') is kept in the database so every contact saved with it keeps its Block,
+  // but it is no longer offered anywhere.
   return query(
     `SELECT id, name AS name_en, name_hi, COALESCE(status,'active') AS status
-       FROM locations WHERE type = ? AND parent_id = ? ORDER BY name ASC`,
+       FROM locations WHERE type = ? AND parent_id = ? AND COALESCE(status,'active') <> 'removed' ORDER BY name ASC`,
     [BLOCK_TYPE, id]
   );
+}
+
+// How many records still point at a location (any geography column). Deleting such a row would silently blank
+// that field on every one of them (the foreign keys are ON DELETE SET NULL), so it must never be hard-deleted.
+export async function locationUsage(locationId) {
+  const id = Number(locationId);
+  const cols = ["zone_id", "lok_sabha_id", "district_id", "assembly_id", "ward_id", "booth_id"];
+  let total = 0;
+  for (const t of ["contacts", "workers", "calls", "unfiltered_contacts", "reg_people"]) {
+    // eslint-disable-next-line no-await-in-loop
+    const have = new Set((await query(`SHOW COLUMNS FROM ${t}`).catch(() => [])).map((r) => r.Field));
+    const used = cols.filter((c) => have.has(c));
+    if (!used.length) continue;
+    // eslint-disable-next-line no-await-in-loop
+    const [r] = await query(`SELECT COUNT(*) AS n FROM ${t} WHERE ${used.map((c) => `${c} = ?`).join(" OR ")}`, used.map(() => id)).catch(() => [{ n: 0 }]);
+    total += Number(r?.n || 0);
+  }
+  return total;
 }
 
 // Backend validation (§12): does this block_id actually belong to this assembly_id?

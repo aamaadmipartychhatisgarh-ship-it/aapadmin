@@ -1,3 +1,4 @@
+import { ensureRfaSchema } from "@/lib/rfa";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import { vehicleLabel } from "@/lib/vehicleOptions";
 import ExcelJS from "exceljs";
@@ -38,6 +39,7 @@ export async function fetchContactExportRows(where, params, orderBy) {
   // The Wing columns read contact_designations.wing / contact_wings / designation_wings - make sure they exist.
   await ensureContactDesignationsSchema();
   await ensureContactWingsSchema();
+  await ensureRfaSchema();
   const rows = await query(
     `SELECT c.*,
             lw.name AS block_name,
@@ -49,7 +51,9 @@ export async function fetchContactExportRows(where, params, orderBy) {
             COALESCE(cls.name, lls.name) AS lok_sabha_name,
             la.name AS assembly_name,
             ld.name AS district_name,
-            cl.total_calls, cl.last_call_date
+            cl.total_calls, cl.last_call_date,
+            (SELECT r.status FROM contact_rfa_reviews r WHERE r.contact_id = c.id ORDER BY r.id DESC LIMIT 1) AS rfa_status,
+            (SELECT r.review_remark FROM contact_rfa_reviews r WHERE r.contact_id = c.id ORDER BY r.id DESC LIMIT 1) AS rfa_reason
        FROM contacts c
        LEFT JOIN workers w ON w.id = c.worker_id
        LEFT JOIN users u ON u.id = c.assigned_to_user_id
@@ -152,6 +156,9 @@ const COLUMNS = [
   { key: "complaint_status", header: "Complaint Status", width: 16, get: (c) => c.complaint_status || "" },
   { key: "remarks", header: "Remarks/Notes", width: 32, get: (c) => c.remarks || "" },
   { key: "vip", header: "VIP", width: 7, get: (c) => (c.is_vip ? "Yes" : "") },
+  // Review for Announce: the contact's latest review status and its complete reason (the reviewer's remark).
+  { key: "rfa_status", header: "RfA Status", width: 12, get: (c) => c.rfa_status || "" },
+  { key: "rfa_reason", header: "RfA Reason", width: 45, get: (c) => c.rfa_reason || "" },
 ];
 
 // Photo is a PDF-only visual column (Excel/CSV can't embed the image), offered in

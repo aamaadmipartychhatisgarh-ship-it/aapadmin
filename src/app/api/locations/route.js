@@ -6,6 +6,7 @@ import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { ensureLocationSortOrder, locationOrderSql, nextLokSabhaSortOrder } from "@/lib/locationOrder";
 import { ensureAssemblyCategoryColumn } from "@/lib/assemblyCategory";
+import { ensureBlockColumns } from "@/lib/politicalLocation";
 
 export async function GET(req) {
   try {
@@ -61,6 +62,11 @@ export async function GET(req) {
     if (parentId) {
       sql += " AND parent_id = ?";
       params.push(parentId);
+    }
+    // A Block removed in Master Data (status 'removed') is hidden from every dropdown; contacts keep it.
+    if (type === "ward" || parentId) {
+      await ensureBlockColumns();
+      sql += " AND COALESCE(status,'active') <> 'removed'";
     }
 
     const allRows = searchParams.get("all");

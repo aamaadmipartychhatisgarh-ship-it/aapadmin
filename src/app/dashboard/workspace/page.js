@@ -1,5 +1,6 @@
 "use client";
 
+import BlockSelect from "@/components/BlockSelect";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -12,6 +13,8 @@ import ProfilePhoto from "@/components/ProfilePhoto";
 import SubtaskChecklist from "@/components/SubtaskChecklist";
 import { AddContactModal } from "@/components/contacts/ContactsModule";
 import { MultiSelect } from "@/components/MultiSelect";
+import FilterMultiSelect from "@/components/FilterMultiSelect";
+import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
 import { wingShortLabel } from "@/lib/wingLabel";
 import DesignationWingRows from "@/components/contacts/DesignationWingRows";
 import { MEMBER_PICKED, MEMBER_FOLLOWUP_STATUSES, MEMBER_ONLY_STATUSES, MEMBER_HIDDEN_STATUSES, MEMBER_WRONG_REASONS, isMemberName, memberPickedLabel } from "@/lib/memberWorkflowShared";
@@ -401,7 +404,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   // the queue shows nothing (never fall back to "All"). "" = no designation/wing
   // filter active.
   function effectiveDesignationParam() {
-    const picked = qDesignation.map(String);
+    // Same as Zone Contact: each picked entry covers every designation id of its post (Wing copies / spellings merged).
+    const picked = expandDesignationFilterIds(qDesignation, groupDesignationsForFilter(designations)).map(String);
     // A selected designation is the calling context: it is never widened by a Wing selection.
     if (picked.length || !qWing.length) return picked.length ? picked.join(",") : "";
     const wingSet = new Set(qWing);
@@ -450,7 +454,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     const t = setTimeout(() => loadQueue(), 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qSearch, qLokSabha.join(","), qDistrict.join(","), qAssembly.join(","), qDesignation.join(","), qWing.join(","), qCallHistory]);
+  }, [qSearch, qLokSabha.join(","), qDistrict.join(","), qAssembly.join(","), qDesignation.join(","), qWing.join(","), qCallHistory, designations.length]);
 
   // Cascade pruning: when a parent's selection changes, drop any child selection
   // that no longer belongs to a selected parent ([] parent = "All" → no pruning).
@@ -485,7 +489,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     if (Array.isArray(s.lok_sabha) && s.lok_sabha.length) setQLokSabha(s.lok_sabha);
     if (Array.isArray(s.district) && s.district.length) setQDistrict(s.district);
     if (Array.isArray(s.assembly) && s.assembly.length) setQAssembly(s.assembly);
-    if (Array.isArray(s.designation) && s.designation.length) setQDesignation(s.designation);
+    if (Array.isArray(s.designation) && s.designation.length) setQDesignation(s.designation.filter((x) => x !== "none"));
     if (Array.isArray(s.wing) && s.wing.length) setQWing(s.wing);
     if (s.call_history) setQCallHistory(s.call_history);
     filtersHydrated.current = true;
@@ -541,6 +545,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     };
   }
 
+  // ASSIGNED TO YOU works the same way (src "fresh"): a call opened from a fresh assigned card is followed by the next
+  // assigned contact automatically - back-to-back, no click needed.
   // FOLLOW-UP RUN: a call opened from the Follow-up section (a worked card in the queue, or the Follow-up Calls list) is
   // part of a follow-up run - after it is saved the NEXT pending follow-up opens by itself (never a fresh call), until
   // none is left. fuRun = { src: "due" | "scheduled", ids: [the list order when it was opened], done: Set } | null.
@@ -788,6 +794,13 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         if (run.src === "due") {
           // The due Follow-up / Recall section, in its order (as refreshed now).
           candidates = (q?.assigned || []).filter((c) => c.is_worked).map((c) => Number(c.id));
+        } else if (run.src === "fresh") {
+          // ASSIGNED TO YOU back-to-back calling: the next not-yet-called assigned contact, in the list's order
+          // (the ones after the saved call first, then any earlier one still waiting).
+          const waiting = (q?.assigned || []).filter((c) => !c.is_worked).map((c) => Number(c.id));
+          const at = run.ids.indexOf(savedId);
+          const after = at >= 0 ? run.ids.slice(at + 1) : [];
+          candidates = [...after.filter((id) => waiting.includes(id)), ...waiting.filter((id) => !after.includes(id))];
         } else {
           // The Follow-up Calls list as it was shown: the ones after the saved call first, then any earlier one still pending.
           const pending = new Set((q?.scheduled || []).map((c) => Number(c.id)));
@@ -797,13 +810,13 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         }
         candidates = candidates.filter((id) => !run.done.has(id));
         for (const id of candidates) {
-          if (await claim(id)) { setMessage(`Saved (${savedDuration}s).${followMsg} Next follow-up call opened.`); return; }
+          if (await claim(id)) { setMessage(`Saved (${savedDuration}s).${followMsg} ${run.src === "fresh" ? "Next assigned contact opened." : "Next follow-up call opened."}`); return; }
           if (claimBrokeRef.current) break;
           run.done.add(id);   // not claimable right now (held by someone else / no longer pending) - try the next one
         }
         fuRunRef.current = null;
         setError("");
-        setMessage(`Saved (${savedDuration}s).${followMsg} No more pending follow-up calls — all follow-ups are done. Use Start Next Call for new contacts.`);
+        setMessage(`Saved (${savedDuration}s).${followMsg} ${run.src === "fresh" ? "All your assigned contacts are done. Use Start Next Call for new contacts." : "No more pending follow-up calls — all follow-ups are done. Use Start Next Call for new contacts."}`);
         return;
       }
       const claimed = await claim();
@@ -947,7 +960,9 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
 
   // Designation options include a synthetic "No Designation" entry so it can be
   // selected/deselected like any other option in the multi-select.
-  const designationOptions = [...designations.map((d) => ({ id: String(d.id), name: d.name })), { id: "none", name: "No Designation" }];
+  // The SAME Designation filter as Zone Contact: Level-wise then Rank-wise, each post once (Wing copies merged).
+  const designationGroups = groupDesignationsForFilter(designations);
+  const designationOptions = designationGroups.map((g) => ({ id: String(g.id), name: g.name }));
 
   // While a call of one type is in progress, the other type is locked so a live
   // call (and its regular-contact lock) is never left behind unseen.
@@ -1101,7 +1116,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
               {/* Designations: pick ONE OR MORE (the dropdown stays open while ticking). The selection is the calling context —
                   Start Next Call and Save & Next serve only these designations — until it is cleared. */}
               <div data-testid="designation-filter">
-                <MultiSelect options={designationOptions} value={qDesignation} onChange={setQDesignation} allLabel="All Designations" />
+                <FilterMultiSelect label="designations" items={designationGroups} selected={qDesignation} onChange={setQDesignation} />
               </div>
               <div className={qDesignation.length ? "opacity-50 pointer-events-none" : ""} title={qDesignation.length ? "Clear the designation to filter by Wing" : undefined}>
                 <MultiSelect options={wingOptions} value={qWing} onChange={setQWing} allLabel="All Wings" />
@@ -1162,7 +1177,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                   <li key={c.id}>
                     <button
                       disabled={!!active || claiming}
-                      onClick={() => { if (c.is_worked) startFollowUpRun("due", followup.map((x) => x.id)); else fuRunRef.current = null; claim(c.id); }}
+                      onClick={() => { if (c.is_worked) startFollowUpRun("due", followup.map((x) => x.id)); else startFollowUpRun("fresh", fresh.map((x) => x.id)); claim(c.id); }}
                       data-testid={`queue-card-${c.id}`} data-followup={c.is_worked ? "1" : "0"}
                       className={`w-full text-left p-3 rounded-lg border disabled:opacity-60 flex items-center gap-2 ${c.is_daily ? "bg-amber-50 border-amber-300 hover:bg-amber-100" : "border-gray-100 hover:bg-blue-50 disabled:hover:bg-white"}`}
                     >
@@ -1423,21 +1438,10 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                         {/* Appears once an Assembly is chosen and lists ONLY that Assembly's Blocks. A block name saved earlier that is
                             not in the master list stays selectable (marked) so it is never lost by just opening the form. */}
                         {edit.assembly_id ? (
-                          <select
-                            value={edit.ward_name || ""}
-                            onChange={(e) => setEdit({ ...edit, ward_name: e.target.value })}
-                            disabled={editBlocks === null}
-                            data-testid="edit-block"
-                            className={editSelectCls}
-                          >
-                            <option className="text-gray-900" value="">{editBlocks === null ? "Loading blocks…" : editBlocks.length ? "Select block" : "No blocks for this assembly"}</option>
-                            {(editBlocks || []).map((b) => (
-                              <option key={b.id} value={b.name_en} className="text-gray-900">{b.name_en}{b.name_hi ? ` (${b.name_hi})` : ""}</option>
-                            ))}
-                            {edit.ward_name && editBlocks && !editBlocks.some((b) => String(b.name_en).toLowerCase() === String(edit.ward_name).toLowerCase()) && (
-                              <option value={edit.ward_name} className="text-gray-900">{edit.ward_name} (saved earlier — not in the block list)</option>
-                            )}
-                          </select>
+                          // "+ Add New Block" / "Edit Block" inside the dropdown (per the user's Block permissions); a saved name
+                          // not in the master list stays selectable so it is never lost by just opening the form.
+                          <BlockSelect valueKind="name" assemblyId={edit.assembly_id} value={edit.ward_name || ""} testId="edit-block"
+                            onChange={(v) => setEdit((e) => ({ ...e, ward_name: v }))} className={`${editSelectCls} [&>option]:text-gray-900`} />
                         ) : (
                           <div className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-blue-200 text-sm" data-testid="edit-block-hint">Select an Assembly first</div>
                         )}

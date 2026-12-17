@@ -9,6 +9,11 @@ import { supervisorScopeFilter } from "@/lib/supervisorScope";
 import { ensureRfaSchema, RFA_STATUSES } from "@/lib/rfa";
 import { ensureQualificationColumns } from "@/lib/contactQualification";
 import { ensureVehicleColumn } from "@/lib/contactVehicle";
+import { DESIGNATION_NAMES_SQL, ensureContactDesignationsSchema } from "@/lib/contactDesignations";
+import { qualificationLabel } from "@/lib/qualificationOptions";
+import { vehicleLabel } from "@/lib/vehicleOptions";
+import ExcelJS from "exceljs";
+import { generateCommonPDF } from "@/lib/pdf/generatePdf";
 
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
@@ -21,6 +26,7 @@ export async function GET(req) {
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
     if (!canReviewRfa(session)) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
     await ensureRfaSchema();
+    await ensureContactDesignationsSchema();
     // Qualification / Vehicle are lazily-added Contact columns — make sure they exist.
     await ensureQualificationColumns().catch(() => {});
     await ensureVehicleColumn().catch(() => {});
@@ -34,7 +40,8 @@ export async function GET(req) {
               c.qualification, c.education_level, c.vehicle, ${(await hasContactRemarksColumn()) ? "c.remarks" : "NULL"} AS contact_remarks,
               la.name AS assembly_name, ld.name AS district_name,
               COALESCE(cls.name, lls.name) AS lok_sabha_name,
-              (SELECT d.name FROM designations d WHERE d.id = c.designation_id) AS designation_name
+              -- Same designation as the Contact List: the contact's own set, else its legacy single designation.
+              COALESCE(${DESIGNATION_NAMES_SQL}, (SELECT d.name FROM designations d WHERE d.id = c.designation_id)) AS designation_name
          FROM contact_rfa_reviews r
          LEFT JOIN contacts c ON c.id = r.contact_id
          LEFT JOIN locations la ON la.id = c.assembly_id
@@ -45,6 +52,9 @@ export async function GET(req) {
         ORDER BY r.id DESC LIMIT 1000`,
       where ? [status] : []
     );
+    // ?format=xlsx | pdf — download exactly the rows listed (same status tab), every field shown on the page.
+    const format = new URL(req.url).searchParams.get("format");
+    if (format === "xlsx" || format === "pdf") return exportRfa(rows, format, status, session);
     const counts = await query("SELECT status, COUNT(*) AS n FROM contact_rfa_reviews GROUP BY status");
     const byStatus = { Pending: 0, Correct: 0, Incorrect: 0 };
     for (const c of counts) byStatus[c.status] = Number(c.n) || 0;
@@ -100,4 +110,67 @@ export async function POST(req) {
     console.error("[rfa] submit:", err?.sqlMessage || err?.message || err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });
   }
+}
+
+const fmtDate = (v) => {
+  if (!v) return "";
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? "" : d.toLocaleString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+};
+const EXPORT_COLS = [
+  ["S.No", 7, (r, i) => i + 1],
+  ["Name", 24, (r) => r.person_name || ""],
+  ["Mobile Number", 15, (r) => r.phone_number || ""],
+  ["Designation", 26, (r) => r.designation_name || ""],
+  ["Lok Sabha", 16, (r) => r.lok_sabha_name || ""],
+  ["District", 16, (r) => r.district_name || ""],
+  ["Assembly", 18, (r) => r.assembly_name || ""],
+  ["Address", 30, (r) => r.address || ""],
+  ["Qualification", 18, (r) => { try { return qualificationLabel(r.qualification, r.education_level) || ""; } catch { return r.qualification || ""; } }],
+  ["Vehicle", 13, (r) => vehicleLabel(r.vehicle) || ""],
+  ["Remarks", 28, (r) => r.contact_remarks || ""],
+  ["Status", 11, (r) => r.status || ""],
+  ["Reason", 40, (r) => r.review_remark || ""],
+  ["Submitted By", 18, (r) => r.submitted_by_name || ""],
+  ["Submitted On", 17, (r) => fmtDate(r.submitted_at)],
+  ["Reviewed By", 18, (r) => r.reviewed_by_name || ""],
+  ["Reviewed On", 17, (r) => fmtDate(r.reviewed_at)],
+];
+
+async function exportRfa(rows, format, status, session) {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const label = RFA_STATUSES.includes(status) ? status : "All";
+  const name = `RfA_Review_${label}_${stamp}.${format}`;
+  logAudit(session, { action: "rfa.export", entityType: "rfa", details: { format, status: label, rows: rows.length } });
+  if (format === "xlsx") {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("RfA Review", { views: [{ state: "frozen", ySplit: 1 }] });
+    ws.columns = EXPORT_COLS.map(([header, width]) => ({ header, width }));
+    const head = ws.getRow(1);
+    head.font = { bold: true, color: { argb: "FFFFFFFF" } };
+    head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF164FA3" } };
+    rows.forEach((r, i) => {
+      const row = ws.addRow(EXPORT_COLS.map(([, , get]) => get(r, i)));
+      row.getCell(3).numFmt = "@";
+      row.alignment = { vertical: "top", wrapText: true };
+    });
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    return new NextResponse(buf, { status: 200, headers: { ...NO_STORE,
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="${name}"` } });
+  }
+  const pdfCols = EXPORT_COLS.filter(([h]) => !["Qualification", "Vehicle", "Reviewed On"].includes(h));
+  const buf = await generateCommonPDF({
+    title: "RfA Review",
+    subtitle: `${label} · ${rows.length} record${rows.length === 1 ? "" : "s"}`,
+    orientation: "landscape",
+    generatedBy: session?.user?.name || session?.user?.username || "",
+    table: {
+      columns: pdfCols.map(([header, width]) => ({ header, flex: Math.max(0.6, width / 12) })),
+      rows: rows.map((r, i) => pdfCols.map(([, , get]) => String(get(r, i) ?? ""))),
+    },
+  });
+  return new NextResponse(buf, { status: 200, headers: { ...NO_STORE,
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `attachment; filename="${name}"` } });
 }

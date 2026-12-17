@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import BlockSelect from "@/components/BlockSelect";
 import { X, Phone, MapPin, Activity, Users as UsersIcon, User, Pencil, Loader2, Building2, Hash, Home, StickyNote, Calendar, Clock, Award } from "lucide-react";
 import { initialsOf } from "@/components/Avatar";
 import ProfilePhoto from "@/components/ProfilePhoto";
@@ -407,10 +408,10 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
               </select>
             </Field>
             <Field label="Block">
-              <select className={inp} value={form.ward_id} disabled={!form.assembly_id} onChange={(e) => setForm({ ...form, ward_id: e.target.value })}>
-                <option value="">{form.assembly_id ? "No block" : "Pick assembly"}</option>
-                {blocks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
+              {/* "+ Add New Block" / "Edit Block" live inside this dropdown (per the user's Block permissions). */}
+              <BlockSelect className={inp} assemblyId={form.assembly_id} value={form.ward_id} testId="pd-block"
+                currentName={String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : ""}
+                onChange={(v) => setForm((f) => ({ ...f, ward_id: v }))} />
             </Field>
           </>
         )}

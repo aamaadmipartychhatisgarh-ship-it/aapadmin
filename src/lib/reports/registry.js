@@ -1,5 +1,8 @@
 import { WORKER_TYPES } from "@/lib/workerTypes";
 
+// A contact's designations as the Contact List shows them (its own rows, else the legacy single designation).
+const CONTACT_DESIGNATIONS_SQL = `COALESCE((SELECT GROUP_CONCAT(dd.name ORDER BY (dd.sort_order IS NULL), dd.sort_order, dd.name SEPARATOR ', ') FROM contact_designations cdn JOIN designations dd ON dd.id = cdn.designation_id WHERE cdn.contact_id = c.id), dg.name)`;
+
 // Universal Reports Engine — module registry (the "plugin" layer).
 //
 // Every module the engine can report on is described here as a pure-data
@@ -163,7 +166,8 @@ export const MODULES = [
       { key: "id", label: "ID", sql: "c.id", type: "number" },
       { key: "person_name", label: "Person", sql: "c.person_name", type: "string" },
       { key: "phone_number", label: "Phone", sql: "c.phone_number", type: "string" },
-      { key: "designation", label: "Designation", sql: "dg.name", sortSql: "COALESCE(dg.sort_order, 999999)", type: "string" },
+      // The contact's OWN designation set (contact_designations) - exactly what the Contact List shows and filters on.
+      { key: "designation", label: "Designation", sql: CONTACT_DESIGNATIONS_SQL, sortSql: "COALESCE(dg.sort_order, 999999)", type: "string" },
       { key: "assigned_to", label: "Assigned Caller", sql: "u.username", type: "string" },
       { key: "zone", label: "Zone", sql: "zn.name", type: "string" },
       { key: "lok_sabha", label: "Lok Sabha", sql: "ls.name", type: "string" },
@@ -182,13 +186,16 @@ export const MODULES = [
       { key: "is_wrong_number", label: "Wrong number", type: "bool", column: "c.is_wrong_number" },
       { key: "is_vip", label: "VIP", type: "bool", column: "c.is_vip" },
       { key: "assigned_to_user_id", label: "Assigned caller", type: "user", column: "c.assigned_to_user_id" },
-      { key: "designation_id", label: "Designation", type: "enum", column: "c.designation_id", optionsFrom: "designations" },
+      // Same rule as the Contact List filter: a designation the contact holds (contact_designations); only a contact
+      // with no designation rows falls back to its legacy single designation.
+      { key: "designation_id", label: "Designation", type: "m2m", optionsFrom: "designations",
+        existsSql: "(EXISTS (SELECT 1 FROM contact_designations cdf WHERE cdf.contact_id = c.id AND cdf.designation_id IN (%IN%)) OR (NOT EXISTS (SELECT 1 FROM contact_designations cdz WHERE cdz.contact_id = c.id) AND c.designation_id IN (%IN%)))" },
     ],
     searchCols: ["c.person_name", "c.phone_number", "c.address"],
     groupBy: [
       { key: "district", label: "District", sql: "dist.name" },
       { key: "assembly", label: "Assembly", sql: "asm.name" },
-      { key: "designation", label: "Designation", sql: "dg.name" },
+      { key: "designation", label: "Designation", sql: CONTACT_DESIGNATIONS_SQL },
       { key: "assigned_to", label: "Assigned caller", sql: "u.username" },
       { key: "is_completed", label: "Completed", sql: "c.is_completed" },
       ...timeGroupBys("c.created_at"),

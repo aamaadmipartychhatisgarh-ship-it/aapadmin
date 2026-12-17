@@ -17,7 +17,7 @@ import { notWrongNumberClause, notNotInterestedClause, notPendingClause, ensureC
 import { fetchContactExportRows, buildContactsWorkbookBuffer, buildContactsCsv, buildContactsPdfBuffer, contactsExportFilename } from "@/lib/contactExport";
 import { contactWriteError } from "@/lib/contactWriteError";
 import { phoneAlreadyRegistered, duplicatePhoneResponse } from "@/lib/contactDuplicate";
-import { ensureContactDesignationsSchema, syncContactDesignations, parseDesignationIds, DESIGNATION_IDS_SQL, DESIGNATION_NAMES_SQL, DESIGNATION_PAIRS_SQL, attachDesignationWingLists, designationWingSearchOr } from "@/lib/contactDesignations";
+import { ensureContactDesignationsSchema, repairPrimaryDesignationMirror, syncContactDesignations, parseDesignationIds, DESIGNATION_IDS_SQL, DESIGNATION_NAMES_SQL, DESIGNATION_PAIRS_SQL, attachDesignationWingLists, designationWingSearchOr } from "@/lib/contactDesignations";
 import { ensureContactWingsSchema, syncContactWings, WINGS_SQL } from "@/lib/contactWings";
 import { prepareDesignationRows, applyRowWings } from "@/lib/contactDesignationRows";
 import { ensureQualificationColumns, normalizeQualification } from "@/lib/contactQualification";
@@ -78,6 +78,7 @@ export async function GET(req) {
     }
     // The multi-designation join table must exist before the list query reads it.
     await ensureContactDesignationsSchema();
+    repairPrimaryDesignationMirror(); // background, once per process (lib/contactDesignations)
     await ensureContactWingsSchema();
     await ensureRfaSchema();
 

@@ -1,5 +1,6 @@
 "use client";
 
+import BlockSelect from "@/components/BlockSelect";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { Users, Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle } from "lucide-react";
 import { shareGenerated, offerFile, responseToFile } from "@/components/pdfShare/fileShare";
@@ -277,7 +278,7 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Reload the page of results whenever a filter or the page number changes.
-  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, hasBusF, sortKey, sortDir]);
+  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, designationQueryIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, hasBusF, sortKey, sortDir]);
   // Any filter change (not a page change) jumps back to page 1 and drops any
   // bulk selection — a selection made under one filter view shouldn't silently
   // carry over and get acted on under a different one.
@@ -304,7 +305,7 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Assignment Summary counts — independent of the active status pill.
-  useEffect(() => { if (!scopeLoading) loadCounts({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, assignedTo]);
+  useEffect(() => { if (!scopeLoading) loadCounts({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, designationQueryIds, assignedTo]);
   const lastCountsKey = useRef({ key: "", at: 0 });
   async function loadCounts({ dedupe = false } = {}) {
     const base = new URLSearchParams();
@@ -2058,10 +2059,9 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
               <option value="">{form.district_id ? "Assembly" : "Pick district"}</option>
               {assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
-            <select className={inp} value={form.ward_id} disabled={!form.assembly_id} onChange={(e) => setForm({ ...form, ward_id: e.target.value })}>
-              <option value="">{form.assembly_id ? "Block" : "Pick assembly"}</option>
-              {wards.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </select>
+            <BlockSelect className={inp} assemblyId={form.assembly_id} value={form.ward_id} testId="cm-edit-block"
+              currentName={String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : ""}
+              onChange={(v) => setForm((f) => ({ ...f, ward_id: v }))} />
           </div>
         ) : (
           // Supervisor: geography is fixed to their territory and not editable
@@ -2259,10 +2259,8 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
               <option value="">{form.district_id ? "Assembly" : "Pick district"}</option>
               {assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
-            <select className={sel} value={form.ward_id} disabled={!form.assembly_id} onChange={(e) => setForm({ ...form, ward_id: e.target.value })}>
-              <option value="">{form.assembly_id ? "Block" : "Pick assembly"}</option>
-              {blocks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <BlockSelect className={sel} assemblyId={form.assembly_id} value={form.ward_id} testId="cm-add-block"
+              onChange={(v) => setForm((f) => ({ ...f, ward_id: v }))} />
           </div>
         ) : (
           <div className="space-y-2">
@@ -2281,10 +2279,8 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
               <option value="">{form.district_id ? "Assembly" : "Pick district"}</option>
               {assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
-            <select className={sel} value={form.ward_id} disabled={!form.assembly_id} onChange={(e) => setForm({ ...form, ward_id: e.target.value })}>
-              <option value="">{form.assembly_id ? "Block" : "Pick assembly"}</option>
-              {blocks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <BlockSelect className={sel} assemblyId={form.assembly_id} value={form.ward_id} testId="cm-add-block"
+              onChange={(v) => setForm((f) => ({ ...f, ward_id: v }))} />
           </div>
         )}
         <div className="flex items-center gap-2 pt-2">

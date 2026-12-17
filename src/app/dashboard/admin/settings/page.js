@@ -66,6 +66,8 @@ function AssemblyBlocksPanel() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [seeding, setSeeding] = useState(false);
+  const [perms, setPerms] = useState({ add: false, edit: false, remove: false }); // this user's Block permissions
+  const [nameEdit, setNameEdit] = useState(null);        // { id, value } — inline rename of a Block
 
   useEffect(() => {
     fetch("/api/locations?type=assembly").then((r) => r.json())
@@ -79,6 +81,7 @@ function AssemblyBlocksPanel() {
       const r = await fetch(`/api/assemblies/${id}/blocks`, { cache: "no-store" });
       const d = await r.json();
       setBlocks(d.blocks || []);
+      setPerms(d.permissions || { add: false, edit: false, remove: false });
     } catch { setErr("Could not load blocks."); }
     finally { setLoading(false); }
   };
@@ -113,15 +116,30 @@ function AssemblyBlocksPanel() {
     } catch { setErr("Could not save the population."); }
   }
 
+  async function saveName(b) {
+    const v = String(nameEdit?.value || "").replace(/\s+/g, " ").trim();
+    if (!v) { setErr("Enter a block name."); return; }
+    setErr(""); setMsg("");
+    try {
+      const r = await fetch(`/api/assemblies/${assemblyId}/blocks/${b.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: v }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setErr(d?.message || "Could not rename the block."); return; }
+      setNameEdit(null); setMsg(`Block renamed to ${v}. Every contact with this Block shows the new name.`); loadBlocks(assemblyId);
+    } catch { setErr("Could not rename the block."); }
+  }
+
+  // Remove = hidden from every Block dropdown. Never a hard delete: contacts saved with it keep their Block.
   async function removeBlock(b) {
-    if (!confirm(`Delete block "${b.name_en}" from this Assembly?`)) return;
+    if (!confirm(`Remove block "${b.name_en}" from this Assembly?\n\nIt will no longer appear in Block dropdowns. Contacts already saved with this Block keep it. Adding the same name again restores it.`)) return;
     setErr(""); setMsg("");
     try {
       const r = await fetch(`/api/assemblies/${assemblyId}/blocks/${b.id}`, { method: "DELETE" });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok) { setErr(d?.message || "Could not delete the block."); return; }
-      setMsg("Block deleted."); loadBlocks(assemblyId);
-    } catch { setErr("Could not delete the block."); }
+      if (!r.ok) { setErr(d?.message || "Could not remove the block."); return; }
+      setMsg(`Block removed.${d.records_keep_block ? ` ${d.records_keep_block} record(s) keep it.` : ""}`); loadBlocks(assemblyId);
+    } catch { setErr("Could not remove the block."); }
   }
 
   async function seed() {
@@ -170,7 +188,7 @@ function AssemblyBlocksPanel() {
       ) : (
         <div className="p-6 space-y-4">
           {/* Add block */}
-          <form onSubmit={addBlock} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+          {perms.add && <form onSubmit={addBlock} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
             <div>
               <Label>Block Name <span className="text-red-500">*</span></Label>
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Block name…"
@@ -186,7 +204,7 @@ function AssemblyBlocksPanel() {
               className="bg-[#164FA3] text-white h-10 px-4 rounded-lg font-bold hover:bg-blue-800 inline-flex items-center justify-center gap-2 disabled:opacity-50">
               {busy ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />} Add Block
             </button>
-          </form>
+          </form>}
 
           {loading ? (
             <div className="py-8 text-center text-gray-400"><Loader2 className="inline animate-spin" /></div>
@@ -207,7 +225,17 @@ function AssemblyBlocksPanel() {
                 <tbody className="divide-y divide-gray-100">
                   {blocks.map((b) => (
                     <tr key={b.id} className="hover:bg-gray-50/60">
-                      <td className="px-4 py-2.5 font-medium text-gray-900">{b.name_en}</td>
+                      <td className="px-4 py-2.5 font-medium text-gray-900" data-testid="block-name">
+                        {nameEdit?.id === b.id ? (
+                          <span className="inline-flex items-center gap-1">
+                            <input autoFocus value={nameEdit.value} onChange={(e) => setNameEdit({ ...nameEdit, value: e.target.value })} maxLength={190}
+                              onKeyDown={(e) => { if (e.key === "Enter") saveName(b); if (e.key === "Escape") setNameEdit(null); }} data-testid="block-name-input"
+                              className="w-44 bg-white border border-gray-200 h-8 rounded-lg px-2 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
+                            <button type="button" onClick={() => saveName(b)} className="text-xs font-semibold text-emerald-700 px-1.5 py-1 rounded hover:bg-emerald-50">Save</button>
+                            <button type="button" onClick={() => setNameEdit(null)} className="text-xs text-gray-400 px-1 py-1 rounded hover:bg-gray-100">Cancel</button>
+                          </span>
+                        ) : b.name_en}
+                      </td>
                       <td className="px-4 py-2.5 text-gray-700" data-testid="block-population">
                         {popEdit?.id === b.id ? (
                           <span className="inline-flex items-center gap-1">
@@ -217,6 +245,8 @@ function AssemblyBlocksPanel() {
                             <button type="button" onClick={() => savePopulation(b)} className="text-xs font-semibold text-emerald-700 px-1.5 py-1 rounded hover:bg-emerald-50">Save</button>
                             <button type="button" onClick={() => setPopEdit(null)} className="text-xs text-gray-400 px-1 py-1 rounded hover:bg-gray-100">Cancel</button>
                           </span>
+                        ) : !perms.remove ? (
+                          <span className="tabular-nums">{b.population != null ? Number(b.population).toLocaleString("en-IN") : <span className="text-gray-300">—</span>}</span>
                         ) : (
                           <button type="button" onClick={() => setPopEdit({ id: b.id, value: b.population != null ? String(b.population) : "" })} title="Edit population"
                             className="inline-flex items-center gap-1.5 hover:text-[#164FA3] tabular-nums">
@@ -233,10 +263,18 @@ function AssemblyBlocksPanel() {
                           {b.villages_count ? `${b.villages_count} village${b.villages_count === 1 ? "" : "s"} · ${Number(b.villages_population || 0).toLocaleString("en-IN")}` : <><Plus size={13} /> Add villages</>}
                         </button>
                       </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <button onClick={() => removeBlock(b)} className="text-xs text-red-600 hover:bg-red-50 px-2 py-1 rounded-lg font-medium inline-flex items-center gap-1">
-                          <Trash2 size={14} /> Delete
-                        </button>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {perms.edit && nameEdit?.id !== b.id && (
+                          <button onClick={() => setNameEdit({ id: b.id, value: b.name_en })} data-testid="block-edit"
+                            className="text-xs text-[#164FA3] hover:bg-blue-50 px-2 py-1 rounded-lg font-medium inline-flex items-center gap-1">
+                            <Pencil size={14} /> Edit
+                          </button>
+                        )}
+                        {perms.remove && (
+                          <button onClick={() => removeBlock(b)} data-testid="block-remove" className="text-xs text-red-600 hover:bg-red-50 px-2 py-1 rounded-lg font-medium inline-flex items-center gap-1">
+                            <Trash2 size={14} /> Remove
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

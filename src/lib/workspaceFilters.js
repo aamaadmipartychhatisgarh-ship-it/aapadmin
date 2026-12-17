@@ -43,16 +43,16 @@ export function buildAssignedFilters(f = {}, alias = "c") {
     const ids = desigSel.filter((x) => x !== "none");
     const parts = [];
     if (ids.length) {
-      // worker's multi-role position (', '-separated → ','-separated for FIND_IN_SET)
+      // SAME rule as the Zone Contact / Contact List designation filter (lib/contactFilter): the contact's OWN
+      // designation set (contact_designations) is authoritative; only a contact with NO designation rows falls back to
+      // its linked worker's multi-role position text, else its legacy single designation_id. (Previously a stale
+      // legacy value matched even after the contact's designation was changed.)
       const pos = `REPLACE((SELECT wd.position FROM workers wd WHERE wd.id = ${a}worker_id), ', ', ',')`;
-      // OR across selected ids: designation NAME present in the position text...
       const nameMatch = ids.map(() => `FIND_IN_SET((SELECT name FROM designations WHERE id = ?), ${pos})`).join(" OR ");
-      // ...OR the contact's own primary designation is one of the selected ids.
       const ownMatch = `${a}designation_id IN (${ids.map(() => "?").join(",")})`;
-      // ...OR it is one of the contact's designations in the join table (the authority for multi-designation
-      // contacts: a secondary designation is not mirrored to the single column).
       const setMatch = `EXISTS (SELECT 1 FROM contact_designations cdf WHERE cdf.contact_id = ${a}id AND cdf.designation_id IN (${ids.map(() => "?").join(",")}))`;
-      parts.push(`((${nameMatch}) OR ${ownMatch} OR ${setMatch})`);
+      const noRows = `NOT EXISTS (SELECT 1 FROM contact_designations cdx WHERE cdx.contact_id = ${a}id)`;
+      parts.push(`(${setMatch} OR (${noRows} AND ((${nameMatch}) OR (${a}worker_id IS NULL AND ${ownMatch}))))`);
       params.push(...ids, ...ids, ...ids);
     }
     if (hasNone) parts.push(`(${a}designation_id IS NULL AND NOT EXISTS (SELECT 1 FROM contact_designations cdn WHERE cdn.contact_id = ${a}id))`);

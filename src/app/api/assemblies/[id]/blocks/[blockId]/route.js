@@ -3,7 +3,9 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { query } from "@/lib/db";
-import { blockBelongsToAssembly, isAssembly, normalizeBlockName, ensureBlockColumns } from "@/lib/politicalLocation";
+import { blockBelongsToAssembly, isAssembly, normalizeBlockName, ensureBlockColumns, locationUsage } from "@/lib/politicalLocation";
+import { logAudit } from "@/lib/audit";
+import { canManageBlocks } from "@/lib/blockAccess";
 import { parsePopulation, setBlockPopulation } from "@/lib/blockVillages";
 
 // PATCH /api/assemblies/{id}/blocks/{blockId} — edit a Block (rename, Hindi name,
@@ -15,13 +17,18 @@ export const dynamic = "force-dynamic";
 export async function PATCH(req, { params }) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session || !isAdmin(session)) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    await ensureBlockColumns();
     const { id, blockId } = await params;
+    if (!(await canManageBlocks(session, "edit", id))) return NextResponse.json({ message: "You do not have permission to edit Blocks." }, { status: 403 });
+    await ensureBlockColumns();
     if (!(await blockBelongsToAssembly(blockId, id))) {
       return NextResponse.json({ message: "That Block does not belong to this Assembly." }, { status: 404 });
     }
     const d = await req.json().catch(() => ({}));
+    // Supervisors / callers may only RENAME (Edit Block in the contact form); moving a Block, its status
+    // and population stay with Admin / Master Data.
+    if (!(await canManageBlocks(session, "remove", id)) && Object.keys(d || {}).some((k) => !["name", "name_hi"].includes(k))) {
+      return NextResponse.json({ message: "You may only rename this Block." }, { status: 403 });
+    }
     const sets = [], vals = [];
     let destAssembly = Number(id);
     if (d.assembly_id !== undefined && Number(d.assembly_id) !== Number(id)) {
@@ -50,7 +57,10 @@ export async function PATCH(req, { params }) {
     }
     if (!sets.length) return NextResponse.json({ message: "Nothing to update." }, { status: 400 });
     vals.push(Number(blockId));
+    const [before] = await query("SELECT name, name_hi, parent_id, status FROM locations WHERE id = ?", [Number(blockId)]);
     await query(`UPDATE locations SET ${sets.join(", ")} WHERE id = ? AND type = 'ward'`, vals);
+    // Contacts reference the Block by id, so a rename shows everywhere at once and no assignment changes.
+    logAudit(session, { action: "block.edit", entityType: "location", entityId: String(blockId), details: { before, changes: d } });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("block PATCH error:", e);
@@ -62,13 +72,19 @@ export async function PATCH(req, { params }) {
 export async function DELETE(req, { params }) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session || !isAdmin(session)) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     const { id, blockId } = await params;
+    if (!(await canManageBlocks(session, "remove", id))) return NextResponse.json({ message: "You do not have permission to remove Blocks." }, { status: 403 });
     if (!(await blockBelongsToAssembly(blockId, id))) {
       return NextResponse.json({ message: "That Block does not belong to this Assembly." }, { status: 404 });
     }
-    await query(`DELETE FROM locations WHERE id = ? AND type = 'ward'`, [Number(blockId)]);
-    return NextResponse.json({ ok: true });
+    // NEVER a hard delete: contacts.ward_id is ON DELETE SET NULL, so deleting the row erased the Block from every
+    // contact saved with it. Removing = hidden from every Block dropdown; existing contacts keep their Block.
+    await ensureBlockColumns();
+    const [b] = await query("SELECT name, COALESCE(status,'active') AS status FROM locations WHERE id = ? AND type = 'ward'", [Number(blockId)]);
+    await query(`UPDATE locations SET status = 'removed' WHERE id = ? AND type = 'ward'`, [Number(blockId)]);
+    const used = await locationUsage(blockId);
+    logAudit(session, { action: "block.remove", entityType: "location", entityId: String(blockId), details: { assembly_id: Number(id), name: b?.name || null, previous_status: b?.status || null, records_keep_block: used } });
+    return NextResponse.json({ ok: true, removed: true, records_keep_block: used });
   } catch (e) {
     console.error("block DELETE error:", e);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

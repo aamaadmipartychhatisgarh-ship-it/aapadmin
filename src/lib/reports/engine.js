@@ -140,8 +140,10 @@ function buildWhere(module, session, body) {
       // existsSql carries a %IN% placeholder the engine fills with bound `?`s.
       const vals = (Array.isArray(raw) ? raw : String(raw).split(",")).map((v) => String(v).trim()).filter(Boolean);
       if (vals.length) {
-        where += ` AND ${f.existsSql.replace("%IN%", vals.map(() => "?").join(","))}`;
-        params.push(...vals);
+        // Every %IN% placeholder gets its own bound copy of the values.
+        const n = f.existsSql.split("%IN%").length - 1;
+        where += ` AND ${f.existsSql.split("%IN%").join(vals.map(() => "?").join(","))}`;
+        for (let i = 0; i < n; i += 1) params.push(...vals);
       }
     }
   }

@@ -1,3 +1,4 @@
+import { isRetiredDesignationName } from "@/lib/designationRetired";
 import { query } from "@/lib/db";
 import { ensureDesignationWingsSchema, wingsMapFor } from "@/lib/designationWings";
 import { ensureWingSchema } from "@/lib/wingDesignations";
@@ -90,6 +91,12 @@ export async function syncContactDesignations(contactId, ids) {
   const wanted = parseDesignationIds(ids);
   // A designation that stays keeps the Wing it is paired with.
   const kept = new Map((await query(`SELECT designation_id, wing FROM contact_designations WHERE contact_id = ?`, [contactId])).map((r) => [Number(r.designation_id), r.wing]));
+  // A retired designation (lib/designationRetired) is never newly assigned; one the contact already holds is kept.
+  if (wanted.length) {
+    const names = await query(`SELECT id, name FROM designations WHERE id IN (${wanted.map(() => "?").join(",")})`, wanted).catch(() => []);
+    const retired = new Set(names.filter((d) => isRetiredDesignationName(d.name)).map((d) => Number(d.id)));
+    for (let i = wanted.length - 1; i >= 0; i -= 1) if (retired.has(wanted[i]) && !kept.has(wanted[i])) wanted.splice(i, 1);
+  }
   await query(`DELETE FROM contact_designations WHERE contact_id = ?`, [contactId]);
   // Main is an ordinary Wing: a designation that belongs to no other Wing is saved on the Main wing (and the contact tagged with it),
   // like any other designation is saved with its Wing - never as a blank placeholder.
@@ -100,7 +107,42 @@ export async function syncContactDesignations(contactId, ids) {
     await query(`INSERT IGNORE INTO contact_designations (contact_id, designation_id, wing) VALUES (?, ?, ?)`, [contactId, d, wing]);
   }
   if (mainFor.ids.size) await query(`INSERT IGNORE INTO contact_wings (contact_id, wing) VALUES (?, ?)`, [contactId, mainFor.name]).catch(() => {});
+  // Keep the legacy single designation column in step with the set (first = primary). Every save path goes through
+  // here, so contacts.designation_id can never keep a designation the contact no longer holds - a stale value made
+  // Reports / exports that read the old column list the contact under its former designation.
+  await query("UPDATE contacts SET designation_id = ? WHERE id = ?", [wanted[0] || null, contactId]).catch(() => {});
   return wanted;
+}
+
+// One-time repair (per process, idempotent): a contact whose legacy designation_id is not one of the designations it
+// actually holds (contact_designations) gets its first held designation as the primary. Every change is recorded in
+// audit_logs with the old value, so nothing is lost.
+let _mirrorRepaired = null;
+export function repairPrimaryDesignationMirror() {
+  if (!_mirrorRepaired) {
+    _mirrorRepaired = (async () => {
+      await ensureContactDesignationsSchema();
+      const rows = await query(
+        `SELECT c.id, c.designation_id AS old_id,
+                (SELECT cd.designation_id FROM contact_designations cd WHERE cd.contact_id = c.id ORDER BY cd.id LIMIT 1) AS new_id
+           FROM contacts c
+          WHERE EXISTS (SELECT 1 FROM contact_designations cd WHERE cd.contact_id = c.id)
+            AND (c.designation_id IS NULL
+                 OR NOT EXISTS (SELECT 1 FROM contact_designations cd2 WHERE cd2.contact_id = c.id AND cd2.designation_id = c.designation_id))`);
+      for (const r of rows) {
+        // eslint-disable-next-line no-await-in-loop
+        await query("UPDATE contacts SET designation_id = ? WHERE id = ? AND designation_id <=> ?", [r.new_id, r.id, r.old_id]);
+      }
+      for (let i = 0; i < rows.length; i += 100) {
+        // eslint-disable-next-line no-await-in-loop
+        await query("INSERT INTO audit_logs (actor_user_id, actor_name, action, entity_type, entity_id, details) VALUES (NULL, 'system', 'contact.designation_mirror_fix', 'contact', NULL, ?)",
+          [JSON.stringify(rows.slice(i, i + 100).map((r) => [r.id, r.old_id, r.new_id])).slice(0, 4000)]).catch(() => {});
+      }
+      if (rows.length) console.info(`[contacts] primary designation re-synced on ${rows.length} contact(s)`);
+      return rows.length;
+    })().catch((e) => { _mirrorRepaired = null; console.error("[contacts] designation mirror repair:", e?.message || e); return 0; });
+  }
+  return _mirrorRepaired;
 }
 
 // SQL fragments the list/resolve queries reuse (correlated subqueries on c.id):

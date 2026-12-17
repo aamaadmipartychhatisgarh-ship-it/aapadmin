@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, ClipboardCheck, AlertCircle } from "lucide-react";
+import { Loader2, ClipboardCheck, AlertCircle, FileSpreadsheet, FileText } from "lucide-react";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import { vehicleLabel } from "@/lib/vehicleOptions";
 
@@ -73,6 +73,13 @@ export default function RfaReviewList({ compact = false }) {
                 className={`px-3 py-1 rounded-lg text-xs font-semibold border ${tab === t ? "bg-[#164FA3] text-white border-[#164FA3]" : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"}`}>
                 {t} · {data.counts[t]}
               </button>
+            ))}
+            {/* Download the rows of the current tab - every field listed here, plus the full reason. */}
+            {[["xlsx", "Export Excel", FileSpreadsheet], ["pdf", "Export PDF", FileText]].map(([f, l, Icon]) => (
+              <a key={f} href={`/api/rfa?status=${tab}&format=${f}`} data-testid={`rfa-export-${f}`}
+                className="ml-1 inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold border border-gray-200 text-[#164FA3] hover:bg-blue-50">
+                <Icon size={13} /> {l}
+              </a>
             ))}
           </div>
         )}
