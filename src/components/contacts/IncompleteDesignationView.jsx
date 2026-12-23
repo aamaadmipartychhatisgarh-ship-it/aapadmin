@@ -330,6 +330,8 @@ export default function IncompleteDesignationView() {
                             className="block text-left text-gray-900 font-medium hover:text-[#164FA3] hover:underline">{p.person_name}</button>
                           {/* The worker's own saved Assembly (from Contacts), shown under the name. */}
                           <span className={`block text-[11px] ${p.assembly_name ? "text-gray-600" : "text-gray-600 italic"}`}>{p.assembly_name || "Assembly not set"}</span>
+                          {/* Age | Education | Vehicle — from this worker's own profile. */}
+                          {p.profile ? <span className="block text-[11px] text-[#164FA3] font-medium" data-testid="idv-person-profile">{p.profile}</span> : null}
                         </span>
                       </span>
                     </td>
@@ -409,6 +411,7 @@ export default function IncompleteDesignationView() {
                               <span className="leading-tight">
                                 <span className="block text-gray-900">{p.person_name}</span>
                                 <span className={`block text-[11px] ${p.assembly_name ? "text-gray-600" : "text-gray-600 italic"}`}>{p.assembly_name || "Assembly not set"}</span>
+                                {p.profile ? <span className="block text-[11px] text-[#164FA3] font-medium" data-testid="idv-person-profile">{p.profile}</span> : null}
                               </span>
                             </button>
                           ))}

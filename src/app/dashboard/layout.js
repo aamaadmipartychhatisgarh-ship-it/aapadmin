@@ -348,6 +348,8 @@ export default function DashboardLayout({ children }) {
         // Caller-submitted contacts awaiting review (same page Supervisors use).
         // Contacts a Supervisor-2 submitted for Review for Announce (Super Admin only).
         { name: "RfA Review", href: "/dashboard/admin/rfa", icon: ClipboardList },
+        // Contacts with a blank Zone — not callable until a Zone is assigned here (Super Admin only).
+        { name: "No Zone Contacts", href: "/dashboard/admin/no-zone", icon: AlertCircle },
       ] },
       // Influencers — its own route and "influencers" page-access key; shown
       // inside Contacts by nestInfluencersUnderContacts().

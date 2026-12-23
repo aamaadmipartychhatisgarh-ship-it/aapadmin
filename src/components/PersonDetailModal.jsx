@@ -12,6 +12,7 @@ import { wingShortLabel } from "@/lib/wingLabel";
 import QualificationField from "@/components/contacts/QualificationField";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import VehicleField from "@/components/contacts/VehicleField";
+import WorkerProfileFields, { workerProfileFrom, workerProfileChanges, workerAgeError } from "@/components/contacts/WorkerProfileFields";
 import { vehicleLabel } from "@/lib/vehicleOptions";
 import BusToggle from "@/components/contacts/BusToggle";
 
@@ -209,6 +210,7 @@ const emptyForm = (c, canEditGeo) => ({
   vehicle: c?.vehicle || "",
   has_bus: Number(c?.has_bus) ? 1 : 0,
   remarks: c?.remarks || "",
+  ...workerProfileFrom(c),
   assigned_to_user_id: c?.assigned_to_user_id || "",
   is_completed: c?.is_completed ? 1 : 0,
   ...(canEditGeo ? {
@@ -282,6 +284,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
       setError("Name and phone are required.");
       return;
     }
+    if (workerAgeError(form)) { setError(workerAgeError(form)); return; }
     setSaving(true); setError(""); setPhoneDup(false);
     const body = {
       person_name: form.person_name.trim(),
@@ -301,6 +304,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
       remarks: form.remarks,
       // The Remark this form was opened with: the server writes it only if it was really edited (and not changed by someone else meanwhile).
       remarks_prev: contact.remarks || "",
+      ...workerProfileChanges(form, contact),
       ...(canAssign ? { assigned_to_user_id: form.assigned_to_user_id || null } : {}),
       ...(canEditStatus ? { is_completed: form.is_completed ? 1 : 0 } : {}),
       ...(canEditGeo ? {
@@ -375,6 +379,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
         <Field label="Address" full><textarea rows={2} className={`${inp} resize-none`} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></Field>
         <div className="col-span-2"><QualificationField qualification={form.qualification} educationLevel={form.education_level} onChange={(v) => setForm((f) => ({ ...f, ...v }))} /></div>
         <div className="col-span-2"><VehicleField value={form.vehicle} onChange={(v) => setForm((f) => ({ ...f, vehicle: v }))} /></div>
+        <div className="col-span-2"><WorkerProfileFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} /></div>
         {/* Designation + Wing — one combined row per combination; "Add Designation" adds a row below. */}
         <div className="col-span-2">
           {dwRows ? (

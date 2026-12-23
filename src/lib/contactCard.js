@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
 import { DESIGNATION_IDS_SQL, DESIGNATION_NAMES_SQL, DESIGNATION_PAIRS_SQL, attachDesignationWingLists } from "@/lib/contactDesignations";
 import { WINGS_SQL, ensureContactWingsSchema } from "@/lib/contactWings";
 import { zoneNameSql } from "@/lib/assignmentRules";
@@ -11,6 +12,7 @@ import { zoneNameSql } from "@/lib/assignmentRules";
 // This is the SINGLE source of truth every role reads, so Super Admin /
 // Supervisor / Caller all see the identical updated data (no per-role copies).
 export async function resolveContactCard(id) {
+  await ensureProfileExtraColumns();
   await ensureContactWingsSchema();
   const rows = await query(
     `SELECT c.*,

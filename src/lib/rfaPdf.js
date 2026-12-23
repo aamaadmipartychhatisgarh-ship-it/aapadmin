@@ -86,7 +86,7 @@ export async function renderRfaPdfHindi({ rows, label, fmtDate, generatedBy }) {
     district: hi(r.district_name),
     assembly: hi(r.assembly_name),
     address: r.address || "",
-    remarks: r.contact_remarks || "",
+    remarks: [r.contact_remarks, (r.permanent_caller_remark || r.caller_remark) ? `कॉलर टिप्पणी: ${r.permanent_caller_remark || r.caller_remark}` : ""].filter(Boolean).join("\n"),
     status: statusHi(r.status),
     reason: r.review_remark || "",
     submitted: by(r.submitted_by_name, r.submitted_at),

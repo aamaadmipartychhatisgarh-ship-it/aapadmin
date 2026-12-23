@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { canReviewRfa } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
-import { ensureRfaSchema } from "@/lib/rfa";
+import { ensureRfaSchema, rfaAccess, rfaScope, alreadyEnteredMap } from "@/lib/rfa";
 
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
@@ -19,10 +18,13 @@ export async function PATCH(req, { params }) {
   try {
     const session = await getServerSession(authOptions);
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    if (!canReviewRfa(session)) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    const access = await rfaAccess(session);
+    if (!access) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
     await ensureRfaSchema();
     const { id } = await params;
     const rid = parseInt(id, 10);
+    // A Zone Caller may review only the contacts of their own Zone (checked here, not just hidden in the UI).
+    if (!(await reviewVisible(rid, access))) return NextResponse.json({ message: "This review is not in your Zone." }, { status: 404, headers: NO_STORE });
     const body = await req.json().catch(() => ({}));
     const status = body?.status;
     if (!Number.isInteger(rid) || rid <= 0 || !["Correct", "Incorrect"].includes(status)) return NextResponse.json({ message: "Invalid request." }, { status: 400, headers: NO_STORE });
@@ -32,7 +34,7 @@ export async function PATCH(req, { params }) {
       `UPDATE contact_rfa_reviews
           SET status = ?, active_contact_id = ${status === "Incorrect" ? "NULL" : "active_contact_id"},
               reviewed_by_user_id = ?, reviewed_by_name = ?, reviewed_at = NOW(), review_remark = ?
-        WHERE id = ? AND status = 'Pending'`,
+        WHERE id = ? AND status = 'Pending' AND removed_at IS NULL`,
       [status, session.user.id, String(session.user.name || session.user.username || "").slice(0, 150) || null, remark, rid]
     );
     if (!res.affectedRows) return NextResponse.json({ message: "This review is not pending (already decided or not found)." }, { status: 409, headers: NO_STORE });
@@ -41,6 +43,44 @@ export async function PATCH(req, { params }) {
     return NextResponse.json({ review: row }, { headers: NO_STORE });
   } catch (err) {
     console.error("[rfa] decide:", err?.sqlMessage || err?.message || err);
+    return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });
+  }
+}
+
+async function reviewVisible(rid, access) {
+  if (!Number.isInteger(rid) || rid <= 0) return false;
+  const sc = rfaScope(access, "c");
+  const rows = await query(`SELECT r.id FROM contact_rfa_reviews r LEFT JOIN contacts c ON c.id = r.contact_id WHERE r.id = ?${sc.where}`, [rid, ...sc.params]);
+  return rows.length > 0;
+}
+
+// DELETE /api/rfa/[id] — REMOVE an "Already Entered" entry from the RfA Review / Correct list. Only the review row is marked
+// removed (kept, audited); the Contact List record(s) are never deleted, edited or overwritten. Allowed only while the
+// contact really matches another Contact List record on all seven fields.
+export async function DELETE(_req, { params }) {
+  try {
+    const session = await getServerSession(authOptions);
+    if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
+    const access = await rfaAccess(session);
+    if (!access) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    await ensureRfaSchema();
+    const { id } = await params;
+    const rid = parseInt(id, 10);
+    if (!(await reviewVisible(rid, access))) return NextResponse.json({ message: "Review not found." }, { status: 404, headers: NO_STORE });
+    const [row] = await query("SELECT id, contact_id, status, removed_at FROM contact_rfa_reviews WHERE id = ?", [rid]);
+    if (!row || row.removed_at) return NextResponse.json({ message: "This entry was already removed." }, { status: 409, headers: NO_STORE });
+    const match = (await alreadyEnteredMap([row.contact_id])).get(Number(row.contact_id));
+    if (!match) return NextResponse.json({ message: "Only an entry marked Already Entered can be removed." }, { status: 409, headers: NO_STORE });
+    const res = await query(
+      `UPDATE contact_rfa_reviews SET removed_at = NOW(), removed_by_user_id = ?, removed_by_name = ?, removed_match_contact_id = ?, active_contact_id = NULL
+        WHERE id = ? AND removed_at IS NULL`,
+      [session.user.id, String(session.user.name || session.user.username || "").slice(0, 150) || null, match, rid]
+    );
+    if (!res.affectedRows) return NextResponse.json({ message: "This entry was already removed." }, { status: 409, headers: NO_STORE });
+    logAudit(session, { action: "rfa_remove_already_entered", entityType: "contact", entityId: String(row.contact_id), details: { review_id: rid, status: row.status, matches_contact_id: match } });
+    return NextResponse.json({ ok: true, removed: rid, matches_contact_id: match }, { headers: NO_STORE });
+  } catch (err) {
+    console.error("[rfa] remove:", err?.sqlMessage || err?.message || err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });
   }
 }

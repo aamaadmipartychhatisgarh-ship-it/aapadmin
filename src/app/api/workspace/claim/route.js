@@ -6,7 +6,8 @@ import { isOversight } from "@/lib/permissions";
 import { isPageRestricted, userCanAccessPageKey } from "@/lib/pageAccess";
 import { resolveActingUserId } from "@/lib/actAs";
 import { getPool } from "@/lib/db";
-import { zoneMatch } from "@/lib/assignmentRules";
+import { zoneMatch, effectiveZoneSql } from "@/lib/assignmentRules";
+import { ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
 import { hasWrongNumberColumn, hasFollowUpTimeColumn, ensureNotInterestedColumns, hasApprovalStatusColumn } from "@/lib/contactExtras";
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { dueClause } from "@/lib/followup";
@@ -56,8 +57,11 @@ export async function POST(req) {
     // 10+ Switch Off / Incoming Off contacts are never claimable (restore is explicit).
     const repeatOff = await repeatOffExclusion("contacts");
     // Caller-created contacts awaiting Supervisor approval are never claimable.
-    const notPending = (await hasApprovalStatusColumn())
-      ? " AND (approval_status IS NULL OR approval_status = 'approved')" : "";
+    // A contact with NO Zone (blank — none of Zone / Lok Sabha / District / Assembly / Block leads to a Zone) can never be
+    // called: it waits in the Super Admin's "No Zone" list until a Zone is assigned.
+    await ensureProfileExtraColumns();   // the opened contact carries Age / Occupation / Permanent Caller Remark
+    const notPending = ((await hasApprovalStatusColumn())
+      ? " AND (approval_status IS NULL OR approval_status = 'approved')" : "") + ` AND ${effectiveZoneSql("contacts")} IS NOT NULL`;
     // A reminder is due at its date + optional time (feature-detected).
     const dueSql = dueClause("", await hasFollowUpTimeColumn());
 

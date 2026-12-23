@@ -203,6 +203,9 @@ export const PAGES = [
   // Super Admin and Supervisor-2 (identical access); every /api/rfa review route re-checks the role server-side.
   { key: "rfa", label: "RfA Review", href: "/dashboard/admin/rfa", prefixes: ["/dashboard/admin/rfa"], icon: "Check",
     roles: [ROLES.SUPER_ADMIN, ROLES.SUPERVISOR], hideFromAccess: true },
+  // No Zone Contacts — blank-Zone contacts (never callable) waiting for a Zone. Super Admin only (API re-checks).
+  { key: "no_zone", label: "No Zone Contacts", href: "/dashboard/admin/no-zone", prefixes: ["/dashboard/admin/no-zone"], icon: "Check",
+    roles: [ROLES.SUPER_ADMIN], hideFromAccess: true },
   // Voter & Worker Registration — the public link drive. State-level by baseline
   // (the drive is run centrally), and grantable to anyone else through Page
   // Access; every /api/registration route re-checks this key server-side. The

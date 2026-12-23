@@ -10,6 +10,7 @@ import { isSupervisorRole, normalizeRole, ROLES } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { ensureQualificationColumns, normalizeQualification } from "@/lib/contactQualification";
 import { ensureVehicleColumn, normalizeVehicle } from "@/lib/contactVehicle";
+import { normalizeProfileExtras, saveProfileExtras, ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
 import { addedDateClause } from "@/lib/contactDateFilter";
 import { logAudit } from "@/lib/audit";
 import { buildContactPersonFilter } from "@/lib/contactFilter";
@@ -50,6 +51,7 @@ export async function GET(req) {
     await ensureContactDesignationsSchema();
     await ensureContactWingsSchema();
     await ensureRfaSchema();
+    await ensureProfileExtraColumns();
 
     const { searchParams } = new URL(req.url);
     const status = searchParams.get("status");
@@ -375,6 +377,8 @@ export async function POST(req) {
     const veh = normalizeVehicle(data);
     if (veh.error) return NextResponse.json({ message: veh.error }, { status: 400 });
     await ensureVehicleColumn();
+    const extras = normalizeProfileExtras(data);   // Age / Occupation (+ remark) / Permanent Caller Remark
+    if (extras.error) return NextResponse.json({ message: extras.error }, { status: 400 });
     const existingColumns = await getContactColumns();
     // The Remarks column may not exist yet on this deployment: create it so a Remark is never silently dropped.
     if (await ensureContactRemarksColumn()) existingColumns.add("remarks");
@@ -405,6 +409,7 @@ export async function POST(req) {
     await syncContactDesignations(res.insertId, designationIds);
     await syncContactWings(res.insertId, data.wings);
     await applyRowWings(res.insertId, rowsRes.rows);
+    await saveProfileExtras(res.insertId, extras.values, session.user.id);
     await logAudit(session, { action: "contact.create", entityType: "contact", entityId: res.insertId, details: { supervisor: true, territory: territory?.level || null } });
     return NextResponse.json({ id: res.insertId }, { status: 201 });
   } catch (err) {

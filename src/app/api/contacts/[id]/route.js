@@ -27,6 +27,7 @@ import { resolveOrCreateWard } from "@/lib/contactLocation";
 import { deleteLocalUpload } from "@/lib/uploadCleanup";
 import { ensureQualificationColumns, normalizeQualification } from "@/lib/contactQualification";
 import { ensureVehicleColumn, normalizeVehicle } from "@/lib/contactVehicle";
+import { normalizeProfileExtras, saveProfileExtras } from "@/lib/contactProfileExtras";
 import { callerOwnsContact } from "@/lib/callerContactAccess";
 import { callerCanReadContact } from "@/lib/callerZoneScope";
 
@@ -259,6 +260,10 @@ export async function PUT(req, { params }) {
     // Bus (yes / no) — the toggle at the bottom of the edit form.
     const bus = normalizeBus(data);
     if (bus.present) { await ensureBusColumn(); data.has_bus = bus.has_bus; }
+    // Age / Occupation (+ Private / Business Remark) / Permanent Caller Remark — validated here, saved below.
+    const extras = normalizeProfileExtras(data);
+    if (extras.error) return NextResponse.json({ message: extras.error }, { status: 400 });
+    for (const k of Object.keys(extras.values)) delete data[k];
 
     // Descriptive + geographic details anyone with edit rights may change.
     const DETAIL_FIELDS = ["qualification", "education_level", "vehicle", "has_bus", 
@@ -332,6 +337,11 @@ export async function PUT(req, { params }) {
       photoSet = pd.set; photoIgnored = pd.ignored;
       if (photoSet) { sets.push("photo_url = ?"); vals.push(photoSet); oldPhotoForCleanup = curPhoto?.photo_url || null; }
     }
+    let extrasSaved = false;
+    if (Object.keys(extras.values).length) {
+      await saveProfileExtras(id, extras.values, session.user.id);
+      extrasSaved = true;
+    }
     if (sets.length === 0 && rowsRes.rows) {
       // Only the Designation / Wing rows changed: save them and return the refreshed contact.
       if (designationIds !== null) await syncContactDesignations(id, designationIds);
@@ -343,7 +353,7 @@ export async function PUT(req, { params }) {
     if (sets.length === 0) {
       // Nothing to write because the only fields sent were an unchanged / protected Address or Photo
       // (see above) — that is a successful no-op, not an error. Return the current record.
-      if ("address" in data || "remarks" in data || "photo_url" in data || designationConflict || hadRows || "designation_ids_prev" in data || "designation_id_prev" in data) {
+      if (extrasSaved || "address" in data || "remarks" in data || "photo_url" in data || designationConflict || hadRows || "designation_ids_prev" in data || "designation_id_prev" in data) {
         return NextResponse.json({ ok: true, no_change: true, contact: await resolveContactCard(id), ...(photoIgnored ? { photo_ignored: true } : {}), ...(addressConflict ? { address_conflict: true } : {}), ...(remarksConflict ? { remarks_conflict: true } : {}), ...(designationConflict ? { designation_conflict: true } : {}) });
       }
       return NextResponse.json({ message: "No fields to update" }, { status: 400 });

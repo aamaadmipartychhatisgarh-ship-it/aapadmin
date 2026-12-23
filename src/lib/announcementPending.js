@@ -1,5 +1,5 @@
 import { query } from "@/lib/db";
-import { ensureRfaSchema } from "@/lib/rfa";
+import { ensureRfaSchema, alreadyEnteredMap } from "@/lib/rfa";
 import { effectiveZoneSql } from "@/lib/assignmentRules";
 import { normalizeDocument } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
@@ -84,7 +84,7 @@ export async function pendingList(view = "pending") {
             COALESCE(cls.name, lls.name) AS lok_sabha, ld.name AS district, la.name AS vidhan_sabha, lw.name AS block,
             z.id AS zone_id, z.name AS zone_name, r.reviewed_at,
             CASE WHEN d.state = 'announced' THEN 'announced' ELSE 'pending' END AS state,
-            CASE WHEN d.state = 'announced' THEN d.done_at END AS announced_on,
+            CASE WHEN d.state = 'announced' THEN COALESCE(c.announced_on, d.done_at) END AS announced_on,
             CASE WHEN d.state = 'announced' THEN d.doc_id END AS doc_id,
             CASE WHEN d.state = 'announced' THEN d.ref_no END AS ref_no
        FROM contact_rfa_reviews r
@@ -96,18 +96,46 @@ export async function pendingList(view = "pending") {
        LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
        LEFT JOIN locations lw ON lw.id = c.ward_id
        LEFT JOIN locations z ON z.id = ${effectiveZoneSql("c")}
-      WHERE r.status = 'Correct' AND r.active_contact_id IS NOT NULL AND ${stateWhere}
+      WHERE r.status = 'Correct' AND r.active_contact_id IS NOT NULL AND r.removed_at IS NULL AND ${stateWhere}
       ORDER BY (z.name IS NULL), z.name, c.person_name, r.id
       LIMIT 5000`
   );
-  return rows.map((x) => ({ ...x, name: x.name || "", designation: x.designation || "", lok_sabha: x.lok_sabha || "", district: x.district || "", vidhan_sabha: x.vidhan_sabha || "", block: x.block || "" }));
+  // Only a successfully Correct RfA that is NOT "Already Entered" (same person already in the Contact List) is transferred.
+  const dup = await alreadyEnteredMap(rows.map((x) => x.contact_id)).catch(() => new Map());
+  return rows.filter((x) => x.state === "announced" || !dup.has(Number(x.contact_id))).map((x) => ({ ...x, name: x.name || "", designation: x.designation || "", lok_sabha: x.lok_sabha || "", district: x.district || "", vidhan_sabha: x.vidhan_sabha || "", block: x.block || "" }));
 }
 
 // Record announcement state for RfA reviews and mirror it on each contact.
 //   announced → state announced at `when`, letter docId / refNo (null for the Announced button);
 //   pending   → state pending, the contact's Announcement Status back to Pending (date / letter cleared);
 //   deleted   → left out of the page (the record is kept; the contact is not touched).
-async function setState(items, state, { docId = null, refNo = null, userId = null } = {}) {
+// The ACTUAL announcement date written in the letter's "Dated" field (e.g. 17-12-2026, 17/12/2026, 2026-12-17,
+// 17 Dec 2026, Devanagari digits) → "YYYY-MM-DD", or null when it cannot be read. Never falls back to today's date or the
+// letter's creation date.
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+  "जनवरी": 1, "फरवरी": 2, "मार्च": 3, "अप्रैल": 4, "मई": 5, "जून": 6, "जुलाई": 7, "अगस्त": 8, "सितंबर": 9, "सितम्बर": 9, "अक्टूबर": 10, "नवंबर": 11, "नवम्बर": 11, "दिसंबर": 12, "दिसम्बर": 12 };
+export function parseLetterDate(raw) {
+  let s = String(raw ?? "").replace(/[०-९]/g, (d) => String("०१२३४५६७८९".indexOf(d))).trim().toLowerCase();
+  if (!s) return null;
+  const ok = (y, m, d) => {
+    y = Number(y); m = Number(m); d = Number(d);
+    if (y < 100) y += 2000;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (!(y >= 2000 && y <= 2100) || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  };
+  let m = s.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (m) return ok(m[1], m[2], m[3]);
+  m = s.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+  if (m) return ok(m[3], m[2], m[1]);
+  m = s.match(/(\d{1,2})(?:st|nd|rd|th)?[\s,-]+([a-z\u0900-\u097f]+)[\s,.-]+(\d{4})/);
+  if (m) { const mo = MONTHS[m[2]] || MONTHS[m[2].slice(0, 3)]; return mo ? ok(m[3], mo, m[1]) : null; }
+  m = s.match(/([a-z]+)[\s.-]+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/);
+  if (m) { const mo = MONTHS[m[1]] || MONTHS[m[1].slice(0, 3)]; return mo ? ok(m[3], mo, m[2]) : null; }
+  return null;
+}
+
+async function setState(items, state, { docId = null, refNo = null, userId = null, announcedOn } = {}) {
   let n = 0;
   for (const it of items) {
     // eslint-disable-next-line no-await-in-loop
@@ -121,7 +149,10 @@ async function setState(items, state, { docId = null, refNo = null, userId = nul
     );
     if (it.contact_id && state === "announced") {
       // eslint-disable-next-line no-await-in-loop
-      await query("UPDATE contacts SET announcement_status = 'Announced', announced_on = NOW(), announcement_doc_id = ?, announcement_ref = ? WHERE id = ?", [docId, refNo, it.contact_id]);
+      // A Final letter → the date written in the letter (announcedOn; null when unreadable). The Announced button (no
+      // letter) → the day it was pressed.
+      await query(`UPDATE contacts SET announcement_status = 'Announced', announced_on = ${announcedOn === undefined ? "NOW()" : "?"}, announcement_doc_id = ?, announcement_ref = ? WHERE id = ?`,
+        announcedOn === undefined ? [docId, refNo, it.contact_id] : [announcedOn, docId, refNo, it.contact_id]);
     } else if (it.contact_id && state === "pending") {
       // eslint-disable-next-line no-await-in-loop
       await query("UPDATE contacts SET announcement_status = 'Pending', announced_on = NULL, announcement_doc_id = NULL, announcement_ref = NULL WHERE id = ?", [it.contact_id]);
@@ -138,7 +169,7 @@ export async function applyAction(action, ids, userId) {
   if (!list.length) return 0;
   const rows = await query(
     `SELECT r.id AS rfa_id, r.contact_id FROM contact_rfa_reviews r
-      WHERE r.status = 'Correct' AND r.active_contact_id IS NOT NULL AND r.id IN (${list.map(() => "?").join(",")})`, list);
+      WHERE r.status = 'Correct' AND r.active_contact_id IS NOT NULL AND r.removed_at IS NULL AND r.id IN (${list.map(() => "?").join(",")})`, list);
   const state = action === "announced" ? "announced" : action === "pending" ? "pending" : action === "delete" ? "deleted" : null;
   if (!state) throw new Error("Unknown action");
   return setState(rows, state, { userId });
@@ -212,6 +243,12 @@ export async function markAnnouncedFromLetter(docId, rawDoc) {
     }
   }
   const refNo = String(doc.ref_no || rawDoc?.ref_no || "").trim().slice(0, 120) || null;
-  await setState([...done].map((id) => byId.get(Number(id))).filter(Boolean), "announced", { docId: docId || null, refNo });
+  const announcedOn = parseLetterDate(doc.dated ?? rawDoc?.dated);
+  await setState([...done].map((id) => byId.get(Number(id))).filter(Boolean), "announced", { docId: docId || null, refNo, announcedOn });
+  // A Final letter corrected and saved again (e.g. its date fixed): the people it ALREADY announced follow its latest date / ref.
+  if (docId) {
+    await query("UPDATE contacts SET announced_on = ?, announcement_ref = COALESCE(?, announcement_ref) WHERE announcement_doc_id = ? AND announcement_status = 'Announced'",
+      [announcedOn, refNo, docId]).catch((e) => console.error("[announcement-pending] resync date:", e?.message || e));
+  }
   return done.size;
 }

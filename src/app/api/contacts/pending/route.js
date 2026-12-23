@@ -7,6 +7,7 @@ import { query, getPool } from "@/lib/db";
 import { phoneKey, last10Sql } from "@/lib/phone";
 import { ensureQualificationColumns, normalizeQualification } from "@/lib/contactQualification";
 import { ensureVehicleColumn, normalizeVehicle } from "@/lib/contactVehicle";
+import { normalizeProfileExtras, saveProfileExtras } from "@/lib/contactProfileExtras";
 import { phoneAlreadyRegistered, duplicatePhoneResponse } from "@/lib/contactDuplicate";
 import { ensureContactDesignationsSchema, syncContactDesignations, parseDesignationIds } from "@/lib/contactDesignations";
 import { syncContactWings } from "@/lib/contactWings";
@@ -54,6 +55,8 @@ export async function POST(req) {
     const veh = normalizeVehicle(data);
     if (veh.error) return NextResponse.json({ message: veh.error }, { status: 400, headers: NO_STORE });
     await ensureVehicleColumn();
+    const extras = normalizeProfileExtras(data);   // Age / Occupation (+ remark) / Permanent Caller Remark
+    if (extras.error) return NextResponse.json({ message: extras.error }, { status: 400, headers: NO_STORE });
     await ensureContactApprovalColumns(); // approval_status + created_by_user_id
     await ensureContactDesignationsSchema();
     const existing = await contactCols();
@@ -119,6 +122,7 @@ export async function POST(req) {
     await syncContactDesignations(id, designationIds);
     await syncContactWings(id, data.wings);
     await applyRowWings(id, rowsRes.rows);
+    await saveProfileExtras(id, extras.values, session.user.id);
     logAudit(session, { action: "contact.caller_create", entityType: "contact", entityId: id, details: { person_name: desired.person_name, phone_number: desired.phone_number, revived_rejected: revivedRejected } });
     return NextResponse.json({ id, status: "approved", revived: revivedRejected }, { status: 201, headers: NO_STORE });
   } catch (err) {

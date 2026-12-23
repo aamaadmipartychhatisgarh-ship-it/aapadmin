@@ -10,7 +10,7 @@ import { resolveActingUserId } from "@/lib/actAs";
 import { query } from "@/lib/db";
 import { ensureContactDesignationsSchema, DESIGNATION_PAIRS_SQL } from "@/lib/contactDesignations";
 import { ensureContactWingsSchema, WINGS_SQL } from "@/lib/contactWings";
-import { buildRulesOrMatch, zoneMatch, contactsHaveAssignedBy } from "@/lib/assignmentRules";
+import { buildRulesOrMatch, zoneMatch, contactsHaveAssignedBy, effectiveZoneSql } from "@/lib/assignmentRules";
 import { hasWrongNumberColumn, hasFollowUpTimeColumn, ensureNotInterestedColumns, hasApprovalStatusColumn } from "@/lib/contactExtras";
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { dueClause, laterClause } from "@/lib/followup";
@@ -91,8 +91,9 @@ export async function GET(req) {
     const repeatOffNoAlias = await repeatOffExclusion("contacts");
     // Caller-created contacts awaiting Supervisor approval are never claimable/queued.
     const hasPending = await hasApprovalStatusColumn();
-    const notPending = hasPending ? " AND (c.approval_status IS NULL OR c.approval_status = 'approved')" : "";
-    const notPendingNoAlias = hasPending ? " AND (approval_status IS NULL OR approval_status = 'approved')" : "";
+    // Blank-Zone contacts are never in a caller's calling list (they wait in the Super Admin's "No Zone" list).
+    const notPending = (hasPending ? " AND (c.approval_status IS NULL OR c.approval_status = 'approved')" : "") + ` AND ${effectiveZoneSql("c")} IS NOT NULL`;
+    const notPendingNoAlias = (hasPending ? " AND (approval_status IS NULL OR approval_status = 'approved')" : "") + ` AND ${effectiveZoneSql("contacts")} IS NOT NULL`;
     // Reminders become due at their date + optional time (feature-detected).
     const hasFupTime = await hasFollowUpTimeColumn();
     const dueSql = dueClause("c", hasFupTime);

@@ -10,6 +10,7 @@ import ImportEditModal from "@/components/contacts/ImportEditModal";
 import QualificationField from "@/components/contacts/QualificationField";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import VehicleField from "@/components/contacts/VehicleField";
+import WorkerProfileFields, { workerProfileFrom, workerProfileChanges, workerAgeError } from "@/components/contacts/WorkerProfileFields";
 import { vehicleLabel } from "@/lib/vehicleOptions";
 import BusToggle, { BusBadge, BusImg } from "@/components/contacts/BusToggle";
 import ActionBar from "@/components/ActionBar";
@@ -1315,6 +1316,7 @@ export default function ContactsModule({ session, mode }) {
                 <th className="px-4 py-3 font-semibold text-gray-600">Vehicle</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">RfA Status</th>
                 <th className="px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Announcement</th>
+                <th className="px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Announced On</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Status</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Assigned To</th>
                 {isSuperAdmin(session) && <th className="px-4 py-3 font-semibold text-gray-600">Convert</th>}
@@ -1414,7 +1416,6 @@ export default function ContactsModule({ session, mode }) {
                     {c.announcement_status === "Announced" ? (
                       <div className="space-y-0.5">
                         <span className="inline-block font-semibold px-2 py-0.5 rounded-md border bg-emerald-50 text-emerald-700 border-emerald-200">Announced</span>
-                        {c.announced_on && <div className="text-gray-600" data-testid="announced-on">{new Date(c.announced_on).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</div>}
                         {c.announcement_doc_id
                           ? <a href={`/dashboard/admin/announcement?doc=${c.announcement_doc_id}`} className="text-[#164FA3] hover:underline" data-testid="announcement-letter" onClick={(e) => e.stopPropagation()}>{c.announcement_ref || `Letter #${c.announcement_doc_id}`}</a>
                           : <div className="text-gray-400">Marked manually</div>}
@@ -1422,6 +1423,12 @@ export default function ContactsModule({ session, mode }) {
                     ) : c.announcement_status === "Pending" || c.rfa_status === "Correct"
                       ? <span className="inline-block font-semibold px-2 py-0.5 rounded-md border bg-amber-50 text-amber-700 border-amber-200">Pending</span>
                       : <span className="text-gray-400">—</span>}
+                  </td>
+                  {/* Announced On — the actual date written in the Final Announcement Letter; blank until it is finalized. */}
+                  <td className="px-4 py-3 whitespace-nowrap text-xs text-gray-700" data-testid="announced-on">
+                    {c.announcement_status === "Announced" && c.announced_on
+                      ? new Date(c.announced_on).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
+                      : ""}
                   </td>
                   <td className="px-4 py-3">
                     {c.is_completed ? (
@@ -1786,6 +1793,8 @@ function contactToForm(contact, canEditGeo) {
     // of Master-Data wing names (the CSV the API returns, split back out).
     wings: String(contact.wings || "").split(",").map((w) => w.trim()).filter(Boolean),
     photo_url: contact.photo_url || "",
+    // Age / Occupation (+ remark) / Permanent Caller Remark — preloaded from the saved worker profile.
+    ...workerProfileFrom(contact),
   };
   if (!canEditGeo) return base;
   return {
@@ -1946,6 +1955,7 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
   }, [canEditGeo, form.assembly_id]);
 
   async function save() {
+    if (workerAgeError(form)) { setError(workerAgeError(form)); return; }
     setSaving(true); setError("");
     const body = {
       person_name: form.person_name,
@@ -1957,6 +1967,7 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
       education_level: form.qualification === "literate" ? (form.education_level || "") : "",
       vehicle: form.vehicle || "",
       has_bus: form.has_bus ? 1 : 0,
+      ...workerProfileChanges(form, contact),
       // Designation + Wing rows: sent with the rows the form was opened with; the server saves only
       // what the user changed (and never overwrites a combination changed meanwhile).
       ...(dwRows && dwPrev ? { designation_rows: normalizeRows(dwRows), designation_rows_prev: dwPrev } : {}),
@@ -2034,6 +2045,7 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
         <textarea rows={2} className={`${inp} resize-none`} placeholder="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
         <QualificationField qualification={form.qualification} educationLevel={form.education_level} onChange={(v) => setForm((f) => ({ ...f, ...v }))} />
         <VehicleField value={form.vehicle} onChange={(v) => setForm((f) => ({ ...f, vehicle: v }))} />
+        <WorkerProfileFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         {/* Designation + Wing — one combined row per combination (any Master-Data Wing, Main included). */}
         {dwRows ? (
           <DesignationWingRows rows={dwRows} onChange={setDwRows} designations={designations} wingMaster={wingMaster || []} />
@@ -2111,7 +2123,7 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
   const [form, setForm] = useState({
     person_name: "", phone_number: "", address: "", remarks: "",
     designation_rows: [{ designation_id: preset?.designation_id ? String(preset.designation_id) : "", wing: preset?.wing || "" }], photo_url: "",
-    qualification: "", education_level: "", vehicle: "", has_bus: 0,
+    qualification: "", education_level: "", vehicle: "", has_bus: 0, age: "", occupation: "", private_remark: "", business_remark: "", permanent_caller_remark: "",
     // Full location hierarchy. For a supervisor the levels their territory fixes
     // are pre-filled (and shown locked); the rest cascade from what's chosen.
     zone_id: territory?.zone ? String(territory.zone.id) : (preset?.zone_id ? String(preset.zone_id) : ""),
@@ -2187,6 +2199,7 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
   }, [form.assembly_id]);
 
   async function save() {
+    if (workerAgeError(form)) { setError(workerAgeError(form)); return; }
     setSaving(true); setError(""); setPhoneDup(false);
     const r = await fetch(addUrl, {
       method: "POST",
@@ -2232,6 +2245,7 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
         <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
         <QualificationField qualification={form.qualification} educationLevel={form.education_level} onChange={(v) => setForm((f) => ({ ...f, ...v }))} />
         <VehicleField value={form.vehicle} onChange={(v) => setForm((f) => ({ ...f, vehicle: v }))} />
+        <WorkerProfileFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         <textarea rows={2} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Remarks / Notes" aria-label="Remarks / Notes" data-testid="add-remarks" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} />
         {/* Designation + Wing — one combined row per combination; "Add Designation" adds another row below. */}
         <DesignationWingRows rows={form.designation_rows} onChange={(rows) => setForm({ ...form, designation_rows: rows })} designations={designations} wingMaster={wingMaster} />
@@ -2494,7 +2508,7 @@ const RFA_CHIP = {
   Correct: "bg-emerald-50 text-emerald-700 border-emerald-200",
   Incorrect: "bg-red-50 text-red-700 border-red-200",
 };
-function RfaControl({ contact, canSubmit, onDone, onFail }) {
+export function RfaControl({ contact, canSubmit, onDone, onFail }) {
   const [busy, setBusy] = useState(false);
   const [detail, setDetail] = useState(null); // { loading } | { review } | { error } — read-only reason popup
   const st = contact.rfa_status || null;

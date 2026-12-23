@@ -22,6 +22,7 @@ import { ensureContactWingsSchema, syncContactWings, WINGS_SQL } from "@/lib/con
 import { prepareDesignationRows, applyRowWings } from "@/lib/contactDesignationRows";
 import { ensureQualificationColumns, normalizeQualification } from "@/lib/contactQualification";
 import { ensureVehicleColumn, normalizeVehicle } from "@/lib/contactVehicle";
+import { normalizeProfileExtras, saveProfileExtras, ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
 import { buildContactOrderBy, CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { callerZoneAccess, zoneContactClause } from "@/lib/callerZoneScope";
@@ -69,6 +70,7 @@ export async function GET(req) {
     if (session?.user) await reconcilePostAssignments();
     if (session?.user) syncCallContactsThrottled();   // people in call histories without a contact record (lib/callContactSync)
     await ensureBusColumn();   // so every row carries has_bus (Bus icon)
+    await ensureProfileExtraColumns();   // Age / Occupation / Permanent Caller Remark on every row
     const callerZone = canManage ? null : await callerZoneAccess(session);
     if (!canManage && !callerZone) {
       if (session?.user && (await isTemporaryCaller(session.user.id))) {
@@ -399,6 +401,8 @@ export async function POST(req) {
     await ensureVehicleColumn();
     const bus = normalizeBus(data);
     if (bus.present) await ensureBusColumn();
+    const extras = normalizeProfileExtras(data);   // Age / Occupation (+ remark) / Permanent Caller Remark
+    if (extras.error) return NextResponse.json({ message: extras.error }, { status: 400 });
     // Multi-designation (PROMPT 5): accept designation_ids[]; the legacy single
     // designation_id is treated as one entry. The primary column keeps the FIRST
     // (or null when none) — no default is ever assigned.
@@ -471,6 +475,7 @@ export async function POST(req) {
     // Save the selected Wings (Master-Data names) against the new contact.
     await syncContactWings(newId, data.wings);
     await applyRowWings(newId, rowsRes.rows);
+    await saveProfileExtras(newId, extras.values, session.user.id);
     // An assignee chosen while creating a POST contact is not kept — it goes to its Zone's Permanent Caller.
     const postCleared = assigned_to_user_id ? await clearAdminAssignmentOnPost("c.id = ?", [newId]) : 0;
     return NextResponse.json({ id: newId, ...(postCleared ? { note: ADMIN_POST_MESSAGE } : {}) }, { status: 201 });

@@ -9,6 +9,23 @@ import { wingsMapFor } from "@/lib/designationWings";
 import { ensureContactWingsSchema } from "@/lib/contactWings";
 import { fixedLevelDesignations } from "@/lib/vacancyDesignationList";
 import { loadLocationIndex, ancestryOf } from "@/lib/vacancyResponsibility";
+import { ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
+import { ensureQualificationColumns } from "@/lib/contactQualification";
+import { ensureVehicleColumn } from "@/lib/contactVehicle";
+import { EDUCATION_LEVELS } from "@/lib/qualificationOptions";
+
+// "28 Years | 10th Pass | 2 Wheeler" for the person assigned to a post (parts not recorded are left out).
+function workerProfileLine(r) {
+  const age = r.p_age != null && r.p_age !== "" ? `${Number(r.p_age)} Years` : "";
+  let edu = "";
+  if (r.p_qualification === "illiterate") edu = "Illiterate";
+  else if (r.p_qualification === "literate") {
+    const e = EDUCATION_LEVELS.find((x) => x.value === r.p_education_level);
+    edu = !e ? "Literate" : ["8th", "10th", "12th"].includes(e.value) ? `${e.label} Pass` : e.label;
+  }
+  const veh = r.p_vehicle === "two_wheeler" ? "2 Wheeler" : r.p_vehicle === "four_wheeler" ? "4 Wheeler" : "";
+  return [age, edu, veh].filter(Boolean).join(" | ");
+}
 import { prabhariByAssembly } from "@/lib/assemblyPrabhari";
 
 // CONTACTS → INCOMPLETE DESIGNATION — shared data layer.
@@ -224,10 +241,13 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   // People holding a designation OF THIS LEVEL, tagged with their location id at
   // this level. Strict join designations.level = ? — a person only ever appears
   // for a designation actually mapped to this level.
+  // The assigned worker's own profile (Age / Qualification / Vehicle) — read from THAT contact's row, never another's.
+  await Promise.all([ensureProfileExtraColumns(), ensureQualificationColumns().catch(() => {}), ensureVehicleColumn().catch(() => {})]);
+  const PROFILE_COLS = "c.age AS p_age, c.qualification AS p_qualification, c.education_level AS p_education_level, c.vehicle AS p_vehicle,";
   let peopleRows;
   if (level === "state") {
     peopleRows = await query(
-      `SELECT 0 AS loc_id, cd.designation_id, c.id AS contact_id, c.person_name, c.phone_number,
+      `SELECT 0 AS loc_id, cd.designation_id, c.id AS contact_id, c.person_name, c.phone_number, ${PROFILE_COLS}
               COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), '')) AS photo_url,
               lac.name AS assembly_name${effWingCol}
          FROM contacts c
@@ -243,7 +263,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   } else {
     const levelIdExpr = LEVEL_ID_EXPR[level];
     peopleRows = await query(
-      `SELECT ${levelIdExpr} AS loc_id, cd.designation_id, c.id AS contact_id, c.person_name, c.phone_number,
+      `SELECT ${levelIdExpr} AS loc_id, cd.designation_id, c.id AS contact_id, c.person_name, c.phone_number, ${PROFILE_COLS}
               COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), '')) AS photo_url,
               lac.name AS assembly_name,
               c.lok_sabha_id AS raw_lok_sabha_id, c.district_id AS raw_district_id, c.assembly_id AS raw_assembly_id${effWingCol}
@@ -335,7 +355,8 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     const key = `${loc}:${nm}`;
     if (!bucket.has(key)) bucket.set(key, []);
     // assembly_name = the worker's OWN saved Assembly (contacts.assembly_id), or null.
-    bucket.get(key).push({ id: r.contact_id, person_name: r.person_name, phone_number: r.phone_number || null, photo_url: r.photo_url, assembly_name: r.assembly_name || null });
+    bucket.get(key).push({ id: r.contact_id, person_name: r.person_name, phone_number: r.phone_number || null, photo_url: r.photo_url, assembly_name: r.assembly_name || null,
+      profile: workerProfileLine(r) });
   }
 
   // Where could an unmapped holder belong? Narrowed by the most specific VALID
@@ -426,6 +447,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
         contact_id: p.id,
         person_name: p.person_name,
         photo_url: p.photo_url,
+        profile: p.profile || "",
         assembly_name: p.assembly_name || null,
         designation_id: row.designation_id,
         designation_name: row.designation_name,

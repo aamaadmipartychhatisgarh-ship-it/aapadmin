@@ -1,5 +1,6 @@
 "use client";
 
+import WorkerProfileFields, { workerProfileFrom, workerProfileChanges, workerAgeError } from "@/components/contacts/WorkerProfileFields";
 import BlockSelect from "@/components/BlockSelect";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useSession } from "next-auth/react";
@@ -389,6 +390,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
       district_id: active.district_id || "",
       assembly_id: active.assembly_id || "",
       ward_name: active.ward_name || "",
+      ...workerProfileFrom(active),   // Age / Occupation (+ remark) / Permanent Caller Remark
     });
     // Normally a freshly-opened contact starts in the call view; an edit-only
     // deep link opens straight on the edit form.
@@ -492,6 +494,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     if (Array.isArray(s.designation) && s.designation.length) setQDesignation(s.designation.filter((x) => x !== "none"));
     if (Array.isArray(s.wing) && s.wing.length) setQWing(s.wing);
     if (s.call_history) setQCallHistory(s.call_history);
+    // The selected section (All / Fresh / Follow-up) is part of the filter: it survives refresh, save, next and updates.
+    if (s.queue_tab === "fresh" || s.queue_tab === "followup") setQueueTab(s.queue_tab);
     filtersHydrated.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -502,11 +506,11 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     try {
       window.localStorage.setItem(WS_FILTER_KEY, JSON.stringify({
         lok_sabha: qLokSabha, district: qDistrict, assembly: qAssembly,
-        designation: qDesignation, wing: qWing, call_history: qCallHistory,
+        designation: qDesignation, wing: qWing, call_history: qCallHistory, queue_tab: queueTab,
       }));
     } catch { /* ignore quota/private-mode */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qLokSabha.join(","), qDistrict.join(","), qAssembly.join(","), qDesignation.join(","), qWing.join(","), qCallHistory]);
+  }, [qLokSabha.join(","), qDistrict.join(","), qAssembly.join(","), qDesignation.join(","), qWing.join(","), qCallHistory, queueTab]);
 
   // Derive the Edit Details Wing + Designation rows from the opened contact (re-derived when another contact opens).
   useEffect(() => {
@@ -786,6 +790,9 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
       setElapsed(0);
       // A follow-up run continues with the next PENDING follow-up of the same list (never a fresh call, never the one just
       // saved); when none is left the caller is told so and nothing else opens.
+      // FILTER-LOCKED: with the Fresh / Follow-up section selected, Save & Next stays inside that section (and the other active
+      // filters, which the queue is loaded with) - it never jumps to a contact of another list or the open pool.
+      if (!fuRunRef.current && queueTab !== "all") fuRunRef.current = { src: queueTab === "fresh" ? "fresh" : "due", ids: [], done: new Set() };
       const run = fuRunRef.current;
       if (run) {
         run.done.add(savedId);
@@ -843,10 +850,22 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     }
   }
 
-  function next() {
+  async function next() {
     setMessage("");
     fuRunRef.current = null;   // Start Next Call = the normal queue order
-    claim();
+    if (queueTab === "all") { claim(); return; }
+    // A section is selected: Start Next Call opens the first contact of THAT section (same filters), never the pool.
+    const src = queueTab === "fresh" ? "fresh" : "due";
+    const q = await loadQueue({ silent: true });
+    const ids = (q?.assigned || []).filter((c) => (src === "fresh" ? !c.is_worked : c.is_worked)).map((c) => Number(c.id));
+    startFollowUpRun(src, ids);
+    for (const id of ids) {
+      if (await claim(id)) return;
+      if (claimBrokeRef.current) return;
+      fuRunRef.current?.done.add(id);
+    }
+    fuRunRef.current = null;
+    setMessage(src === "fresh" ? "No fresh assigned contacts match the selected filter." : "No follow-up contacts match the selected filter.");
   }
 
   async function saveEdit() {
@@ -854,6 +873,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     // Validate before sending the update.
     if (!String(edit.person_name || "").trim()) { setError("Name is required."); return; }
     if (!String(edit.phone_number || "").trim()) { setError("Phone number is required."); return; }
+    if (workerAgeError(edit)) { setError(workerAgeError(edit)); return; }
     setEditSaving(true);
     setError("");
     try {
@@ -863,7 +883,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         // address_prev = the address when this contact was opened: the server writes the address only if
         // it was actually edited (and not changed by someone else meanwhile).
         body: JSON.stringify({
-          ...(({ designation_id, ...rest }) => rest)(edit),   // the single designation is replaced by the Wing + Designation rows
+          ...(({ designation_id, age, occupation, private_remark, business_remark, permanent_caller_remark, ...rest }) => rest)(edit),   // the single designation is replaced by the Wing + Designation rows
+          ...workerProfileChanges(edit, active),   // only the profile fields really changed are sent
           address_prev: active.address || "",
           // The locations this contact was opened with: a blank never clears a saved location unless it was there to remove.
           location_prev: { zone_id: active.zone_id || "", lok_sabha_id: active.lok_sabha_id || "", district_id: active.district_id || "",
@@ -1377,6 +1398,9 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                     placeholder="Address"
                     className="resize-none w-full bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-white placeholder-blue-200 text-sm outline-none focus:bg-white/20"
                   />
+                  <div className="bg-white rounded-lg p-2 text-gray-900" data-testid="edit-worker-profile">
+                    <WorkerProfileFields value={edit} onChange={(patch) => setEdit((e) => ({ ...e, ...patch }))} />
+                  </div>
                   {/* Wings immediately before Designation - the same combined rows as Add Contact. */}
                   <div className="bg-white rounded-lg p-2 text-gray-900" data-testid="edit-wing-designation">
                     {dwRows ? (

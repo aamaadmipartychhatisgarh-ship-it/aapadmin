@@ -6,6 +6,7 @@ import { query } from "@/lib/db";
 import { notPendingClause } from "@/lib/contactExtras";
 import { supervisorScopeFilter } from "@/lib/supervisorScope";
 import { ensureRfaSchema } from "@/lib/rfa";
+import { callerZoneAccess, contactInZone } from "@/lib/callerZoneScope";
 
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
@@ -19,18 +20,21 @@ export async function GET(_req, { params }) {
   try {
     const session = await getServerSession(authOptions);
     if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
-    if (normalizeRole(session.user?.role) !== ROLES.SUPERVISOR) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    // Supervisor-2 (their territory) or a Zone Caller (their Zone).
+    const callerZone = normalizeRole(session.user?.role) === ROLES.CALLER ? await callerZoneAccess(session) : null;
+    if (normalizeRole(session.user?.role) !== ROLES.SUPERVISOR && !callerZone?.zoneId) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
     const { contactId } = await params;
     const cid = parseInt(contactId, 10);
     if (!Number.isInteger(cid) || cid <= 0) return NextResponse.json({ message: "Invalid contact." }, { status: 400, headers: NO_STORE });
     await ensureRfaSchema();
-    const scope = supervisorScopeFilter(session.user, "c");
+    if (callerZone && !(await contactInZone(cid, callerZone.zoneId))) return NextResponse.json({ message: "Contact not found in your Zone." }, { status: 404, headers: NO_STORE });
+    const scope = callerZone ? { where: "", params: [] } : supervisorScopeFilter(session.user, "c");
     const notPending = await notPendingClause("c");
     const [c] = await query(`SELECT c.id FROM contacts c WHERE c.id = ? ${notPending} ${scope.where}`, [cid, ...scope.params]);
     if (!c) return NextResponse.json({ message: "Contact not found in your area." }, { status: 404, headers: NO_STORE });
     const [r] = await query(
       `SELECT id, status, review_remark AS remark, reviewed_by_name, reviewed_at, submitted_by_name, submitted_at
-         FROM contact_rfa_reviews WHERE contact_id = ? ORDER BY id DESC LIMIT 1`,
+         FROM contact_rfa_reviews WHERE contact_id = ? AND removed_at IS NULL ORDER BY id DESC LIMIT 1`,
       [cid]
     );
     if (!r) return NextResponse.json({ message: "No RfA review for this contact." }, { status: 404, headers: NO_STORE });

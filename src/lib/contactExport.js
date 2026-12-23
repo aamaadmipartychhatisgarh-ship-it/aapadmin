@@ -1,6 +1,9 @@
 import { ensureRfaSchema } from "@/lib/rfa";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import { vehicleLabel } from "@/lib/vehicleOptions";
+import { occupationLabel } from "@/lib/occupationOptions";
+import { ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
+import { ensureContactAnnouncementColumns } from "@/lib/announcementPending";
 import ExcelJS from "exceljs";
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import { renderToBuffer } from "@/lib/pdf/render";
@@ -40,6 +43,8 @@ export async function fetchContactExportRows(where, params, orderBy) {
   await ensureContactDesignationsSchema();
   await ensureContactWingsSchema();
   await ensureRfaSchema();
+  await ensureProfileExtraColumns();
+  await ensureContactAnnouncementColumns().catch(() => {});
   const rows = await query(
     `SELECT c.*,
             lw.name AS block_name,
@@ -52,8 +57,8 @@ export async function fetchContactExportRows(where, params, orderBy) {
             la.name AS assembly_name,
             ld.name AS district_name,
             cl.total_calls, cl.last_call_date,
-            (SELECT r.status FROM contact_rfa_reviews r WHERE r.contact_id = c.id ORDER BY r.id DESC LIMIT 1) AS rfa_status,
-            (SELECT r.review_remark FROM contact_rfa_reviews r WHERE r.contact_id = c.id ORDER BY r.id DESC LIMIT 1) AS rfa_reason
+            (SELECT r.status FROM contact_rfa_reviews r WHERE r.contact_id = c.id AND r.removed_at IS NULL ORDER BY r.id DESC LIMIT 1) AS rfa_status,
+            (SELECT r.review_remark FROM contact_rfa_reviews r WHERE r.contact_id = c.id AND r.removed_at IS NULL ORDER BY r.id DESC LIMIT 1) AS rfa_reason
        FROM contacts c
        LEFT JOIN workers w ON w.id = c.worker_id
        LEFT JOIN users u ON u.id = c.assigned_to_user_id
@@ -143,6 +148,10 @@ const COLUMNS = [
   { key: "qualification", header: "Qualification", width: 22, get: (c) => qualificationLabel(c.qualification, c.education_level) },
   { key: "education_level", header: "Education Level", width: 18, get: (c) => (c.qualification === "literate" ? (qualOnly("literate", c.education_level).split(" – ")[1] || "") : "") },
   { key: "vehicle", header: "Vehicle", width: 14, get: (c) => vehicleLabel(c.vehicle) },
+  { key: "age", header: "Age", width: 7, number: true, get: (c) => (c.age != null && c.age !== "" ? Number(c.age) : "") },
+  { key: "occupation", header: "Occupation", width: 12, get: (c) => occupationLabel(c.occupation) },
+  { key: "occupation_remark", header: "Occupation Remark", width: 30, get: (c) => (c.occupation === "private" ? c.private_remark : c.occupation === "business" ? c.business_remark : "") || "" },
+  { key: "permanent_caller_remark", header: "Permanent Caller Remark", width: 40, get: (c) => c.permanent_caller_remark || "" },
   { key: "photo_url", header: "Photo URL", width: 30, get: (c) => c.photo_url || "" },
   { key: "status", header: "Status", width: 12, get: (c) => statusLabel(c) },
   { key: "assigned_caller", header: "Assigned Caller", width: 18, get: (c) => c.assigned_caller_name || "" },
@@ -159,6 +168,8 @@ const COLUMNS = [
   // Review for Announce: the contact's latest review status and its complete reason (the reviewer's remark).
   { key: "rfa_status", header: "RfA Status", width: 12, get: (c) => c.rfa_status || "" },
   { key: "rfa_reason", header: "RfA Reason", width: 45, get: (c) => c.rfa_reason || "" },
+  { key: "announcement_status", header: "Announcement Status", width: 14, get: (c) => c.announcement_status || "" },
+  { key: "announced_on", header: "Announced On", width: 14, get: (c) => (c.announcement_status === "Announced" && c.announced_on ? fmt(c.announced_on, true) : "") },
 ];
 
 // Photo is a PDF-only visual column (Excel/CSV can't embed the image), offered in

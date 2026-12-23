@@ -8,6 +8,7 @@ import { isSupervisorRole, normalizeRole, ROLES } from "@/lib/permissions";
 import { query, getPool } from "@/lib/db";
 import { ensureQualificationColumns, normalizeQualification } from "@/lib/contactQualification";
 import { ensureVehicleColumn, normalizeVehicle } from "@/lib/contactVehicle";
+import { normalizeProfileExtras, saveProfileExtras } from "@/lib/contactProfileExtras";
 import { logAudit } from "@/lib/audit";
 import { snapshotContact, logContactChanges } from "@/lib/contactHistory";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
@@ -129,6 +130,10 @@ export async function PUT(req, { params }) {
     if (veh.present) { await ensureVehicleColumn(); data.vehicle = veh.vehicle; }
     const bus = normalizeBus(data);
     if (bus.present) { await ensureBusColumn(); data.has_bus = bus.has_bus; }
+    // Age / Occupation (+ Private / Business Remark) / Permanent Caller Remark — validated here, saved below.
+    const extras = normalizeProfileExtras(data);
+    if (extras.error) return NextResponse.json({ message: extras.error }, { status: 400 });
+    for (const k of Object.keys(extras.values)) delete data[k];
 
     const fields = [...DETAIL_FIELDS, "qualification", "education_level", "vehicle", "has_bus", "assigned_to_user_id"];
     const existingColumns = await getContactColumns();
@@ -199,6 +204,14 @@ export async function PUT(req, { params }) {
         if (photoSet) { sets.push("photo_url = ?"); vals.push(photoSet); oldPhotoForCleanup = curPhoto.photo_url || null; }
       }
     }
+    let extrasSaved = false;
+    if (Object.keys(extras.values).length) {
+      const scx = supervisorScopeFilter(session.user, "c");
+      const [inScopeX] = await query(`SELECT c.id FROM contacts c WHERE c.id = ? ${scx.where}`, [id, ...scx.params]);
+      if (!inScopeX) return NextResponse.json({ message: "Contact not found or outside your territory." }, { status: 404 });
+      await saveProfileExtras(id, extras.values, session.user.id);
+      extrasSaved = true;
+    }
     if (sets.length === 0 && rowsRes.rows) {
       // Only the Designation / Wing rows changed: save them (inside this supervisor's territory).
       const scr = supervisorScopeFilter(session.user, "c");
@@ -213,7 +226,7 @@ export async function PUT(req, { params }) {
     if (sets.length === 0) {
       // Only an unchanged / protected Address or Photo was sent — a successful no-op (inside the
       // supervisor's territory), not an error.
-      if ("address" in data || "remarks" in data || "photo_url" in data || designationConflict || hadRows || "designation_ids_prev" in data || "designation_id_prev" in data) {
+      if (extrasSaved || "address" in data || "remarks" in data || "photo_url" in data || designationConflict || hadRows || "designation_ids_prev" in data || "designation_id_prev" in data) {
         const scn = supervisorScopeFilter(session.user, "c");
         const [inScope] = await query(`SELECT c.id FROM contacts c WHERE c.id = ? ${scn.where}`, [id, ...scn.params]);
         if (!inScope) return NextResponse.json({ message: "Contact not found or outside your territory." }, { status: 404 });

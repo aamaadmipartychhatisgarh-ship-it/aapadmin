@@ -7,6 +7,8 @@ import { UserCheck, Loader2, Search, X, ChevronUp, ChevronDown, ChevronLeft, Che
 import PageHeader from "@/components/PageHeader";
 import Avatar from "@/components/Avatar";
 import PersonDetailModal from "@/components/PersonDetailModal";
+import RfaReviewList from "@/components/RfaReviewList";
+import { RfaControl } from "@/components/contacts/ContactsModule";
 import { usePageGuard } from "@/components/usePageGuard";
 import { isCaller } from "@/lib/permissions";
 import FilterMultiSelect from "@/components/FilterMultiSelect";
@@ -33,6 +35,7 @@ const COLS = [
   { key: null, label: "Block" },
   { key: null, label: "Assignment" },
   { key: null, label: "Calling" },
+  { key: null, label: "RfA" },
 ];
 
 export default function ZoneContactsPage() {
@@ -75,6 +78,12 @@ export default function ZoneContactsPage() {
   const [picked, setPicked] = useState(() => new Set());
   const [assigning, setAssigning] = useState(false);
   const [notice, setNotice] = useState(null);
+  // "contacts" | "rfa" (RfA Review List of this Zone) — kept in the URL so a refresh stays on the same view.
+  const [view, setViewState] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "rfa" ? "rfa" : "contacts"));
+  const setView = (v) => {
+    setViewState(v);
+    try { const u = new URL(window.location.href); if (v === "rfa") u.searchParams.set("view", "rfa"); else u.searchParams.delete("view"); window.history.replaceState(null, "", u); } catch { /* ignore */ }
+  };
   // Remove Assignment: contacts assigned to THIS caller that are ticked for removal (separate from the pool selection above).
   const [pickedMine, setPickedMine] = useState(() => new Set());
   const [removing, setRemoving] = useState(false);
@@ -319,8 +328,18 @@ export default function ZoneContactsPage() {
 
   return (
     <div className="space-y-5 animate-in fade-in duration-500">
-      <PageHeader icon={UserCheck} title="Contacts" description="All contacts in your assigned Zone (view only)."
+      <PageHeader icon={UserCheck} title="Contacts" description="All contacts in your assigned Zone."
         breadcrumb={[{ label: "Dashboard", href: "/dashboard" }, { label: "Contacts" }]} />
+
+      <div className="flex gap-1" role="tablist">
+        {[["contacts", "Zone Contacts"], ["rfa", "RfA Review List"]].map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} data-testid={`zc-view-${k}`}
+            className={`px-3 py-1.5 rounded-lg text-sm font-semibold border ${view === k ? "bg-[#164FA3] text-white border-[#164FA3]" : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"}`}>{l}</button>
+        ))}
+      </div>
+      {/* RfA Review List — the same list and actions as the Super Admin's, limited (server-side) to this caller's Zone. */}
+      {view === "rfa" && <RfaReviewList zoneMode />}
+      <div className={view === "rfa" ? "hidden" : "contents"}>
 
       <div className="flex flex-wrap items-center gap-3">
         <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#164FA3] bg-blue-50 border border-blue-100 rounded-lg px-3 py-1.5" data-testid="zc-zone">
@@ -501,6 +520,10 @@ export default function ZoneContactsPage() {
                   <td className="px-3 py-2.5">
                     <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${c.is_completed ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{c.is_completed ? "Done" : "Pending"}</span>
                   </td>
+                  {/* Review for Announce: submit this worker to the Admin / Super Admin (same workflow as Supervisor-2). */}
+                  <td className="px-3 py-2.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()} data-testid="zc-rfa">
+                    <RfaControl contact={c} canSubmit onDone={(m) => { if (m) setNotice({ err: false, text: m }); load(); }} onFail={(m) => setNotice({ err: true, text: m })} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -522,6 +545,7 @@ export default function ZoneContactsPage() {
 
       {/* Callers may add / replace a contact's photo here ("+" on the photo); removing a photo stays with Admin / Supervisor. */}
       {/* …and Edit the contact's details (name, phone, address, designation…); assignment / status stay with Admin. */}
+      </div>
       {viewing && <PersonDetailModal type="contact" data={viewing} onClose={() => setViewing(null)} canEdit canEditGeo canEditPhoto canRemovePhoto={false} canAssign={false}
         contactUrl={(id) => `/api/contacts/${id}`} designations={designations}
         onSaved={(u) => { setRows((rs) => rs.map((r) => (r.id === u.id ? { ...r, ...u } : r))); load(); }} />}
