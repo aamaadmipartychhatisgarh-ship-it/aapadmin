@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import BlockSelect from "@/components/BlockSelect";
+import PoliticalLocationFields from "@/components/PoliticalLocationFields";
 import { X, Phone, MapPin, Activity, Users as UsersIcon, User, Pencil, Loader2, Building2, Hash, Home, StickyNote, Calendar, Clock, Award } from "lucide-react";
 import { initialsOf } from "@/components/Avatar";
 import ProfilePhoto from "@/components/ProfilePhoto";
@@ -387,38 +388,12 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
           ) : <div className="text-xs text-gray-400">Loading designations…</div>}
         </div>
         {canEditGeo && (
-          <>
-            <Field label="Zone">
-              <select className={inp} value={form.zone_id} onChange={(e) => setForm({ ...form, zone_id: e.target.value, lok_sabha_id: "", district_id: "", assembly_id: "", ward_id: "" })}>
-                <option value="">No zone</option>
-                {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-              </select>
-            </Field>
-            <Field label="Lok Sabha">
-              <select className={inp} value={form.lok_sabha_id} onChange={(e) => setForm({ ...form, lok_sabha_id: e.target.value, district_id: "", assembly_id: "", ward_id: "" })}>
-                <option value="">No Lok Sabha</option>
-                {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
-            </Field>
-            <Field label="District">
-              <select className={inp} value={form.district_id} onChange={(e) => setForm({ ...form, district_id: e.target.value, assembly_id: "", ward_id: "" })}>
-                <option value="">No district</option>
-                {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </select>
-            </Field>
-            <Field label="Assembly">
-              <select className={inp} value={form.assembly_id} disabled={!form.district_id} onChange={(e) => setForm({ ...form, assembly_id: e.target.value, ward_id: "" })}>
-                <option value="">{form.district_id ? "No assembly" : "Pick district"}</option>
-                {assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-            </Field>
-            <Field label="Block">
-              {/* "+ Add New Block" / "Edit Block" live inside this dropdown (per the user's Block permissions). */}
-              <BlockSelect className={inp} assemblyId={form.assembly_id} value={form.ward_id} testId="pd-block"
-                currentName={String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : ""}
-                onChange={(v) => setForm((f) => ({ ...f, ward_id: v }))} />
-            </Field>
-          </>
+          // Zone → District → Assembly → Block — each list shows only the locations under the one above it.
+          <div className="col-span-2">
+            <PoliticalLocationFields value={form} testIdPrefix="pd" selectClass={inp}
+              names={{ zone: contact?.zone_name, district: contact?.district_name, assembly: contact?.assembly_name, block: String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : "" }}
+              onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
+          </div>
         )}
         {/* Supervisor: geography is fixed to their territory (server-enforced —
             a supervisor cannot re-scope a contact), so the same Zone / Lok Sabha

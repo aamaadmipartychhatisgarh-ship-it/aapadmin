@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkLocationSave } from "@/lib/politicalHierarchy";
 import { ensureBusColumn, normalizeBus, busFilterSql } from "@/lib/contactBus";
 import { parseContactId } from "@/lib/contactId";
 import { getServerSession } from "next-auth/next";
@@ -246,6 +247,12 @@ export async function PUT(req, { params }) {
     }
     if ("ward_name" in data) {
       data.ward_id = await resolveOrCreateWard(data.ward_name, ("assembly_id" in data && data.assembly_id) ? data.assembly_id : null);
+    }
+    // Zone → District → Assembly → Block must belong together (checked only when a location is changed).
+    {
+      const [curLoc] = await query("SELECT zone_id, district_id, assembly_id, ward_id FROM contacts WHERE id = ?", [id]);
+      const locErr = curLoc ? await checkLocationSave(data, curLoc) : null;
+      if (locErr) return NextResponse.json({ message: locErr }, { status: 400 });
     }
 
     // Qualification (Illiterate / Literate + education level). Validated and normalised

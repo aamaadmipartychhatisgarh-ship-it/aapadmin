@@ -1,4 +1,5 @@
 import { locationUsage } from "@/lib/politicalLocation";
+import { ensureHierarchySchema, duplicateLocation, PARENT_OF, TYPE_LABEL } from "@/lib/politicalHierarchy";
 import { NextResponse as Response } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -17,6 +18,20 @@ export async function PUT(req, { params }) {
     }
     const { id } = await params;
     const d = await req.json();
+    await ensureHierarchySchema();
+    const [cur] = await query("SELECT id, type, name, parent_id FROM locations WHERE id = ?", [id]);
+    if (!cur) return Response.json({ message: "Not found" }, { status: 404 });
+    if ("name" in d) d.name = String(d.name || "").replace(/\s+/g, " ").trim();
+    // Keep the hierarchy valid: a District sits under a Zone, an Assembly under a District, a Block under an Assembly.
+    const parentType = PARENT_OF[cur.type];
+    if ("parent_id" in d && parentType) {
+      const [p] = d.parent_id ? await query("SELECT id, type FROM locations WHERE id = ?", [d.parent_id]) : [];
+      if (!p || p.type !== parentType) return Response.json({ message: `A ${TYPE_LABEL[cur.type]} must be under a ${TYPE_LABEL[parentType]}.` }, { status: 400 });
+    }
+    if (("name" in d || "parent_id" in d) && ["zone", "district", "assembly", "ward"].includes(cur.type)) {
+      const dup = await duplicateLocation(cur.type, "name" in d ? d.name : cur.name, "parent_id" in d ? d.parent_id : cur.parent_id, cur.id);
+      if (dup) return Response.json({ message: `${TYPE_LABEL[cur.type]} "${dup.name}" already exists${cur.type === "assembly" ? "" : " there"}.` }, { status: 409 });
+    }
     const sets = [], vals = [];
     if ("name" in d) {
       if (!d.name) return Response.json({ message: "Name is required" }, { status: 400 });

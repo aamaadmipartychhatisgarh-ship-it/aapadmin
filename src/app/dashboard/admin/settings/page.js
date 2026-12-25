@@ -1,6 +1,9 @@
 "use client";
 
 import BlockVillagesModal from "@/components/BlockVillagesModal";
+import HierarchyImport from "@/components/masterdata/HierarchyImport";
+import { useSession } from "next-auth/react";
+import { isSuperAdmin } from "@/lib/permissions";
 import { useState, useEffect, useMemo } from "react";
 import { ASSEMBLY_CATEGORIES, ASSEMBLY_CATEGORY_LABEL } from "@/lib/assemblyCategoryOptions";
 import { Settings as SettingsIcon, Map, Plus, Users, ChevronRight, ChevronDown, Loader2, Pencil, Trash2, Check, X, Search } from "lucide-react";
@@ -441,9 +444,13 @@ function MergeDesignations({ onChanged }) {
 
 // Lazy-loading tree view. Top level: zones. Click to expand → fetch children. Repeats down to VS.
 function LocationsTree() {
+  const { data: session } = useSession();
   const [zones, setZones] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [counts, setCounts] = useState({ zone: 0, lok_sabha: 0, district: 0, assembly: 0 });
+  const [counts, setCounts] = useState({ zone: 0, district: 0, assembly: 0, ward: 0 });
+  // Older Zones / Lok Sabhas / Districts replaced by the imported hierarchy (status 'legacy') — hidden unless asked for.
+  const [showLegacy, setShowLegacy] = useState(false);
+  const [addMsg, setAddMsg] = useState(null);
 
   // New-location form state
   const [newLocation, setNewLocation] = useState({ type: "zone", name: "", parent_id: "" });
@@ -475,25 +482,22 @@ function LocationsTree() {
 
   useEffect(() => {
     refresh();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showLegacy]);
 
   const [treeVersion, setTreeVersion] = useState(0);
   const refresh = async () => {
     setLoading(true);
     setTreeVersion((v) => v + 1); // remount the tree so expanded branches reload fresh data
     const [zonesRes, allRes] = await Promise.all([
-      fetch("/api/locations?type=zone").then((r) => r.json()),
+      fetch(`/api/locations?type=zone${showLegacy ? "&include_legacy=1" : ""}`).then((r) => r.json()),
       fetch("/api/locations?all=1").then((r) => r.json()),
     ]);
     setZones(zonesRes.locations || []);
     const all = allRes.locations || [];
     setAllLocations(all);
-    setCounts({
-      zone:      all.filter((l) => l.type === "zone").length,
-      lok_sabha: all.filter((l) => l.type === "lok_sabha").length,
-      district:  all.filter((l) => l.type === "district").length,
-      assembly:  all.filter((l) => l.type === "assembly").length,
-    });
+    const live = (t) => all.filter((l) => l.type === t && !["removed", "legacy"].includes(l.status || "active")).length;
+    setCounts({ zone: live("zone"), district: live("district"), assembly: live("assembly"), ward: live("ward") });
     setLoading(false);
   };
 
@@ -501,15 +505,18 @@ function LocationsTree() {
     e.preventDefault();
     setAdding(true);
     try {
+      setAddMsg(null);
       const res = await fetch("/api/locations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(newLocation),
+        body: JSON.stringify({ type: newLocation.type, name: newLocation.name, parent_id: newLocation.parent_id || null }),
       });
+      const d = await res.json().catch(() => ({}));
       if (res.ok) {
         setNewLocation({ ...newLocation, name: "" });
+        setAddMsg({ ok: true, text: "Added." });
         refresh();
-      }
+      } else setAddMsg({ ok: false, text: d.message || "Could not add." });
     } finally { setAdding(false); }
   };
 
@@ -522,9 +529,9 @@ function LocationsTree() {
         </div>
         <div className="flex gap-4 text-xs">
           <Stat label="Zones"        value={counts.zone} />
-          <Stat label="Lok Sabhas"   value={counts.lok_sabha} />
           <Stat label="Districts"    value={counts.district} />
-          <Stat label="Vidhan Sabhas" value={counts.assembly} />
+          <Stat label="Assemblies"   value={counts.assembly} />
+          <Stat label="Blocks"       value={counts.ward} />
         </div>
       </div>
 
@@ -535,30 +542,19 @@ function LocationsTree() {
             <Label>Type</Label>
             <select
               value={newLocation.type}
-              onChange={(e) => setNewLocation({ ...newLocation, type: e.target.value, parent_id: "" })}
+              onChange={(e) => setNewLocation({ ...newLocation, type: e.target.value, parent_id: "", pz: "", pd: "" })}
               className="w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]"
             >
               <option value="zone">Zone</option>
-              <option value="lok_sabha">Lok Sabha</option>
               <option value="district">District</option>
-              <option value="assembly">Vidhan Sabha</option>
+              <option value="assembly">Assembly (Vidhan Sabha)</option>
               <option value="ward">Block</option>
-              <option value="booth">Polling Station</option>
             </select>
           </div>
           <div className="md:col-span-2">
             <Label>Parent</Label>
-            <select
-              value={newLocation.parent_id}
-              onChange={(e) => setNewLocation({ ...newLocation, parent_id: e.target.value })}
-              disabled={newLocation.type === "zone"}
-              className="w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3] disabled:opacity-50"
-            >
-              <option value="">{newLocation.type === "zone" ? "— root —" : "Select parent…"}</option>
-              {allLocations
-                .filter((l) => isValidParent(newLocation.type, l.type))
-                .map((l) => <option key={l.id} value={l.id}>{l.name} ({l.type})</option>)}
-            </select>
+            {/* Dependent parent picker: Zone → District → Assembly, only the levels this type needs. */}
+            <ParentPicker type={newLocation.type} all={allLocations} value={newLocation} onChange={(patch) => setNewLocation((n) => ({ ...n, ...patch }))} />
           </div>
           <div className="md:col-span-1">
             <Label>Name</Label>
@@ -576,6 +572,10 @@ function LocationsTree() {
             </div>
           </div>
         </form>
+        {addMsg && <div className={`mt-2 text-xs ${addMsg.ok ? "text-emerald-700" : "text-red-600"}`} data-testid="loc-add-msg">{addMsg.text}</div>}
+      </div>
+      <div className="px-6 pt-4">
+        <HierarchyImport onApplied={refresh} canRemap={isSuperAdmin(session)} />
       </div>
 
       {/* Search */}
@@ -586,7 +586,7 @@ function LocationsTree() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search any location — zone, Lok Sabha, district, Vidhan Sabha, block…"
+            placeholder="Search any location — zone, district, assembly, block…"
             className="w-full bg-white border border-gray-200 h-10 rounded-lg pl-9 pr-9 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]"
           />
           {search && (
@@ -633,17 +633,24 @@ function LocationsTree() {
         ) : zones.length === 0 ? (
           <div className="py-8 text-center text-gray-400">No locations yet. Add a zone above.</div>
         ) : (
+          <>
+          <label className="flex items-center gap-2 px-2 pb-2 text-xs text-gray-500">
+            <input type="checkbox" checked={showLegacy} onChange={(e) => setShowLegacy(e.target.checked)} data-testid="loc-show-legacy" />
+            Show older (hidden) Zones / Lok Sabhas / Districts
+          </label>
           <ul key={treeVersion}>
-            {zones.map((z) => <TreeNode key={z.id} node={z} depth={0} onChanged={refresh} />)}
+            {zones.map((z) => <TreeNode key={z.id} node={z} depth={0} onChanged={refresh} showLegacy={showLegacy} />)}
           </ul>
+          </>
         )}
       </div>
     </div>
   );
 }
 
+// Zone → District → Assembly → Block. (A Lok Sabha shown with "older" locations still lists its districts.)
 const CHILD_TYPE = {
-  zone: "lok_sabha",
+  zone: "district",
   lok_sabha: "district",
   district: "assembly",
   assembly: "ward",
@@ -655,7 +662,7 @@ const TYPE_LABEL = {
   zone: "Zone",
   lok_sabha: "Lok Sabha",
   district: "District",
-  assembly: "Vidhan Sabha",
+  assembly: "Assembly",
   ward: "Block",
   booth: "Polling Station",
 };
@@ -672,7 +679,7 @@ const TYPE_COLOR = {
 function isValidParent(childType, parentType) {
   const allowed = {
     lok_sabha: "zone",
-    district:  "lok_sabha",
+    district:  "zone",
     assembly:  "district",
     ward:      "assembly",
     booth:     "ward",
@@ -682,13 +689,13 @@ function isValidParent(childType, parentType) {
 
 const PARENT_TYPE = {
   lok_sabha: "zone",
-  district: "lok_sabha",
+  district: "zone",
   assembly: "district",
   ward: "assembly",
   booth: "ward",
 };
 
-function TreeNode({ node, depth, onChanged }) {
+function TreeNode({ node, depth, onChanged, showLegacy = false }) {
   const [expanded, setExpanded] = useState(false);
   const [children, setChildren] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -709,7 +716,9 @@ function TreeNode({ node, depth, onChanged }) {
     if (expanded) { setExpanded(false); return; }
     if (children == null) {
       setLoading(true);
-      const r = await fetch(`/api/locations?parent_id=${node.id}`);
+      const lg = showLegacy ? "&include_legacy=1" : "";
+      // A Zone lists its Districts (directly under it, or — older data — under one of its Lok Sabhas).
+      const r = await fetch(node.type === "zone" ? `/api/locations?type=district&zone_id=${node.id}${lg}` : `/api/locations?parent_id=${node.id}${lg}`);
       if (r.ok) setChildren((await r.json()).locations || []);
       setLoading(false);
     }
@@ -772,6 +781,7 @@ function TreeNode({ node, depth, onChanged }) {
         {!editing ? (
           <>
             <span className="font-medium text-gray-800">{node.name}</span>
+            {node.status === "legacy" && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-500" title="Older location — hidden from dropdowns, kept for existing records">older · hidden</span>}
             {isAssembly && node.reservation_category && (
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-100" title="Reservation category">{ASSEMBLY_CATEGORY_LABEL[node.reservation_category] || node.reservation_category}</span>
             )}
@@ -806,7 +816,7 @@ function TreeNode({ node, depth, onChanged }) {
         <div className="text-xs text-red-600" style={{ paddingLeft: `${depth * 20 + 32}px` }}>{error}</div>
       )}
       {expanded && children && children.length > 0 && (
-        <ul>{children.map((c) => <TreeNode key={c.id} node={c} depth={depth + 1} onChanged={onChanged} />)}</ul>
+        <ul>{children.map((c) => <TreeNode key={c.id} node={c} depth={depth + 1} onChanged={onChanged} showLegacy={showLegacy} />)}</ul>
       )}
       {expanded && children && children.length === 0 && (
         <div className="text-xs text-gray-400 italic" style={{ paddingLeft: `${(depth + 1) * 20 + 8}px` }}>
@@ -826,6 +836,42 @@ function Stat({ label, value }) {
     <div className="text-center">
       <div className="font-bold text-gray-900 text-base leading-tight">{value}</div>
       <div className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mt-0.5">{label}</div>
+    </div>
+  );
+}
+
+// Parent for a new location, chosen level by level so only related locations are offered:
+// District → its Zone; Assembly → Zone, then that Zone's District; Block → Zone, District, then that District's Assembly.
+function ParentPicker({ type, all, value, onChange }) {
+  const live = (l) => !["removed", "legacy"].includes(l.status || "active");
+  const zones = all.filter((l) => l.type === "zone" && live(l));
+  const byId = Object.fromEntries(all.map((l) => [l.id, l]));
+  const zoneOf = (d) => { const p = byId[d.parent_id]; return p?.type === "zone" ? p.id : p?.type === "lok_sabha" ? p.parent_id : null; };
+  const districts = all.filter((l) => l.type === "district" && live(l) && String(zoneOf(l)) === String(value.pz || ""));
+  const assemblies = all.filter((l) => l.type === "assembly" && live(l) && String(l.parent_id) === String(value.pd || ""));
+  const cls = "w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3] disabled:opacity-50";
+  if (type === "zone") return <select disabled className={cls}><option>— none (top level) —</option></select>;
+  return (
+    <div className="grid grid-cols-3 gap-2" data-testid="loc-parent-picker">
+      <select className={cls} value={value.pz || ""} data-testid="loc-parent-zone"
+        onChange={(e) => onChange({ pz: e.target.value, pd: "", parent_id: type === "district" ? e.target.value : "" })}>
+        <option value="">Zone…</option>
+        {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+      </select>
+      {type !== "district" && (
+        <select className={cls} value={value.pd || ""} disabled={!value.pz} data-testid="loc-parent-district"
+          onChange={(e) => onChange({ pd: e.target.value, parent_id: type === "assembly" ? e.target.value : "" })}>
+          <option value="">District…</option>
+          {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+      )}
+      {type === "ward" && (
+        <select className={cls} value={value.parent_id || ""} disabled={!value.pd} data-testid="loc-parent-assembly"
+          onChange={(e) => onChange({ parent_id: e.target.value })}>
+          <option value="">Assembly…</option>
+          {assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+      )}
     </div>
   );
 }

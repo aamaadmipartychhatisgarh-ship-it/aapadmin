@@ -2,6 +2,7 @@
 
 import WorkerProfileFields, { workerProfileFrom, workerProfileChanges, workerAgeError } from "@/components/contacts/WorkerProfileFields";
 import BlockSelect from "@/components/BlockSelect";
+import PoliticalLocationFields from "@/components/PoliticalLocationFields";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -255,8 +256,9 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     fetch("/api/statuses").then((r) => r.json()).then((d) => setStatuses(d.statuses || []));
     fetch("/api/workspace/active-status").then((r) => r.json()).then((d) => setActiveStatus(d.active_status || null)).catch(() => {});
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
-    fetch("/api/locations?type=lok_sabha").then((r) => r.json()).then((d) => setLokSabhas(d.locations || []));
-    fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
+    fetch("/api/locations?type=lok_sabha&include_legacy=1").then((r) => r.json()).then((d) => setLokSabhas(d.locations || []));
+    // include_legacy: a caller still on an older Zone keeps that Zone's District filter.
+    fetch("/api/locations?type=district&include_legacy=1").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
     fetch("/api/locations?type=assembly").then((r) => r.json()).then((d) => setAssemblies(d.locations || []));
     // /api/designations already returns rows in the Designation Master order
     // (sort_order); use it as-is — never re-sort by name/keyword on the client.
@@ -970,14 +972,17 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   // Lok Sabha is the COMPLETE master list for every user — the caller's assigned
   // zone must NOT hide any Lok Sabha (only Lok Sabha; District/Assembly keep their
   // existing zone scoping below). Selecting one still filters the assigned list.
-  const lokSabhaOptions = lokSabhas;
-  const districtOptions = qLokSabha.length
+  const lokSabhaOptions = lokSabhas.filter((l) => l.status !== "legacy");   // older Lok Sabhas only map districts to Zones
+  // A District's Zone: its parent Zone (Zone → District) or, for older data, its Lok Sabha's Zone.
+  const zoneOfDistrictId = (did) => { const p = distLS[did]; return lsZone[p] !== undefined ? lsZone[p] : p; };
+  const districtOptions = (qLokSabha.length
     ? districts.filter((d) => has(qLokSabha, d.parent_id))
-    : callerZone ? districts.filter((d) => eq(lsZone[d.parent_id], callerZone)) : districts;
+    : callerZone ? districts.filter((d) => eq(zoneOfDistrictId(d.id), callerZone)) : districts)
+    .filter((d) => d.status !== "legacy" || (callerZone && eq(zoneOfDistrictId(d.id), callerZone)));
   const assemblyOptions = qDistrict.length
     ? assemblies.filter((a) => has(qDistrict, a.parent_id))
     : qLokSabha.length ? assemblies.filter((a) => has(qLokSabha, distLS[a.parent_id]))
-    : callerZone ? assemblies.filter((a) => eq(lsZone[distLS[a.parent_id]], callerZone)) : assemblies;
+    : callerZone ? assemblies.filter((a) => eq(zoneOfDistrictId(a.parent_id), callerZone)) : assemblies;
 
   // Designation options include a synthetic "No Designation" entry so it can be
   // selected/deselected like any other option in the multi-select.
@@ -1131,7 +1136,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
               )}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <MultiSelect options={lokSabhaOptions} value={qLokSabha} onChange={setQLokSabha} allLabel="All Lok Sabhas" />
+              {(lokSabhaOptions.length > 0 || qLokSabha.length > 0) && <MultiSelect options={lokSabhaOptions} value={qLokSabha} onChange={setQLokSabha} allLabel="All Lok Sabhas" />}
               <MultiSelect options={districtOptions} value={qDistrict} onChange={setQDistrict} allLabel="All Districts" />
               <MultiSelect options={assemblyOptions} value={qAssembly} onChange={setQAssembly} allLabel="All Assemblies" />
               {/* Designations: pick ONE OR MORE (the dropdown stays open while ticking). The selection is the calling context —
@@ -1410,66 +1415,11 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
 
                   <div className="pt-1 border-t border-white/15">
                     <div className="text-[11px] uppercase tracking-wide text-blue-200 mb-2 mt-2">Location</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] uppercase tracking-wide text-blue-200 mb-1">Zone</label>
-                        <select
-                          value={edit.zone_id || ""}
-                          onChange={(e) => setEdit({ ...edit, zone_id: e.target.value })}
-                          className={editSelectCls}
-                        >
-                          <option className="text-gray-900" value="">No zone</option>
-                          {zones.map((z) => <option key={z.id} value={z.id} className="text-gray-900">{z.name}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] uppercase tracking-wide text-blue-200 mb-1">Lok Sabha</label>
-                        <select
-                          value={edit.lok_sabha_id || ""}
-                          onChange={(e) => setEdit({ ...edit, lok_sabha_id: e.target.value })}
-                          className={editSelectCls}
-                        >
-                          <option className="text-gray-900" value="">No Lok Sabha</option>
-                          {editLokSabhas.map((l) => <option key={l.id} value={l.id} className="text-gray-900">{l.name}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] uppercase tracking-wide text-blue-200 mb-1">District</label>
-                        <select
-                          value={edit.district_id || ""}
-                          onChange={(e) => setEdit({ ...edit, district_id: e.target.value, assembly_id: "", ward_name: "" })}
-                          className={editSelectCls}
-                        >
-                          <option className="text-gray-900" value="">No district</option>
-                          {districts.map((d) => <option key={d.id} value={d.id} className="text-gray-900">{d.name}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] uppercase tracking-wide text-blue-200 mb-1">Assembly</label>
-                        <select
-                          value={edit.assembly_id || ""}
-                          onChange={(e) => setEdit({ ...edit, assembly_id: e.target.value, ward_name: "" })}
-                          data-testid="edit-assembly"
-                          disabled={!edit.district_id}
-                          className={editSelectCls}
-                        >
-                          <option className="text-gray-900" value="">{edit.district_id ? "No assembly" : "Pick district first"}</option>
-                          {editAssemblies.map((a) => <option key={a.id} value={a.id} className="text-gray-900">{a.name}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] uppercase tracking-wide text-blue-200 mb-1">Block</label>
-                        {/* Appears once an Assembly is chosen and lists ONLY that Assembly's Blocks. A block name saved earlier that is
-                            not in the master list stays selectable (marked) so it is never lost by just opening the form. */}
-                        {edit.assembly_id ? (
-                          // "+ Add New Block" / "Edit Block" inside the dropdown (per the user's Block permissions); a saved name
-                          // not in the master list stays selectable so it is never lost by just opening the form.
-                          <BlockSelect valueKind="name" assemblyId={edit.assembly_id} value={edit.ward_name || ""} testId="edit-block"
-                            onChange={(v) => setEdit((e) => ({ ...e, ward_name: v }))} className={`${editSelectCls} [&>option]:text-gray-900`} />
-                        ) : (
-                          <div className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-blue-200 text-sm" data-testid="edit-block-hint">Select an Assembly first</div>
-                        )}
-                      </div>
+                    {/* Zone → District → Assembly → Block: each list holds only the locations under the one above it. */}
+                    <div className="bg-white rounded-lg p-2 text-gray-900" data-testid="edit-location">
+                      <PoliticalLocationFields value={edit} testIdPrefix="edit" blockValueKind="name"
+                        names={{ zone: active?.zone_name, district: active?.district_name, assembly: active?.assembly_name }}
+                        onChange={(patch) => setEdit((e) => ({ ...e, ...patch }))} />
                     </div>
                   </div>
                 </div>

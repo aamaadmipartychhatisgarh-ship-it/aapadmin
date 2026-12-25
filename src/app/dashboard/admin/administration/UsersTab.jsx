@@ -112,7 +112,9 @@ export default function UsersTab({ session }) {
 
   useEffect(() => {
     fetchUsers();
-    fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
+    // include_legacy: older Zones (replaced by the imported hierarchy) still name the Zone a caller sits on, so it can be
+    // shown as "(old)" until an Admin picks one of the new Zones. They are never offered as a new choice.
+    fetch("/api/locations?type=zone&include_legacy=1").then((r) => r.json()).then((d) => setZones(d.locations || []));
     fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
     fetch("/api/locations?type=lok_sabha").then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
   }, []);
@@ -243,7 +245,7 @@ export default function UsersTab({ session }) {
               className="w-full bg-gray-100 border border-gray-200 h-12 rounded-2xl px-4 text-sm font-medium text-gray-900 focus:ring-2 focus:ring-[#164FA3] outline-none appearance-none"
             >
               <option value="">— No zone —</option>
-              {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+              {zones.filter((z) => z.status !== "legacy").map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </select>
             <AssignList label="Lok Sabha" options={lokSabhas} value={lsIds} onChange={setLsIds} testId="new-user-ls" />
             <AssignList label="District" options={districts} value={districtIds} onChange={setDistrictIds} testId="new-user-districts" hint="main" />
@@ -343,8 +345,11 @@ export default function UsersTab({ session }) {
                         className="bg-white/10 text-white text-xs rounded px-2 py-1 border border-white/20"
                       >
                         <option className="text-gray-900" value="">—</option>
-                        {zones.map((z) => <option key={z.id} value={z.id} className="text-gray-900">{z.name}</option>)}
+                        {zones.filter((z) => z.status !== "legacy" || String(z.id) === String(u.scope_zone_id)).map((z) => <option key={z.id} value={z.id} className="text-gray-900">{z.name}{z.status === "legacy" ? " (old — pick a new Zone)" : ""}</option>)}
                       </select>
+                      {zones.some((z) => z.status === "legacy" && String(z.id) === String(u.scope_zone_id)) && (
+                        <div className="text-[10px] text-amber-300 mt-1" data-testid={`user-old-zone-${u.id}`}>Old Zone — re-assign</div>
+                      )}
                     </td>
                     <td className="py-4 text-xs text-blue-50 max-w-[160px]" data-testid={`user-ls-${u.id}`}>{listText(u.lok_sabha_names)}</td>
                     <td className="py-4 text-xs text-blue-50 max-w-[200px]" data-testid={`user-districts-${u.id}`}>{listText(u.district_names)}</td>
@@ -458,7 +463,7 @@ function EditUserModal({ user, zones, districts, lokSabhas, onClose, onSaved }) 
           <label className="text-xs text-gray-500">Zone</label>
           <select className={inp + " appearance-none"} value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
             <option value="">— No zone —</option>
-            {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+            {zones.filter((z) => z.status !== "legacy" || String(z.id) === String(user.scope_zone_id)).map((z) => <option key={z.id} value={z.id}>{z.name}{z.status === "legacy" ? " (old — pick a new Zone)" : ""}</option>)}
           </select>
         </div>
         <AssignList label="Lok Sabha" options={lokSabhas} value={lsIds} onChange={setLsIds} testId="edit-user-ls" />

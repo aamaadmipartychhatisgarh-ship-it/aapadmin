@@ -7,6 +7,7 @@ import { query } from "@/lib/db";
 import { ensureLocationSortOrder, locationOrderSql, nextLokSabhaSortOrder } from "@/lib/locationOrder";
 import { ensureAssemblyCategoryColumn } from "@/lib/assemblyCategory";
 import { ensureBlockColumns } from "@/lib/politicalLocation";
+import { ensureHierarchySchema, districtsOfZone, liveSql, duplicateLocation, PARENT_OF, TYPE_LABEL } from "@/lib/politicalHierarchy";
 
 export async function GET(req) {
   try {
@@ -25,18 +26,25 @@ export async function GET(req) {
     const assembliesOfLokSabha = searchParams.get("assemblies_of_lok_sabha");
 
     // Every assembly under a Zone (zone → lok_sabha → district → assembly).
+    await ensureHierarchySchema();
+    // Every assembly under a Zone — zone → district → assembly (and the older zone → lok_sabha → district → assembly).
     const assembliesOfZone = searchParams.get("assemblies_of_zone");
     if (assembliesOfZone) {
       const rows = await query(
         `SELECT a.id, a.type, a.name, a.parent_id
            FROM locations a
            JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-           JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-          WHERE a.type = 'assembly' AND ls.parent_id = ?
+           LEFT JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
+          WHERE a.type = 'assembly' AND (d.parent_id = ? OR ls.parent_id = ?) AND ${liveSql("a")}
           ORDER BY a.name ASC`,
-        [assembliesOfZone]
+        [assembliesOfZone, assembliesOfZone]
       );
       return Response.json({ locations: rows }, { status: 200 });
+    }
+    // Districts of a Zone (dependent dropdown): only that Zone's districts.
+    const zoneOfDistricts = searchParams.get("zone_id");
+    if (type === "district" && zoneOfDistricts) {
+      return Response.json({ locations: await districtsOfZone(Number(zoneOfDistricts), { includeLegacy: !!searchParams.get("include_legacy") }) }, { status: 200 });
     }
 
     if (assembliesOfLokSabha) {
@@ -51,7 +59,7 @@ export async function GET(req) {
       return Response.json({ locations: rows }, { status: 200 });
     }
 
-    let sql = `SELECT id, type, name, parent_id, sort_order${hasCategory ? ", reservation_category" : ""} FROM locations WHERE 1=1`;
+    let sql = `SELECT id, type, name, parent_id, sort_order, COALESCE(status,'active') AS status${hasCategory ? ", reservation_category" : ""} FROM locations WHERE 1=1`;
     const params = [];
 
     if (type) {
@@ -63,13 +71,14 @@ export async function GET(req) {
       sql += " AND parent_id = ?";
       params.push(parentId);
     }
-    // A Block removed in Master Data (status 'removed') is hidden from every dropdown; contacts keep it.
-    if (type === "ward" || parentId) {
-      await ensureBlockColumns();
-      sql += " AND COALESCE(status,'active') <> 'removed'";
-    }
-
     const allRows = searchParams.get("all");
+    // A Block removed in Master Data (status 'removed') and the older Zone / Lok Sabha / District rows replaced by the
+    // Zone → District → Assembly → Block hierarchy (status 'legacy') are hidden from every dropdown; records keep them.
+    // ?all=1 (name look-ups, Master Data search) and ?include_legacy=1 still return them, with their status.
+    if (!allRows && !searchParams.get("include_legacy")) {
+      await ensureBlockColumns();
+      sql += ` AND ${liveSql()}`;
+    }
 
     // Default behavior for legacy callers: if no type, no parent_id, and not asked for all → return roots.
     if (!type && !parentId && !allRows) {
@@ -95,11 +104,23 @@ export async function POST(req) {
       return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    const { type, name, parent_id } = await req.json();
+    const { type, name: rawName, parent_id } = await req.json();
+    const name = String(rawName || "").replace(/\s+/g, " ").trim();
 
     if (!type || !name) {
       return Response.json({ message: "Type and name are required" }, { status: 400 });
     }
+    await ensureHierarchySchema();
+    // Parent must be the level directly above: District → Zone, Assembly → District, Block → Assembly.
+    const parentType = PARENT_OF[type];
+    if (parentType) {
+      const [p] = parent_id ? await query("SELECT id, type FROM locations WHERE id = ?", [parent_id]) : [];
+      if (!p || p.type !== parentType) return Response.json({ message: `A ${TYPE_LABEL[type]} must be added under a ${TYPE_LABEL[parentType]}.` }, { status: 400 });
+    } else if (type === "zone" && parent_id) {
+      return Response.json({ message: "A Zone has no parent." }, { status: 400 });
+    }
+    const dup = await duplicateLocation(type, name, parentType ? parent_id : null);
+    if (dup) return Response.json({ message: `${TYPE_LABEL[type] || type} "${dup.name}" already exists${type === "assembly" ? "" : " here"}.`, existing_id: dup.id }, { status: 409 });
 
     await ensureLocationSortOrder();
     // A new Lok Sabha joins the END of the master sequence (never re-sorted

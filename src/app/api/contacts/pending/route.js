@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkLocationSave } from "@/lib/politicalHierarchy";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isCaller, isOversight } from "@/lib/permissions";
@@ -41,6 +42,11 @@ export async function POST(req) {
     const { person_name, phone_number, address, designation_id, zone_id, lok_sabha_id, district_id, assembly_id, ward_id, booth_id, photo_url } = data;
     if (!person_name?.trim() || !phone_number?.trim()) {
       return NextResponse.json({ message: "Name and mobile number are required." }, { status: 400, headers: NO_STORE });
+    }
+    // Zone → District → Assembly → Block must belong together.
+    {
+      const locErr = await checkLocationSave({ zone_id: zone_id || session.user.scope_zone_id || null, district_id, assembly_id, ward_id });
+      if (locErr) return NextResponse.json({ message: locErr }, { status: 400, headers: NO_STORE });
     }
     // Combined Designation + Wing rows (Add Contact): validated against Master Data and turned into the
     // designation set / wing set below; each designation is then saved paired with its Wing.

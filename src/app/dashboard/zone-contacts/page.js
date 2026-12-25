@@ -159,8 +159,9 @@ export default function ZoneContactsPage() {
   useEffect(() => {
     if (!zoneId) { setLokSabhas([]); setDistricts([]); return; }
     Promise.all([
-      fetch(`/api/locations?parent_id=${zoneId}`).then((r) => (r.ok ? r.json() : { locations: [] })),
-      fetch("/api/locations?type=district").then((r) => (r.ok ? r.json() : { locations: [] })),
+      // include_legacy: a caller still on an older Zone keeps that Zone's Lok Sabha / District filters.
+      fetch(`/api/locations?parent_id=${zoneId}&include_legacy=1`).then((r) => (r.ok ? r.json() : { locations: [] })),
+      fetch("/api/locations?type=district&include_legacy=1").then((r) => (r.ok ? r.json() : { locations: [] })),
       fetch("/api/locations?type=assembly").then((r) => (r.ok ? r.json() : { locations: [] })),
     ]).then(([under, all, asm]) => {
       const ls = (under.locations || []).filter((l) => l.type === "lok_sabha");
@@ -361,10 +362,11 @@ export default function ZoneContactsPage() {
             <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search name or mobile…" aria-label="Search"
               className="w-full h-10 pl-9 pr-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
           </label>
-          <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-lok-sabha">
+          {/* Zone → District → Assembly. The Lok Sabha filter shows only for a Zone that still has Lok Sabhas (older data). */}
+          {lokSabhas.length > 0 && (<div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-lok-sabha">
             <FilterMultiSelect label="Lok Sabhas" items={lokSabhas.map((l) => ({ id: l.id, name: l.name }))} selected={lokSabhaIds} searchable
               onChange={(v) => { setLokSabhaIds(v); setDistrictIds([]); setAssemblyIds([]); }} />
-          </div>
+          </div>)}
           <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-district">
             <FilterMultiSelect label="Districts" items={districtOptions.map((l) => ({ id: l.id, name: l.name }))} selected={districtIds} searchable
               onChange={(v) => { setDistrictIds(v); setAssemblyIds([]); }} />

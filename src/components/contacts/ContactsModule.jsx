@@ -1,6 +1,7 @@
 "use client";
 
 import BlockSelect from "@/components/BlockSelect";
+import PoliticalLocationFields from "@/components/PoliticalLocationFields";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { Users, Upload, Plus, Search, Loader2, CheckCircle2, Trash2, ClipboardList, UserCheck, UserPlus, UserMinus, MapPin, Download, X, FileSpreadsheet, FileText, AlertTriangle, Camera, Network, Printer, Link2, Copy, Share2, Shuffle } from "lucide-react";
 import { shareGenerated, offerFile, responseToFile } from "@/components/pdfShare/fileShare";
@@ -531,13 +532,14 @@ export default function ContactsModule({ session, mode }) {
       if (territory.level !== "zone" && territory.level !== "multi" && territory.level !== "district") return;
       if (territory.level === "district") return; // district is the fixed anchor, no cascade needed
     }
-    const url = lokSabhaId ? `/api/locations?parent_id=${lokSabhaId}` : "/api/locations?type=district";
+    // Zone → District: a picked Zone offers only its Districts (a Lok Sabha, where older data still has one, narrows further).
+    const url = lokSabhaId ? `/api/locations?parent_id=${lokSabhaId}` : zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district";
     // Several assigned districts (multi): only those districts are offered.
     const own = territory?.level === "multi" ? new Set((territory.districts || []).map((x) => String(x.id))) : null;
     fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))))));
     if (!cfg.territoryScoped) setDistrictId("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lokSabhaId, territory]);
+  }, [lokSabhaId, zoneId, territory]);
 
   // Assembly (Vidhan Sabha) options: if a district is picked, narrow to it; otherwise a picked Lok Sabha's, else a picked
   // Zone's assemblies; with NOTHING picked, every assembly — the dropdown always opens (and is searchable), no Zone / Lok Sabha /
@@ -1037,14 +1039,15 @@ export default function ContactsModule({ session, mode }) {
             </>
           )}
         </select>
-        <select value={lokSabhaId} disabled={cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi"} onChange={(e) => setLokSabhaId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
+        {/* Lok Sabha is no longer part of the hierarchy (Zone → District → Assembly → Block); the filter shows only where older data still has Lok Sabhas. */}
+        {(lokSabhas.length > 0 || lokSabhaId || territory?.lok_sabha) && <select value={lokSabhaId} disabled={cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi"} onChange={(e) => setLokSabhaId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
           {!cfg.territoryScoped || !territory || (territory.level === "zone" || territory.level === "multi") ? (
             <>
               <option value="">All Lok Sabhas</option>
               {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </>
           ) : territory?.lok_sabha ? <option value={territory.lok_sabha.id}>{territory.lok_sabha.name}</option> : <option value="">—</option>}
-        </select>
+        </select>}
         <select value={districtId} disabled={cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi"} onChange={(e) => setDistrictId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
           {!cfg.territoryScoped || !territory || (territory.level === "zone" || territory.level === "multi") ? (
             <>
@@ -2050,31 +2053,12 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
         {dwRows ? (
           <DesignationWingRows rows={dwRows} onChange={setDwRows} designations={designations} wingMaster={wingMaster || []} />
         ) : <div className="text-xs text-gray-400">Loading designations…</div>}
-        {/* Location hierarchy — same field set, order and dependent cascade as
-            Add Contact (Zone → Lok Sabha → District → Assembly → Block). Admins
-            edit it freely; each existing value is pre-selected. */}
+        {/* Location hierarchy — Zone → District → Assembly → Block (dependent; a change clears the levels below).
+            Admins edit it freely; each existing value is pre-selected. */}
         {canEditGeo ? (
-          <div className="grid grid-cols-2 gap-2">
-            <select className={inp} value={form.zone_id} onChange={(e) => setForm({ ...form, zone_id: e.target.value, lok_sabha_id: "", district_id: "", assembly_id: "", ward_id: "" })}>
-              <option value="">Zone</option>
-              {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-            </select>
-            <select className={inp} value={form.lok_sabha_id} onChange={(e) => setForm({ ...form, lok_sabha_id: e.target.value, district_id: "", assembly_id: "", ward_id: "" })}>
-              <option value="">Lok Sabha</option>
-              {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
-            <select className={inp} value={form.district_id} onChange={(e) => setForm({ ...form, district_id: e.target.value, assembly_id: "", ward_id: "" })}>
-              <option value="">District</option>
-              {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-            <select className={inp} value={form.assembly_id} disabled={!form.district_id} onChange={(e) => setForm({ ...form, assembly_id: e.target.value, ward_id: "" })}>
-              <option value="">{form.district_id ? "Assembly" : "Pick district"}</option>
-              {assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-            <BlockSelect className={inp} assemblyId={form.assembly_id} value={form.ward_id} testId="cm-edit-block"
-              currentName={String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : ""}
-              onChange={(v) => setForm((f) => ({ ...f, ward_id: v }))} />
-          </div>
+          <PoliticalLocationFields value={form} testIdPrefix="cm-edit" selectClass={inp}
+            names={{ zone: contact.zone_name, district: contact.district_name, assembly: contact.assembly_name, block: String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : "" }}
+            onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         ) : (
           // Supervisor: geography is fixed to their territory and not editable
           // here (server-enforced), so the contact's current Zone / Lok Sabha /
@@ -2249,33 +2233,11 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
         <textarea rows={2} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Remarks / Notes" aria-label="Remarks / Notes" data-testid="add-remarks" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} />
         {/* Designation + Wing — one combined row per combination; "Add Designation" adds another row below. */}
         <DesignationWingRows rows={form.designation_rows} onChange={(rows) => setForm({ ...form, designation_rows: rows })} designations={designations} wingMaster={wingMaster} />
-        {/* Location hierarchy: Zone → Lok Sabha → District → Assembly → Block.
-            Admin picks freely; a supervisor's territory-fixed levels are shown
-            locked and only the levels below their anchor are selectable. */}
+        {/* Location hierarchy: Zone → District → Assembly → Block (dependent; a change clears the levels below).
+            Admin picks freely; a supervisor's territory-fixed levels are shown locked and only the levels below their
+            anchor are selectable. */}
         {adminGeo ? (
-          <div className="grid grid-cols-2 gap-2">
-            {/* Zone is independent of Lok Sabha now (it no longer narrows the Lok
-                Sabha list), so changing it does not clear the Lok Sabha / downstream
-                selection — Lok Sabha drives District → Assembly → Block. */}
-            <select className={sel} value={form.zone_id} onChange={(e) => setForm({ ...form, zone_id: e.target.value })}>
-              <option value="">Zone</option>
-              {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-            </select>
-            <select className={sel} value={form.lok_sabha_id} onChange={(e) => setForm({ ...form, lok_sabha_id: e.target.value, district_id: "", assembly_id: "", ward_id: "" })}>
-              <option value="">Lok Sabha</option>
-              {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
-            <select className={sel} value={form.district_id} onChange={(e) => setForm({ ...form, district_id: e.target.value, assembly_id: "", ward_id: "" })}>
-              <option value="">District</option>
-              {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-            <select className={sel} value={form.assembly_id} disabled={!form.district_id} onChange={(e) => setForm({ ...form, assembly_id: e.target.value, ward_id: "" })}>
-              <option value="">{form.district_id ? "Assembly" : "Pick district"}</option>
-              {assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-            <BlockSelect className={sel} assemblyId={form.assembly_id} value={form.ward_id} testId="cm-add-block"
-              onChange={(v) => setForm((f) => ({ ...f, ward_id: v }))} />
-          </div>
+          <PoliticalLocationFields value={form} testIdPrefix="cm-add" selectClass={sel} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         ) : (
           <div className="space-y-2">
             {/* Supervisor: upper geography comes from their territory. */}
