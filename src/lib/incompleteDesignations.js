@@ -5,7 +5,7 @@ import { scopeFilterSync } from "@/lib/permissions";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
 import { ensureContactDesignationsSchema, effectiveWingSql } from "@/lib/contactDesignations";
 import { listWings } from "@/lib/wingDesignations";
-import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
+import { ensureDesignationLevelColumn, ensureDesignationLevelMap } from "@/lib/designationLevels";
 import { wingsMapFor } from "@/lib/designationWings";
 import { ensureContactWingsSchema } from "@/lib/contactWings";
 import { fixedLevelDesignations } from "@/lib/vacancyDesignationList";
@@ -50,11 +50,15 @@ import { prabhariByAssembly } from "@/lib/assemblyPrabhari";
 
 // Lok Sabha-level designations are RETIRED (lib/designationRetired): there is no Lok Sabha level tab, and no retired designation
 // is a column, option, holder or count at any level (a contact that still holds one keeps it — it is just not listed here).
-export const LEVELS = ["state", "zone", "district", "assembly", "block"];
+// Hierarchy order State → Zone → District → Assembly → Block → Member. MEMBER = designations of level 'member' (Booth
+// Worker …); a Member's location is its Block (contacts.ward_id), so the Member level lists one row per Block × member post.
+export const LEVELS = ["state", "zone", "district", "assembly", "block", "member"];
 export const LEVEL_LABEL = {
   state: "State", zone: "Zone", lok_sabha: "Lok Sabha",
-  district: "District", assembly: "Assembly", block: "Block",
+  district: "District", assembly: "Assembly", block: "Block", member: "Member",
 };
+// Levels whose locations are Blocks (grouped District → Assembly → Block, with the Assembly's Vidhan Sabha Prabhari).
+const BLOCK_LIKE = new Set(["block", "member"]);
 
 // The contact's location id at a given level: its own column, or derived up the
 // district hierarchy for zone / lok_sabha.
@@ -64,9 +68,10 @@ const LEVEL_ID_EXPR = {
   district: "c.district_id",
   assembly: "c.assembly_id",
   block: "c.ward_id",
+  member: "c.ward_id",
 };
-// The location master `type` for each level (block = ward).
-const LOC_TYPE = { zone: "zone", lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "ward" };
+// The location master `type` for each level (block = ward; a Member sits in its Block).
+const LOC_TYPE = { zone: "zone", lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "ward", member: "ward" };
 const MAX_PEOPLE = 300000; // safety ceiling only; a truncated holder list would make filled posts look vacant, so callers fail closed above it
 const MAX_LOCS = 5000;
 
@@ -122,6 +127,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
 
   await ensureContactDesignationsSchema();
   await ensureDesignationLevelColumn(query);
+  await ensureDesignationLevelMap(query); // one-time name → level mapping (never throws)
 
   const scope = scopeFilterSync(session.user, "c");
   const notWrong = (await notWrongNumberClause("c")) + (await notPendingClause("c"));
@@ -211,7 +217,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   const ancOf = new Map();
   if (locIndex) {
     for (const l of allLocations) {
-      const a = ancestryOf(locIndex, level, l.id);
+      const a = ancestryOf(locIndex, BLOCK_LIKE.has(level) ? "block" : level, l.id);
       a.lok_sabha_sort = a.lok_sabha_id != null ? (locIndex.get(a.lok_sabha_id)?.sort_order ?? null) : null;
       // Excel sequence of the political hierarchy (District / Assembly / Block sort_order).
       a.district_sort = a.district_id != null ? (locIndex.get(a.district_id)?.sort_order ?? null) : null;
@@ -231,14 +237,14 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     });
   }
   // Block level: each Block's Assembly and that Assembly's Vidhan Sabha Prabhari, fetched automatically (no manual entry).
-  const prabhariByAsm = level === "block" ? await prabhariByAssembly().catch(() => new Map()) : new Map();
+  const prabhariByAsm = BLOCK_LIKE.has(level) ? await prabhariByAssembly().catch(() => new Map()) : new Map();
   const locations = locationId != null ? allLocations.filter((l) => l.id === locationId) : allLocations;
 
   // District each location belongs to (display colour grouping only): a district is
   // its own; an assembly's parent is its district; a block (ward) sits under an
   // assembly. State / Zone / Lok Sabha rows span districts, so they have none.
   const districtOf = new Map(); // location id -> { id, name } | null
-  if (level === "district" || level === "assembly" || level === "block") {
+  if (level === "district" || level === "assembly" || BLOCK_LIKE.has(level)) {
     const hier = await query("SELECT id, name, type, parent_id FROM locations WHERE type IN ('district','assembly','ward')");
     const byId = new Map(hier.map((x) => [x.id, x]));
     const resolve = (x) => {
@@ -379,7 +385,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     const all = await query("SELECT id, type, parent_id FROM locations");
     const byId = new Map(all.map((x) => [x.id, x]));
     const isType = (id, t) => id != null && byId.get(Number(id))?.type === t;
-    const anchorTypes = { lok_sabha: [], district: ["lok_sabha"], assembly: ["district", "lok_sabha"], block: ["assembly", "district", "lok_sabha"], zone: [] }[level] || [];
+    const anchorTypes = { lok_sabha: [], district: ["lok_sabha"], assembly: ["district", "lok_sabha"], block: ["assembly", "district", "lok_sabha"], member: ["assembly", "district", "lok_sabha"], zone: [] }[level] || [];
     for (const u of unmapped) {
       u.anchor = null;
       for (const t of anchorTypes) {
@@ -409,7 +415,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
       district_sort: a.district_sort, assembly_sort: a.assembly_sort,
       assembly_id: a.assembly_id, assembly_name: a.assembly_name, block_id: a.block_id, block_name: a.block_name,
     };
-    if (level === "block" && a.assembly_id != null) {
+    if (BLOCK_LIKE.has(level) && a.assembly_id != null) {
       const pr = prabhariByAsm.get(Number(a.assembly_id));
       out.assembly_prabhari = pr ? { name: pr.name, phone: pr.phone || null, photo_url: pr.photo_url || null } : null;
     }

@@ -6,7 +6,7 @@ import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
-import { ensureDesignationLevelColumn, isValidDesignationLevel } from "@/lib/designationLevels";
+import { ensureDesignationLevelColumn, isOfferedDesignationLevel as isValidDesignationLevel } from "@/lib/designationLevels";
 import { ensureDesignationWingsSchema, wingsMapFor, setDesignationWings } from "@/lib/designationWings";
 import { ensureWingSchema } from "@/lib/wingDesignations";
 import { logMasterDataChange } from "@/lib/audit";

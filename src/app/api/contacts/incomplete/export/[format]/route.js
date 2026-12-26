@@ -40,7 +40,8 @@ export async function GET(req, { params }) {
       status: searchParams.get("status"),
     });
 
-    const levelLabel = LEVEL_LABEL[level] || level;
+    // A Member's location is its Block: the Member level's location column is "Member (Block) Location".
+    const levelLabel = level === "member" ? "Member (Block)" : (LEVEL_LABEL[level] || level);
     const stamp = new Date().toISOString().slice(0, 10);
     const statusLabel = data.status === "filled" ? "Filled" : data.status === "blank" ? "Blank" : "All";
     const rows = data.rows.map((r) => ({

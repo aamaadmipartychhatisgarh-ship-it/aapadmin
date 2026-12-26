@@ -22,6 +22,7 @@ import { contactSourceLabel } from "@/lib/sourceLabel";
 import WingMultiSelect from "@/components/WingMultiSelect";
 import DesignationWingRows from "@/components/contacts/DesignationWingRows";
 import { deriveRows, normalizeRows, parseDesignationPairs } from "@/lib/designationRows";
+import { maxLevelForDesignationIds, locationNeededHint } from "@/lib/designationLevels";
 import { wingShortLabel } from "@/lib/wingLabel";
 import ColumnPicker, { exportColumnsParam, hasNoColumns, NO_COLUMNS_MESSAGE } from "@/components/ColumnPicker";
 import { CONTACT_EXPORT_COLUMNS } from "@/lib/contactExportColumns";
@@ -139,6 +140,12 @@ export default function ContactsModule({ session, mode }) {
   const [users, setUsers] = useState([]); // callers
   const [zones, setZones] = useState([]);
   const [zoneId, setZoneId] = useState("");
+  // State filter (State → Zone): "" = All States. Picking one offers only its Zones and narrows the list to them.
+  const [states, setStates] = useState([]);
+  const [stateId, setStateId] = useState("");
+  const stateZones = stateId ? zones.filter((z) => String(z.parent_id) === String(stateId)) : zones;
+  // state_id is sent only while no Zone is picked (a Zone already fixes the State).
+  const stateParam = stateId && !zoneId ? stateId : "";
   const [districts, setDistricts] = useState([]);
   const [designations, setDesignations] = useState([]);
   const [designationIds, setDesignationIds] = useState([]);
@@ -277,11 +284,11 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Reload the page of results whenever a filter or the page number changes.
-  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, districtId, assemblyIds, designationIds, designationQueryIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, hasBusF, sortKey, sortDir]);
+  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, stateParam, zoneId, districtId, assemblyIds, designationIds, designationQueryIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, hasBusF, sortKey, sortDir]);
   // Any filter change (not a page change) jumps back to page 1 and drops any
   // bulk selection — a selection made under one filter view shouldn't silently
   // carry over and get acted on under a different one.
-  useEffect(() => { setPage(1); setSelectedIds(new Set()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter, zoneId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, search, hasAddressF, hasPhotoF, hasBusF, addedMode, addedOn, addedFrom, addedTo]);
+  useEffect(() => { setPage(1); setSelectedIds(new Set()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter, stateParam, zoneId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, search, hasAddressF, hasPhotoF, hasBusF, addedMode, addedOn, addedFrom, addedTo]);
   // A SORT change re-orders the whole set, so jump to page 1 — but KEEP the
   // selection (it's tracked by id and stays valid regardless of order/page).
   useEffect(() => { setPage(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [sortKey, sortDir]);
@@ -297,6 +304,7 @@ export default function ContactsModule({ session, mode }) {
     // has no locked zone, so the dropdown must offer every zone — same list the
     // Super Admin Contacts page uses (reuses the identical /api/locations loader).
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
+    fetch("/api/locations?type=state").then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => setStates(d.locations || [])).catch(() => {});
     fetch("/api/designations").then((r) => r.json()).then((d) => setDesignations(d.designations || []));
     fetch("/api/wings").then((r) => (r.ok ? r.json() : { wings: [] })).then((d) => setWingOptions((d.wings || []).map((w) => ({ value: w.name, label: wingShortLabel(w.name, Number(w.is_main) === 1) })))).catch(() => {});
     fetch(cfg.teamsUrl).then((r) => r.json()).then((d) => setTeams(d.teams || [])).catch(() => {});
@@ -304,10 +312,11 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Assignment Summary counts — independent of the active status pill.
-  useEffect(() => { if (!scopeLoading) loadCounts({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, zoneId, districtId, assemblyIds, designationIds, designationQueryIds, assignedTo]);
+  useEffect(() => { if (!scopeLoading) loadCounts({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, stateParam, zoneId, districtId, assemblyIds, designationIds, designationQueryIds, assignedTo]);
   const lastCountsKey = useRef({ key: "", at: 0 });
   async function loadCounts({ dedupe = false } = {}) {
     const base = new URLSearchParams();
+    if (stateParam) base.set("state_id", stateParam);
     if (zoneId) base.set("zone_id", zoneId);
     if (districtId) base.set("district_id", districtId);
     if (assemblyIds.length) base.set("assembly_ids", assemblyIds.join(","));
@@ -424,6 +433,7 @@ export default function ContactsModule({ session, mode }) {
             status: filter,
             // Send EVERY active list filter so distribution acts on exactly the
             // same people the filtered list shows.
+            state_id: stateParam || undefined,
             zone_id: zoneId || undefined,
             district_id: districtId || undefined,
             assembly_ids: assemblyIds.length ? assemblyIds.join(",") : undefined,
@@ -484,6 +494,7 @@ export default function ContactsModule({ session, mode }) {
           ...(hasSelection ? { contact_ids: [...selectedIds] } : {
             assigned_to: assignedTo.length ? assignedTo.join(",") : undefined,
             status: filter,
+            state_id: stateParam || undefined,
             zone_id: zoneId || undefined,
             district_id: districtId || undefined,
             assembly_ids: assemblyIds.length ? assemblyIds.join(",") : undefined,
@@ -556,7 +567,7 @@ export default function ContactsModule({ session, mode }) {
   const addedRangeInvalid = addedMode === "range" && !!addedFrom && !!addedTo && addedFrom > addedTo;
   const addedActive = addedMode === "single" ? !!addedOn : !!(addedFrom || addedTo);
   // Any search / filter applied → a dot on the Search icon (the panel itself may be closed).
-  const filtersApplied = !!(search.trim() || zoneId || districtId || assemblyIds.length || designationIds.length
+  const filtersApplied = !!(search.trim() || stateParam || zoneId || districtId || assemblyIds.length || designationIds.length
     || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || !!hasAddressF || !!hasPhotoF || !!hasBusF || (filter && filter !== "all"));
   const clearAdded = () => { setAddedOn(""); setAddedFrom(""); setAddedTo(""); };
   const fmtDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -567,6 +578,7 @@ export default function ContactsModule({ session, mode }) {
     else if (filter === "wrong") params.set("wrong", "1");
     else if (filter !== "all") params.set("status", filter);
     if (search) params.set("search", search);
+    if (stateParam) params.set("state_id", stateParam);
     if (zoneId) params.set("zone_id", zoneId);
     if (districtId) params.set("district_id", districtId);
     if (assemblyIds.length) params.set("assembly_ids", assemblyIds.join(","));
@@ -1019,13 +1031,21 @@ export default function ContactsModule({ session, mode }) {
             <Icon size={key === "bus" ? 20 : 14} /> {label}
           </label>
         ))}
-        <select value={zoneId} disabled={cfg.territoryScoped && !!territory?.zone} onChange={(e) => setZoneId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
+        {/* State → Zone → District → Assembly. A State offers only its Zones; changing it clears the Zone (and below). */}
+        <select value={cfg.territoryScoped && territory?.zone ? String(zones.find((z) => String(z.id) === String(territory.zone.id))?.parent_id || "") : stateId}
+          disabled={cfg.territoryScoped && !!territory?.zone} data-testid="contacts-f-state" aria-label="State"
+          onChange={(e) => { setStateId(e.target.value); if (zoneId && !zones.some((z) => String(z.id) === String(zoneId) && String(z.parent_id) === e.target.value)) setZoneId(""); }}
+          className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
+          <option value="">All states</option>
+          {states.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+        </select>
+        <select value={zoneId} disabled={cfg.territoryScoped && !!territory?.zone} onChange={(e) => setZoneId(e.target.value)} data-testid="contacts-f-zone" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
           {cfg.territoryScoped && territory?.zone ? (
             <option value={territory.zone.id}>{territory.zone.name}</option>
           ) : (
             <>
               <option value="">All zones</option>
-              {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+              {stateZones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </>
           )}
         </select>
@@ -2019,9 +2039,20 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
         {/* Location hierarchy — Zone → District → Assembly → Block (dependent; a change clears the levels below).
             Admins edit it freely; each existing value is pre-selected. */}
         {canEditGeo ? (
-          <PoliticalLocationFields value={form} testIdPrefix="cm-edit" selectClass={inp}
-            names={{ zone: contact.zone_name, district: contact.district_name, assembly: contact.assembly_name, block: String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : "" }}
-            onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
+          // The selected designations' deepest level decides which location fields are asked for (State → none,
+          // Zone → Zone, … Block / Member → Block); a hidden field that holds a saved value stays visible and is never cleared.
+          (() => {
+            const maxLevel = maxLevelForDesignationIds((dwRows || []).map((r) => r.designation_id), designations);
+            const hint = locationNeededHint(maxLevel);
+            return (
+              <div className="space-y-1">
+                <PoliticalLocationFields value={form} testIdPrefix="cm-edit" selectClass={inp} maxLevel={maxLevel}
+                  names={{ zone: contact.zone_name, district: contact.district_name, assembly: contact.assembly_name, block: String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : "" }}
+                  onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
+                {hint && <p className="text-[11px] text-gray-500" data-testid="cm-edit-location-needed">{hint}</p>}
+              </div>
+            );
+          })()
         ) : (
           // Supervisor: geography is fixed to their territory and not editable
           // here (server-enforced), so the contact's current Zone / District /
@@ -2182,7 +2213,17 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
             Admin picks freely; a supervisor's territory-fixed levels are shown locked and only the levels below their
             anchor are selectable. */}
         {adminGeo ? (
-          <PoliticalLocationFields value={form} testIdPrefix="cm-add" selectClass={sel} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
+          // Location fields asked for = the deepest level of the selected designations (see the Edit form).
+          (() => {
+            const maxLevel = maxLevelForDesignationIds((form.designation_rows || []).map((r) => r.designation_id), designations);
+            const hint = locationNeededHint(maxLevel);
+            return (
+              <div className="space-y-1">
+                <PoliticalLocationFields value={form} testIdPrefix="cm-add" selectClass={sel} maxLevel={maxLevel} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
+                {hint && <p className="text-[11px] text-gray-500" data-testid="cm-add-location-needed">{hint}</p>}
+              </div>
+            );
+          })()
         ) : (
           <div className="space-y-2">
             {/* Supervisor: upper geography comes from their territory. */}

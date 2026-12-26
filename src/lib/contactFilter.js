@@ -26,10 +26,15 @@ const ids = (v) => {
 //   District  → own District;   Assembly → own Assembly.   District and Assembly accept one id or a list (any of them).
 // Lok Sabha is no longer a political location: a `lok_sabha_id` argument is accepted (older callers / saved filters)
 // but ignored.
-function geoParts(alias, { zone_id, district_id, assembly_ids }) {
+// State → the contact's Zone belongs to that State (State → Zone → District → Assembly → Block).
+function geoParts(alias, { state_id, zone_id, district_id, assembly_ids }) {
   const a = alias ? `${alias}.` : "";
   const parts = [];
   const params = [];
+  if (state_id && !zone_id) {
+    parts.push(`${effectiveZoneSql(alias || "c")} IN (SELECT sz.id FROM locations sz WHERE sz.type = 'zone' AND sz.parent_id = ?)`);
+    params.push(state_id);
+  }
   if (zone_id) {
     parts.push(`${effectiveZoneSql(alias || "c")} = ?`);
     params.push(zone_id);
@@ -55,8 +60,8 @@ function workerDesignationPart(designation_ids) {
 
 // Build the person-aware WHERE fragment for contacts (alias c). Returns an
 // " AND (…)" string + params, and whether a workers join is required.
-export function buildContactPersonFilter({ zone_id, district_id, assembly_ids, designation_ids, wings } = {}) {
-  const geo = { zone_id, district_id, assembly_ids };
+export function buildContactPersonFilter({ state_id, zone_id, district_id, assembly_ids, designation_ids, wings } = {}) {
+  const geo = { state_id, zone_id, district_id, assembly_ids };
   const wingList = Array.isArray(wings) ? wings.filter(Boolean) : [];
 
   // Designation / Wing search, matched against the contact's OWN assignment rows (contact_designations), each of

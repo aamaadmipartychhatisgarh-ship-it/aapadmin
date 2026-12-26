@@ -10,6 +10,7 @@ export const CONTACT_EXPORT_COLUMNS = [
   { key: "designation", label: "Designation" },
   { key: "wing", label: "Wing" },
   { key: "designation_wing", label: "Designation with Wing" },
+  { key: "state", label: "State" },
   { key: "zone", label: "Zone" },
   { key: "district", label: "District" },
   { key: "assembly", label: "Assembly" },

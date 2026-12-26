@@ -1,5 +1,5 @@
 import { query } from "@/lib/db";
-import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
+import { ensureDesignationLevelColumn, ensureDesignationLevelMap } from "@/lib/designationLevels";
 import { OTHER_WINGS, otherWingOf, owAllowed, owRoleOfBase, OW_ROLES } from "@/lib/otherWingStructure";
 import { wingsMapFor } from "@/lib/designationWings";
 
@@ -123,6 +123,10 @@ export async function ensureWingSchema() {
     try { await seedWings(); } catch (e) { console.error("[wing] seedWings:", e?.message || e); }
     try { await seedMainStateDesignations(); } catch (e) { console.error("[wing] seedMainState:", e?.message || e); }
     try { await seedZoneStateDesignations(); } catch (e) { console.error("[wing] seedZoneState:", e?.message || e); }
+    // One-time (designation_level_map_v1): designations saved without a level get the level their NAME states
+    // (State → Zone → District → Assembly → Block → Member); undecidable ones stay NULL and are reported
+    // (GET /api/designations/level-review). Runs after the Zone posts are seeded at State level. Never throws.
+    await ensureDesignationLevelMap(query);
     ensured = true;
     lastEnsureFailAt = 0;
     // ensured is set BEFORE this so the syncWing calls below (which call

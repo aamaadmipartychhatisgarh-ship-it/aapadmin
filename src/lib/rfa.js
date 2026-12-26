@@ -139,7 +139,7 @@ export async function rfaListFilters(sp, alias = "c") {
   if (s0 != null) { where.push("r.submitted_at >= FROM_UNIXTIME(?)"); params.push(Math.min(Math.max(s0, 0), TS_MAX)); applied.push(["Start Date", sd]); }
   if (e0 != null) { where.push("r.submitted_at < FROM_UNIXTIME(?)"); params.push(Math.min(Math.max(e0 + 86400, 1), TS_MAX)); applied.push(["End Date", ed]); }
   const ids = {};
-  for (const [k, alt] of [["zone_id"], ["district_id"], ["assembly_id"], ["block_id", "ward_id"], ["designation_id"]]) {
+  for (const [k, alt] of [["state_id"], ["zone_id"], ["district_id"], ["assembly_id"], ["block_id", "ward_id"], ["designation_id"]]) {
     const raw = get(k) || (alt ? get(alt) : "");
     if (!raw) continue;
     const n = Number(raw);
@@ -147,6 +147,7 @@ export async function rfaListFilters(sp, alias = "c") {
     ids[k] = n;
   }
   const locName = async (id) => (await query("SELECT name FROM locations WHERE id = ?", [id]))[0]?.name || `#${id}`;
+  if (ids.state_id && !ids.zone_id) { where.push(`${effectiveZoneSql(alias)} IN (SELECT sz.id FROM locations sz WHERE sz.type = 'zone' AND sz.parent_id = ?)`); params.push(ids.state_id); applied.push(["State", await locName(ids.state_id)]); }
   if (ids.zone_id) { where.push(`${effectiveZoneSql(alias)} = ?`); params.push(ids.zone_id); applied.push(["Zone", await locName(ids.zone_id)]); }
   if (ids.district_id) { where.push(`${alias}.district_id = ?`); params.push(ids.district_id); applied.push(["District", await locName(ids.district_id)]); }
   if (ids.assembly_id) { where.push(`${alias}.assembly_id = ?`); params.push(ids.assembly_id); applied.push(["Assembly", await locName(ids.assembly_id)]); }

@@ -9,6 +9,7 @@ import ProfilePhoto from "@/components/ProfilePhoto";
 import DesignationMultiSelect, { parseDesignationIdList } from "@/components/contacts/DesignationMultiSelect";
 import DesignationWingRows from "@/components/contacts/DesignationWingRows";
 import { deriveRows, normalizeRows, parseDesignationPairs } from "@/lib/designationRows";
+import { maxLevelForDesignationIds, locationNeededHint } from "@/lib/designationLevels";
 import { wingShortLabel } from "@/lib/wingLabel";
 import QualificationField from "@/components/contacts/QualificationField";
 import { qualificationLabel } from "@/lib/qualificationOptions";
@@ -378,9 +379,20 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
         {canEditGeo && (
           // Zone → District → Assembly → Block — each list shows only the locations under the one above it.
           <div className="col-span-2">
-            <PoliticalLocationFields value={form} testIdPrefix="pd" selectClass={inp}
-              names={{ zone: contact?.zone_name, district: contact?.district_name, assembly: contact?.assembly_name, block: String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : "" }}
-              onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
+            {/* The selected designations' deepest level decides which location fields are asked for (a field holding a
+                saved value stays visible and is never cleared). */}
+            {(() => {
+              const maxLevel = maxLevelForDesignationIds((dwRows || []).map((r) => r.designation_id), designations);
+              const hint = locationNeededHint(maxLevel);
+              return (
+                <>
+                  <PoliticalLocationFields value={form} testIdPrefix="pd" selectClass={inp} maxLevel={maxLevel}
+                    names={{ zone: contact?.zone_name, district: contact?.district_name, assembly: contact?.assembly_name, block: String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : "" }}
+                    onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
+                  {hint && <p className="mt-1 text-[11px] text-gray-500" data-testid="pd-location-needed">{hint}</p>}
+                </>
+              );
+            })()}
           </div>
         )}
         {/* Supervisor: geography is fixed to their territory (server-enforced —

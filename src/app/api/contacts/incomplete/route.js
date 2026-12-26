@@ -8,7 +8,7 @@ import { fetchIncompleteDesignation, normalizeLevel, resolvePageWingFilter } fro
 export const dynamic = "force-dynamic";
 
 // CONTACTS → INCOMPLETE DESIGNATION (Level & Designation-wise assignment).
-// Params: level (state|zone|district|assembly|block — Lok Sabha level retired → 400), optional
+// Params: level (state|zone|district|assembly|block|member — Lok Sabha level retired → 400), optional
 // designation_id, location_id, and status (all|filled|blank). Everything is
 // computed live from the Designation Master + location hierarchy + assignments
 // via the shared data layer — the very same function the PDF/Excel export uses,

@@ -51,6 +51,8 @@ export default function ZoneContactsPage() {
   const [search, setSearch] = useState("");
   // District / Assembly / Status — checkbox dropdowns like the Admin Contact List (several can be ticked).
   const [districtIds, setDistrictIds] = useState([]);
+  // State of the caller's Zone(s) — shown first (State → Zone → District → Assembly), fixed like the Zone itself.
+  const [stateRows, setStateRows] = useState({ states: [], zones: [] });
   const [assemblyIds, setAssemblyIds] = useState([]);
   // Designation filter: the SAME list as the Contacts page — Level-wise then Rank-wise, each post once (its Wing copies /
   // spelling variants merged into one entry that covers all their ids). designationIds = the picked entries.
@@ -153,6 +155,19 @@ export default function ZoneContactsPage() {
     fetch("/api/designations").then((r) => (r.ok ? r.json() : { designations: [] })).then((d) => setDesignations(d.designations || [])).catch(() => {});
     fetch("/api/wings", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { wings: [] })).then((d) => setWingList(d.wings || [])).catch(() => {});
   }, [allowed]);
+  useEffect(() => {
+    if (!allowed) return;
+    Promise.all([
+      fetch("/api/locations?type=state").then((r) => (r.ok ? r.json() : { locations: [] })),
+      fetch("/api/locations?type=zone&include_legacy=1").then((r) => (r.ok ? r.json() : { locations: [] })),
+    ]).then(([st, zs]) => setStateRows({ states: st.locations || [], zones: zs.locations || [] })).catch(() => {});
+  }, [allowed]);
+  const myStates = (() => {
+    const mine = new Set(zoneKey ? zoneKey.split(",") : []);
+    const ids = new Set(stateRows.zones.filter((z) => mine.has(String(z.id))).map((z) => String(z.parent_id)));
+    const list = stateRows.states.filter((st) => ids.has(String(st.id)));
+    return list.length ? list : (zoneKey && stateRows.states.length === 1 ? stateRows.states : []);
+  })();
   useEffect(() => {
     if (!zoneKey) { setDistricts([]); return; }
     Promise.all([
@@ -351,13 +366,17 @@ export default function ZoneContactsPage() {
       )}
 
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3">
           <label className="relative lg:col-span-2">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search name or mobile…" aria-label="Search"
               className="w-full h-10 pl-9 pr-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
           </label>
-          {/* Zone (the caller's own) → District → Assembly. */}
+          {/* State → Zone (the caller's own, both fixed) → District → Assembly. */}
+          <select disabled value={myStates[0]?.id || ""} aria-label="State" data-testid="zc-state"
+            className="h-10 w-full px-3 rounded-lg border border-gray-200 text-sm bg-gray-50 text-gray-600">
+            {myStates.length ? myStates.map((st) => <option key={st.id} value={st.id}>{st.name}</option>) : <option value="">State —</option>}
+          </select>
           <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-district">
             <FilterMultiSelect label="Districts" items={districtOptions.map((l) => ({ id: l.id, name: l.name }))} selected={districtIds} searchable
               onChange={(v) => { setDistrictIds(v); setAssemblyIds([]); }} />

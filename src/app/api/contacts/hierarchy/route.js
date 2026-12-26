@@ -7,7 +7,7 @@ import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { notWrongNumberClause, notNotInterestedClause, notPendingClause } from "@/lib/contactExtras";
 import { ensureContactDesignationsSchema, DESIGNATION_NAMES_SQL } from "@/lib/contactDesignations";
-import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
+import { ensureDesignationLevelColumn, ensureDesignationLevelMap } from "@/lib/designationLevels";
 import { zoneNameSql, effectiveZoneSql } from "@/lib/assignmentRules";
 import { districtLokSabhaSql, liveSql } from "@/lib/politicalHierarchy";
 import { ensureLocationSortOrder, locationOrderSql } from "@/lib/locationOrder";
@@ -16,7 +16,8 @@ export const dynamic = "force-dynamic";
 
 // PROMPT 6 — designation-wise people grouped by a chosen geographic level, from
 // the LIVE contacts + designation-master data (no hardcoding). Params:
-//   level        = state | zone | lok_sabha | district | assembly | block
+//   level        = state | zone | district | assembly | block | member   (lok_sabha → 400, retired)
+// member = designations of level 'member'; a Member's location is its Block, so the groups are Blocks.
 // `level` is the DESIGNATION (party organisation) level of designations.level. Lok Sabha stays here as a party level
 // (Lok Sabha President / Prabhari …) even though it is no longer a political location: its groups are the former Lok
 // Sabha areas (legacy location rows), and a contact's Lok Sabha is its stored one, else its District's former one.
@@ -30,6 +31,7 @@ const LEVEL_EXPR = {
   district: "ld.name",
   assembly: "la.name",
   block: "lw.name",
+  member: "lw.name",
 };
 // Each contact's location ID at a given level (contact's own column, or derived
 // from its District for zone / the party Lok Sabha level).
@@ -39,9 +41,10 @@ const LEVEL_ID_EXPR = {
   district: "c.district_id",
   assembly: "c.assembly_id",
   block: "c.ward_id",
+  member: "c.ward_id",
 };
-// The location master `type` for each level (block = ward).
-const LOC_TYPE = { zone: "zone", lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "ward" };
+// The location master `type` for each level (block = ward; a Member sits in its Block).
+const LOC_TYPE = { zone: "zone", lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "ward", member: "ward" };
 const MAX_PEOPLE = 8000; // safety cap for one view
 const SHOW_ALL_EMPTY_MAX = 60; // list every location (even empty) up to this many
 
@@ -53,6 +56,7 @@ export async function GET(req) {
     }
     await ensureContactDesignationsSchema();
     await ensureDesignationLevelColumn(query); // PROMPT 14 — designations.level
+    await ensureDesignationLevelMap(query);    // one-time name → level mapping of unlevelled designations (never throws)
 
     const { searchParams } = new URL(req.url);
     const level = String(searchParams.get("level") || "district").toLowerCase();

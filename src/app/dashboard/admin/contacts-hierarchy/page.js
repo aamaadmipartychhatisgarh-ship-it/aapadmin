@@ -13,6 +13,8 @@ const LEVELS = [
   { key: "district", label: "District" },
   { key: "assembly", label: "Assembly" },
   { key: "block", label: "Block" },
+  // Member-level designations (Booth Worker …), grouped by the member's Block.
+  { key: "member", label: "Member" },
 ];
 
 export default function Page() {
@@ -50,7 +52,8 @@ function Body() {
   const groups = data?.groups || [];
   const stateDesignations = data?.designations || [];
   const total = data?.total || 0;
-  const levelLabel = LEVELS.find((l) => l.key === level)?.label || level;
+  // The groups of the Member level are Blocks (a Member's location is its Block).
+  const levelLabel = level === "member" ? "Block" : (LEVELS.find((l) => l.key === level)?.label || level);
 
   const inp = "h-10 px-3 rounded-lg border border-gray-200 bg-white text-sm text-gray-900 outline-none focus:border-[#164FA3] focus:ring-1 focus:ring-[#164FA3]";
 

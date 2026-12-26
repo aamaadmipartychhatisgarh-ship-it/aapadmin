@@ -23,6 +23,8 @@ const LEVELS = [
   { key: "district", label: "District" },
   { key: "assembly", label: "Assembly" },
   { key: "block", label: "Block" },
+  // Member = designations of level 'member' (Booth Worker …); a Member's location is its Block, so it is shown per Block.
+  { key: "member", label: "Member" },
 ];
 
 const inp = "h-10 px-3 rounded-lg border border-gray-200 bg-white text-sm text-gray-900 outline-none focus:border-[#164FA3] focus:ring-1 focus:ring-[#164FA3]";
@@ -32,6 +34,8 @@ const PERSONS_PAGE_SIZE = 50;
 export default function IncompleteDesignationView() {
   const [editId, setEditId] = useState(null);   // contact whose Edit form is open
   const [level, setLevel] = useState("state");
+  // The location level of the rows: a Member's location is its Block, so the Member level groups / filters like Block.
+  const geo = level === "member" ? "block" : level;
   const [designationId, setDesignationId] = useState("");
   // Wing filter by Wing-master id. null = the DEFAULT view (not touched yet): the request carries no Wing and the server applies
   // the Main Wing — so the very first load is already State + Main, never an unfiltered list. [] = All Wings (wing_ids=all).
@@ -106,6 +110,15 @@ export default function IncompleteDesignationView() {
     return () => { alive = false; };
   }, []);
 
+  // Designation level review (admins / Master Data users only — anyone else gets 401 and sees nothing): the designations the
+  // one-time mapping gave a level by name, and those still without a level (they appear at no level until one is set).
+  const [levelReview, setLevelReview] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/designations/level-review", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (alive && d) setLevelReview(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
   const rows = data.rows || [];
   // WHATSAPP (Block level): tick vacant posts, then the WhatsApp button on their Assembly heading sends the list to that
   // Assembly's Vidhan Sabha Prabhari. Key = "<block id>:<designation id>".
@@ -117,7 +130,7 @@ export default function IncompleteDesignationView() {
   const presetFor = (r) => ({
     district_id: r.district_id ?? null,
     assembly_id: r.assembly_id ?? null,
-    ward_id: level === "block" ? r.location_id : null,
+    ward_id: geo === "block" ? r.location_id : null,
     designation_id: r.designation_id,
     wing: r.designation_wing || "",
   });
@@ -127,7 +140,7 @@ export default function IncompleteDesignationView() {
   // under it — computed from the same rows the table shows, so a heading always matches the rows beneath it.
   const headStats = new Map();
   for (const r of rows) {
-    for (const h of groupHeads(level, r)) {
+    for (const h of groupHeads(geo, r)) {
       if (!headStats.has(h.key)) headStats.set(h.key, { asm: new Set(), loc: new Set(), members: 0, vacant: 0 });
       const st = headStats.get(h.key);
       if (r.assembly_id != null) st.asm.add(String(r.assembly_id));
@@ -137,7 +150,7 @@ export default function IncompleteDesignationView() {
     }
   }
   const asmRows = new Map();   // assembly id → its rows (Block level)
-  if (level === "block") for (const r of rows) { const k = String(r.assembly_id ?? "x"); if (!asmRows.has(k)) asmRows.set(k, []); asmRows.get(k).push(r); }
+  if (geo === "block") for (const r of rows) { const k = String(r.assembly_id ?? "x"); if (!asmRows.has(k)) asmRows.set(k, []); asmRows.get(k).push(r); }
   const toggleRow = (r) => setWaSel((s0) => { const s1 = new Set(s0); const k = rowKey(r); if (s1.has(k)) s1.delete(k); else s1.add(k); return s1; });
   const toggleAssembly = (asmId, on) => setWaSel((s0) => {
     const s1 = new Set(s0);
@@ -147,7 +160,7 @@ export default function IncompleteDesignationView() {
   const persons = data.persons || [];
   const memberStats = new Map();   // members view: heading → number of members under it
   if (data.head_counts) for (const [k, n] of Object.entries(data.head_counts)) memberStats.set(k, n);   // all pages (server)
-  else for (const p of persons) for (const h of memberHeads(level, p)) memberStats.set(h.key, (memberStats.get(h.key) || 0) + 1);
+  else for (const p of persons) for (const h of memberHeads(geo, p)) memberStats.set(h.key, (memberStats.get(h.key) || 0) + 1);
   // District colour band: a subtle pastel background + darker left edge, one colour per
   // district (stable by district id). Rows with no district stay plain white.
   // Legend of the districts present in what is currently shown (only when more than one).
@@ -165,6 +178,7 @@ export default function IncompleteDesignationView() {
   const allLocations = data.all_locations || [];
   const counts = data.counts || { total: 0, filled: 0, blank: 0, assigned_persons: 0, assigned_unique: 0 };
   const levelLabel = LEVELS.find((l) => l.key === level)?.label || level;
+  const locLabel = level === "member" ? "Block" : levelLabel;   // the location column / filter of the level
   const isState = level === "state";
   const personsView = view === "persons";
 
@@ -224,10 +238,10 @@ export default function IncompleteDesignationView() {
         </div>
         {!isState && (
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">{levelLabel}</label>
+            <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">{locLabel}</label>
             <select className={inp} value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-              <option value="">All {levelLabel.toLowerCase()}s</option>
-              {groupedLocationOptions(level, allLocations).map((g, gi) => g.label
+              <option value="">All {locLabel.toLowerCase()}s</option>
+              {groupedLocationOptions(geo, allLocations).map((g, gi) => g.label
                 ? <optgroup key={`${gi}-${g.label}`} label={g.label}>{g.items.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</optgroup>
                 : g.items.map((l) => <option key={l.id} value={l.id}>{l.name}</option>))}
             </select>
@@ -262,6 +276,27 @@ export default function IncompleteDesignationView() {
       </div>
 
       {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-2.5 text-sm">{error}</div>}
+      {levelReview && ((levelReview.unmapped || []).length > 0 || (levelReview.mapped || []).length > 0) && (
+        <details className="bg-amber-50/60 border border-amber-200 rounded-xl px-4 py-2.5 text-sm" data-testid="idv-level-review">
+          <summary className="cursor-pointer text-amber-900 font-semibold">
+            Designation levels: {(levelReview.mapped || []).length} mapped by name · {(levelReview.unmapped || []).length} without a level
+          </summary>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2 text-[13px]">
+            <div data-testid="idv-level-review-mapped">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">Mapped (one-time, by name)</div>
+              {(levelReview.mapped || []).length ? (levelReview.mapped || []).map((m) => (
+                <div key={m.id}>{m.name} → <strong>{m.new_level_label || m.new_level}</strong></div>
+              )) : <div className="text-gray-400">None</div>}
+            </div>
+            <div data-testid="idv-level-review-unmapped">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">Without a level (not shown at any level)</div>
+              {(levelReview.unmapped || []).length ? (levelReview.unmapped || []).map((m) => (
+                <div key={m.id}>{m.name} <span className="text-gray-500">— {m.reason}</span></div>
+              )) : <div className="text-gray-400">None</div>}
+            </div>
+          </div>
+        </details>
+      )}
       {addMsg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-2.5 text-sm" data-testid="idv-add-msg">{addMsg}</div>}
       {/* Click a worker → their Edit Contact form, filled from the saved record; saving updates that contact and the list. */}
       {editId && (
@@ -276,7 +311,7 @@ export default function IncompleteDesignationView() {
       )}
 
       {/* A Block is chosen: its Assembly and that Assembly's Vidhan Sabha Prabhari are fetched automatically (no manual entry). */}
-      {level === "block" && locationId && (() => {
+      {geo === "block" && locationId && (() => {
         const b = allLocations.find((l) => String(l.id) === String(locationId));
         const pr = rows.find((r) => String(r.location_id) === String(locationId))?.assembly_prabhari;
         if (!b) return null;
@@ -310,7 +345,7 @@ export default function IncompleteDesignationView() {
                 <tr>
                   <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Assigned Person</th>
                   <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Designation</th>
-                  <th className="px-4 py-2.5 font-semibold whitespace-nowrap">{isState ? "Level" : levelLabel}</th>
+                  <th className="px-4 py-2.5 font-semibold whitespace-nowrap">{isState ? "Level" : locLabel}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -320,7 +355,7 @@ export default function IncompleteDesignationView() {
                   <tr><td colSpan={3} className="px-4 py-10 text-center text-gray-400">No assigned persons match the current filters.</td></tr>
                 ) : persons.map((p, i) => (
                   <Fragment key={`${p.contact_id}:${p.designation_id}:${p.location_id}:${i}`}>
-                  {headRowsFor(persons, i, (x) => memberHeads(level, x)).map((h) => <HeadRow key={h.key} h={h} colSpan={3} testId="idv-member-head" memberCount={memberStats.get(h.key)} />)}
+                  {headRowsFor(persons, i, (x) => memberHeads(geo, x)).map((h) => <HeadRow key={h.key} h={h} colSpan={3} testId="idv-member-head" memberCount={memberStats.get(h.key)} />)}
                   <tr style={bandStyle(p.district_id)} className="hover:brightness-95">
                     <td className="px-4 py-2.5">
                       <span className="inline-flex items-center gap-2">
@@ -374,7 +409,7 @@ export default function IncompleteDesignationView() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-left text-gray-500">
                 <tr>
-                  <th className="px-4 py-2.5 font-semibold whitespace-nowrap">{isState ? "Level" : levelLabel}</th>
+                  <th className="px-4 py-2.5 font-semibold whitespace-nowrap">{isState ? "Level" : locLabel}</th>
                   <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Designation</th>
                   <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Assigned Person</th>
                   <th className="px-4 py-2.5 font-semibold whitespace-nowrap text-right">Status</th>
@@ -385,15 +420,15 @@ export default function IncompleteDesignationView() {
                   <tr><td colSpan={4} className="px-4 py-10 text-center text-gray-400">No records match the current filters.</td></tr>
                 ) : rows.map((r, i) => (
                   <Fragment key={`${r.location_id}:${r.designation_id}`}>
-                  {headRowsFor(rows, i, (x) => groupHeads(level, x)).map((h) => (
-                    <HeadRow key={h.key} h={h} colSpan={4} testId="idv-group-head" level={level} stats={h.showPrabhari ? null : headStats.get(h.key)}
+                  {headRowsFor(rows, i, (x) => groupHeads(geo, x)).map((h) => (
+                    <HeadRow key={h.key} h={h} colSpan={4} testId="idv-group-head" level={geo} stats={h.showPrabhari ? null : headStats.get(h.key)}
                       wa={h.showPrabhari ? { rows: asmRows.get(String(r.assembly_id ?? "x")) || [], selected: waSel, rowKey, assemblyName: r.assembly_name, onToggleAll: (on) => toggleAssembly(r.assembly_id, on) } : null} />
                   ))}
                   <tr style={bandStyle(r.district_id)} className="hover:brightness-95">
                     <td className="px-4 py-2.5">
                       <span className="inline-flex items-center gap-1.5 font-medium text-gray-900">
                         {/* Block level: tick vacant posts to send to the Vidhan Sabha Prabhari on WhatsApp. */}
-                        {level === "block" && (
+                        {geo === "block" && (
                           <input type="checkbox" data-testid="idv-wa-row" disabled={r.filled} checked={!r.filled && waSel.has(rowKey(r))} onChange={() => toggleRow(r)}
                             title={r.filled ? "Already filled" : "Include this vacant post in the WhatsApp message"} className="accent-[#25D366] w-4 h-4 mr-1 disabled:opacity-30" />
                         )}

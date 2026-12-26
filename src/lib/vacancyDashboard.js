@@ -389,7 +389,7 @@ export async function buildVacancyDataset(session, filters = {}) {
   //    shown as a vacant position: holders with a missing/invalid location at
   //    their level, master designations with no valid level (no positions can be
   //    derived for them), and positions whose location chain is broken.
-  const validLevels = ["state", "zone", ...TEAM_LEVELS];
+  const validLevels = ["state", "zone", ...TEAM_LEVELS, "member"];
   const hasEnabled = (await query("SHOW COLUMNS FROM designations LIKE 'enabled'")).length > 0;
   const noLevel = await query(
     `SELECT id, name, level FROM designations

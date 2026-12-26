@@ -22,15 +22,20 @@ export async function PUT(req, { params }) {
     const [cur] = await query("SELECT id, type, name, parent_id FROM locations WHERE id = ?", [id]);
     if (!cur) return Response.json({ message: "Not found" }, { status: 404 });
     if ("name" in d) d.name = String(d.name || "").replace(/\s+/g, " ").trim();
-    // Keep the hierarchy valid: a District sits under a Zone, an Assembly under a District, a Block under an Assembly.
+    // Keep the hierarchy valid: a Zone sits under a State, a District under a Zone, an Assembly under a District, a
+    // Block under an Assembly; a State has no parent and nothing but a Zone sits directly under a State.
     const parentType = PARENT_OF[cur.type];
+    if ("parent_id" in d && cur.type === "state" && d.parent_id) return Response.json({ message: "A State has no parent." }, { status: 400 });
     if ("parent_id" in d && parentType) {
       const [p] = d.parent_id ? await query("SELECT id, type FROM locations WHERE id = ?", [d.parent_id]) : [];
       if (!p || p.type !== parentType) return Response.json({ message: `A ${TYPE_LABEL[cur.type]} must be under a ${TYPE_LABEL[parentType]}.` }, { status: 400 });
+    } else if ("parent_id" in d && d.parent_id) {
+      const [p] = await query("SELECT id, type FROM locations WHERE id = ?", [d.parent_id]);
+      if (p?.type === "state") return Response.json({ message: "Only a Zone can sit under a State." }, { status: 400 });
     }
-    if (("name" in d || "parent_id" in d) && ["zone", "district", "assembly", "ward"].includes(cur.type)) {
+    if (("name" in d || "parent_id" in d) && ["state", "zone", "district", "assembly", "ward"].includes(cur.type)) {
       const dup = await duplicateLocation(cur.type, "name" in d ? d.name : cur.name, "parent_id" in d ? d.parent_id : cur.parent_id, cur.id);
-      if (dup) return Response.json({ message: `${TYPE_LABEL[cur.type]} "${dup.name}" already exists${cur.type === "assembly" ? "" : " there"}.` }, { status: 409 });
+      if (dup) return Response.json({ message: `${TYPE_LABEL[cur.type]} "${dup.name}" already exists${["assembly", "zone", "state"].includes(cur.type) ? "" : " there"}.` }, { status: 409 });
     }
     const sets = [], vals = [];
     if ("name" in d) {

@@ -17,7 +17,8 @@ import { qualificationLabel as qualOnly } from "@/lib/qualificationOptions";
 import { CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
 import { PdfHeader, loadPdfHeaderPhoto, PDF_HEADER_HEIGHT } from "@/lib/pdf/commonHeader";
 import { ensureFonts, FONT_FAMILY, cleanPdfText } from "@/lib/pdf/generatePdf";
-import { zoneNameSql } from "@/lib/assignmentRules";
+import { zoneNameSql, effectiveZoneSql } from "@/lib/assignmentRules";
+import { zoneStateNameSql, liveStates } from "@/lib/politicalHierarchy";
 
 // Shared Excel export for the Contacts module (admin + supervisor). Both list
 // routes build the SAME WHERE clause + params they use for the on-screen table;
@@ -52,6 +53,7 @@ export async function fetchContactExportRows(where, params, orderBy) {
             w.photo_url AS worker_photo_url,
             u.username AS assigned_caller_name,
             COALESCE(${DESIGNATION_NAMES_SQL}, NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
+            ${zoneStateNameSql(effectiveZoneSql("c"))} AS state_name,
             ${zoneNameSql("c")} AS zone_name,
             la.name AS assembly_name,
             ld.name AS district_name,
@@ -74,6 +76,13 @@ export async function fetchContactExportRows(where, params, orderBy) {
        ORDER BY ${order}`,
     params
   );
+  // State column: the State of the contact's Zone; a contact with some location but no Zone-with-a-State (e.g. only an
+  // older District) gets the only live State (all of this data is one State's); no location at all → blank.
+  const states = await liveStates().catch(() => []);
+  const onlyState = states.length === 1 ? states[0].name : "";
+  if (onlyState) {
+    for (const r of rows) if (!r.state_name && (r.zone_id || r.district_id || r.assembly_id || r.ward_id)) r.state_name = onlyState;
+  }
   // Designation–Wing pairs in a SEPARATE query (an export never fails because of them).
   return attachDesignationWingLists(rows);
 }
@@ -133,7 +142,8 @@ const COLUMNS = [
   { key: "wing", header: "Wing", width: 22, get: (c) => wingCell(c) },
   // Every Designation–Wing pair the contact holds: "Vidhansabha Prabhari — Main Organisation; Lok Sabha Adhyaksh — Mahila Wing".
   { key: "designation_wing", header: "Designation with Wing", width: 40, get: (c) => designationWingCell(c) },
-  // Political location in the hierarchy order Zone → District → Assembly → Block (no Lok Sabha).
+  // Political location in the hierarchy order State → Zone → District → Assembly → Block (no Lok Sabha).
+  { key: "state", header: "State", width: 15, get: (c) => c.state_name || "" },
   { key: "zone", header: "Zone", width: 15, get: (c) => c.zone_name || "" },
   { key: "district", header: "District", width: 16, get: (c) => c.district_name || "" },
   { key: "assembly", header: "Assembly", width: 18, get: (c) => c.assembly_name || "" },

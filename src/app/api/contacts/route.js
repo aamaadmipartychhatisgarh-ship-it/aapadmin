@@ -94,6 +94,7 @@ export async function GET(req) {
     // approval / 10+ switched-off excluded).
     const wrong = callerZone ? null : searchParams.get("wrong");
     const zone_id = searchParams.get("zone_id");
+    const state_id = Number(searchParams.get("state_id")) || null;
     const district_id = searchParams.get("district_id");
     // assembly_id / designation_id accept a single value OR a comma-separated
     // list (assembly_ids / designation_ids) so several can be picked at once.
@@ -137,7 +138,7 @@ export async function GET(req) {
     // Zone / District / Assembly / Designation — filter by the PERSON
     // (their linked worker) via the shared helper, so the same selection returns
     // the same people as the Add Workers page and the Distribution panel.
-    const person = buildContactPersonFilter({ zone_id, district_id, assembly_ids, designation_ids, wings });
+    const person = buildContactPersonFilter({ state_id, zone_id, district_id, assembly_ids, designation_ids, wings });
     where += person.where;
     params.push(...person.params);
     // Caller filter: one id or a comma list = ANY of the selected callers (alternatives); ids are validated, and the

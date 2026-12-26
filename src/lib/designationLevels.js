@@ -6,25 +6,195 @@
 // API (contacts/hierarchy) and the location master `type` values, except
 // "block" maps to the location master's `ward` type. Keeping the SAME keys here
 // means a designation's `level` lines up 1:1 with the hierarchy level selector.
+//
+// The hierarchy is State → Zone → District → Assembly → Block → Member (v0.1.724). "member" = the posts held by a party
+// member / worker of a Block (Booth Worker, Karyakarta …): a Member's location is its Block (contacts.ward_id).
+// Lok Sabha is RETIRED (lib/designationRetired): its key stays VALID so old rows keep working, but it is never offered.
 export const DESIGNATION_LEVELS = [
   { key: "state", label: "State" },
   { key: "zone", label: "Zone" },
-  { key: "lok_sabha", label: "Lok Sabha" },
   { key: "district", label: "District" },
   { key: "assembly", label: "Assembly" },
   { key: "block", label: "Block" },
+  { key: "member", label: "Member" },
 ];
+export const RETIRED_DESIGNATION_LEVELS = [{ key: "lok_sabha", label: "Lok Sabha" }];
 
-export const DESIGNATION_LEVEL_KEYS = DESIGNATION_LEVELS.map((l) => l.key);
+// Every key a stored row may carry (the six + the retired one). Pickers use DESIGNATION_LEVELS.
+export const DESIGNATION_LEVEL_KEYS = [...DESIGNATION_LEVELS, ...RETIRED_DESIGNATION_LEVELS].map((l) => l.key);
 
-const LABEL_BY_KEY = new Map(DESIGNATION_LEVELS.map((l) => [l.key, l.label]));
+const LABEL_BY_KEY = new Map([...DESIGNATION_LEVELS, ...RETIRED_DESIGNATION_LEVELS].map((l) => [l.key, l.label]));
 
 export function isValidDesignationLevel(key) {
   return LABEL_BY_KEY.has(key);
 }
 
+// A level that may be newly chosen (never the retired Lok Sabha level).
+export function isOfferedDesignationLevel(key) {
+  return DESIGNATION_LEVELS.some((l) => l.key === key);
+}
+
 export function designationLevelLabel(key) {
   return LABEL_BY_KEY.get(key) || null;
+}
+
+// ---- Designation level → which Political Location fields a contact needs ----------------------------------------
+// The contact location fields (Zone → District → Assembly → Block). State is the single State (no field); a Member's
+// location is its Block. A contact with several designations uses the DEEPEST level; none → null (every field, as before).
+export const LOCATION_FIELD_ORDER = ["zone", "district", "assembly", "block"];
+const LEVEL_DEPTH = { state: 0, zone: 1, district: 2, assembly: 3, block: 4, member: 5 };
+const LEVEL_TO_FIELD = { state: "state", zone: "zone", district: "district", assembly: "assembly", block: "block", member: "block" };
+const FIELD_LABEL = { zone: "Zone", district: "District", assembly: "Assembly", block: "Block" };
+
+// levels: designation level keys (unknown / retired / empty ignored). Returns "state" | "zone" | "district" |
+// "assembly" | "block" | null — the `maxLevel` prop of PoliticalLocationFields.
+export function deepestLocationLevel(levels = []) {
+  let best = null;
+  for (const raw of levels || []) {
+    const k = String(raw || "").trim().toLowerCase();
+    if (!(k in LEVEL_DEPTH)) continue;
+    if (best == null || LEVEL_DEPTH[k] > LEVEL_DEPTH[best]) best = k;
+  }
+  return best == null ? null : LEVEL_TO_FIELD[best];
+}
+
+// The location fields a maxLevel asks for, in order: "district" → ["zone", "district"]; "state" → []; null → all four.
+export function locationFieldsFor(maxLevel) {
+  if (maxLevel == null) return [...LOCATION_FIELD_ORDER];
+  if (maxLevel === "state") return [];
+  const i = LOCATION_FIELD_ORDER.indexOf(maxLevel);
+  return i < 0 ? [...LOCATION_FIELD_ORDER] : LOCATION_FIELD_ORDER.slice(0, i + 1);
+}
+
+// "Location needed: Zone → District" / "Location needed: none (State level)" / null when no designation decides it.
+export function locationNeededHint(maxLevel) {
+  if (maxLevel == null) return null;
+  const f = locationFieldsFor(maxLevel);
+  return f.length ? `Location needed: ${f.map((x) => FIELD_LABEL[x]).join(" → ")}` : "Location needed: none (State level)";
+}
+
+// maxLevel from selected designation ids + the /api/designations list ({ id, level }).
+export function maxLevelForDesignationIds(ids = [], designations = []) {
+  const byId = new Map((designations || []).map((d) => [String(d.id), d.level]));
+  return deepestLocationLevel((ids || []).filter((x) => x != null && x !== "").map((x) => byId.get(String(x))));
+}
+
+// ---- One-time review + mapping of designations saved WITHOUT a (valid) level, by NAME -----------------------------
+// Rules (the leading word of the name): State / Pradesh → state; Zone → state ONLY for the State-level Zone posts already
+// defined (Zone Prabhari / Zone President / Zone Secretary); District / Zila / Jila → district; Assembly / Vidhansabha /
+// Vidhan Sabha → assembly; Block → block; Booth / Member / Karyakarta / Worker / Volunteer → member. Anything else
+// (e.g. "Coordinator", another "Zone …" post) is NOT guessed: it stays NULL and is reported for review.
+const STATE_ZONE_POSTS = new Set(["zone prabhari", "zone president", "zone secretary"]);
+const NAME_LEVEL_RULES = [
+  [/^(state|pradesh)\b/i, "state"],
+  [/^(district|zila|jila)\b/i, "district"],
+  [/^(assembly|vidhan\s*sabha|vidhansabha|vidhansbha)\b/i, "assembly"],
+  [/^block\b/i, "block"],
+  [/^(booth|member|karyakarta|worker|volunteer)\b/i, "member"],
+];
+// { level, reason } — level null when the name does not decide it.
+export function levelFromDesignationName(name) {
+  const base = String(name || "").replace(/,\s*[^,]*\bwing\s*$/i, "").replace(/\s+/g, " ").trim();
+  if (!base) return { level: null, reason: "No name" };
+  if (/^zone\b/i.test(base)) {
+    return STATE_ZONE_POSTS.has(base.toLowerCase())
+      ? { level: "state", reason: "State-level Zone post" }
+      : { level: null, reason: "Zone-named post: State or Zone level must be decided in Master Data" };
+  }
+  if (/^(lok\s*sabha|loksabha)\b/i.test(base)) return { level: null, reason: "Lok Sabha post (retired level) — not mapped" };
+  const hit = NAME_LEVEL_RULES.find(([re]) => re.test(base));
+  return hit ? { level: hit[1], reason: `Name starts with the ${LABEL_BY_KEY.get(hit[1])} level word` } : { level: null, reason: "Name does not say the level" };
+}
+
+export const DESIGNATION_LEVEL_MAP_LEDGER = "designation_level_map_v1";
+const LOG_TABLE = "designation_level_migration_log";
+
+async function ensureLevelLog(query) {
+  await query(`CREATE TABLE IF NOT EXISTS app_migrations (name VARCHAR(128) PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${LOG_TABLE} (
+       id INT AUTO_INCREMENT PRIMARY KEY,
+       migration VARCHAR(128) NOT NULL,
+       designation_id INT NOT NULL,
+       designation_name VARCHAR(255) NULL,
+       old_level VARCHAR(32) NULL,
+       new_level VARCHAR(32) NOT NULL,
+       reason VARCHAR(255) NULL,
+       applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       UNIQUE KEY uq_mig_des (migration, designation_id)
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
+  );
+}
+
+// Rows the mapping looks at: level NULL / empty / not a known key. A row that already has a valid level is never changed.
+async function unlevelledRows(query) {
+  const keys = DESIGNATION_LEVEL_KEYS.map((k) => `'${k}'`).join(",");
+  return query(`SELECT id, name, level FROM designations WHERE level IS NULL OR TRIM(level) = '' OR level NOT IN (${keys}) ORDER BY name, id`);
+}
+
+// Read-only preview: what the mapping WOULD do now.
+export async function previewDesignationLevelMap(query) {
+  const rows = await unlevelledRows(query);
+  const mapped = [], unmapped = [];
+  for (const r of rows) {
+    const { level, reason } = levelFromDesignationName(r.name);
+    (level ? mapped : unmapped).push({ id: r.id, name: r.name, old_level: r.level ?? null, new_level: level, reason });
+  }
+  return { mapped, unmapped };
+}
+
+// The one-time mapping (ledger designation_level_map_v1). Each change is logged (designation_level_migration_log) so it can
+// be reviewed later; only the `level` of an unlevelled row changes — ids, names, assignments and history are untouched.
+// Never throws (a failure is logged and retried on a later call because the ledger is only written on success).
+let mapDone = false;
+export async function ensureDesignationLevelMap(query) {
+  if (mapDone) return;
+  try {
+    await ensureDesignationLevelColumn(query);
+    await ensureLevelLog(query);
+    if ((await query("SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1", [DESIGNATION_LEVEL_MAP_LEDGER])).length) { mapDone = true; return; }
+    const { mapped } = await previewDesignationLevelMap(query);
+    for (const m of mapped) {
+      // Guarded again in SQL: only a row that is still unlevelled is changed.
+      const res = await query(
+        `UPDATE designations SET level = ? WHERE id = ? AND (level IS NULL OR TRIM(level) = '' OR level NOT IN (${DESIGNATION_LEVEL_KEYS.map((k) => `'${k}'`).join(",")}))`,
+        [m.new_level, m.id]
+      );
+      if (res?.affectedRows) {
+        await query(
+          `INSERT IGNORE INTO ${LOG_TABLE} (migration, designation_id, designation_name, old_level, new_level, reason) VALUES (?, ?, ?, ?, ?, ?)`,
+          [DESIGNATION_LEVEL_MAP_LEDGER, m.id, m.name, m.old_level, m.new_level, m.reason]
+        );
+      }
+    }
+    await query("INSERT IGNORE INTO app_migrations (name) VALUES (?)", [DESIGNATION_LEVEL_MAP_LEDGER]);
+    mapDone = true;
+  } catch (e) {
+    console.error("[designationLevels] ensureDesignationLevelMap:", e?.message || e);
+  }
+}
+
+// The review report: { applied, applied_at, mapped: [this migration's changes], unmapped: [rows still without a level] }.
+export async function designationLevelReview(query) {
+  await ensureDesignationLevelColumn(query);
+  await ensureLevelLog(query);
+  const [led] = await query("SELECT applied_at FROM app_migrations WHERE name = ? LIMIT 1", [DESIGNATION_LEVEL_MAP_LEDGER]);
+  const mapped = await query(
+    `SELECT l.designation_id AS id, l.designation_name AS name, l.old_level, l.new_level, l.reason, l.applied_at,
+            d.level AS current_level
+       FROM ${LOG_TABLE} l LEFT JOIN designations d ON d.id = l.designation_id
+      WHERE l.migration = ? ORDER BY l.new_level, l.designation_name`,
+    [DESIGNATION_LEVEL_MAP_LEDGER]
+  );
+  const preview = await previewDesignationLevelMap(query);
+  return {
+    applied: !!led, applied_at: led?.applied_at || null,
+    mapped: mapped.map((m) => ({ ...m, new_level_label: designationLevelLabel(m.new_level) })),
+    // Before the migration has run, what it WOULD map; afterwards always empty (it never runs twice).
+    pending: led ? [] : preview.mapped,
+    unmapped: preview.unmapped,
+    levels: DESIGNATION_LEVELS,
+  };
 }
 
 // Lazily add the nullable `level` column to the designations table (idempotent).
