@@ -1,4 +1,4 @@
-import { isRetiredDesignationName } from "@/lib/designationRetired";
+import { isRetiredDesignation } from "@/lib/designationRetired";
 import { query } from "@/lib/db";
 import { ensureDesignationWingsSchema, wingsMapFor } from "@/lib/designationWings";
 import { ensureWingSchema } from "@/lib/wingDesignations";
@@ -93,8 +93,8 @@ export async function syncContactDesignations(contactId, ids) {
   const kept = new Map((await query(`SELECT designation_id, wing FROM contact_designations WHERE contact_id = ?`, [contactId])).map((r) => [Number(r.designation_id), r.wing]));
   // A retired designation (lib/designationRetired) is never newly assigned; one the contact already holds is kept.
   if (wanted.length) {
-    const names = await query(`SELECT id, name FROM designations WHERE id IN (${wanted.map(() => "?").join(",")})`, wanted).catch(() => []);
-    const retired = new Set(names.filter((d) => isRetiredDesignationName(d.name)).map((d) => Number(d.id)));
+    const names = await query(`SELECT * FROM designations WHERE id IN (${wanted.map(() => "?").join(",")})`, wanted).catch(() => []);
+    const retired = new Set(names.filter((d) => isRetiredDesignation(d)).map((d) => Number(d.id)));
     for (let i = wanted.length - 1; i >= 0; i -= 1) if (retired.has(wanted[i]) && !kept.has(wanted[i])) wanted.splice(i, 1);
   }
   await query(`DELETE FROM contact_designations WHERE contact_id = ?`, [contactId]);

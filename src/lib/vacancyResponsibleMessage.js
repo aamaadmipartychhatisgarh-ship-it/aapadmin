@@ -19,7 +19,8 @@ import { fixedDesignationNames } from "@/lib/vacancyDesignationList";
 // The message text is Hindi (fixed greeting + introduction); each post is "<Designation> – <unit>" with the Designation in ENGLISH, exactly
 // as named in the Designation Master (by designation id) — never translated — and the unit name from the location master.
 
-const LEVEL_ORDER = ["state", "lok_sabha", "district", "assembly", "block"];
+// (No Lok Sabha level: Lok Sabha-level designations are retired — lib/designationRetired.)
+const LEVEL_ORDER = ["state", "district", "assembly", "block"];
 const LEVEL_EN = { state: "State", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly", block: "Block" };
 // A level already named in the designation (English or the Roman-Hindi forms used in the master).
 const HAS_LEVEL = /\b(state|pradesh|lok ?sabha|loksabha|district|zila|jila|assembly|vidhan ?sabha|vidhansabha|vidhansbha|block|mandal|ward|booth)\b/i;
@@ -78,7 +79,7 @@ export async function buildResponsibleMessage(session, contactId) {
   };
   walk(tree, []);
 
-  // Top level first (State → Lok Sabha → District → Assembly → Block), then the tree order.
+  // Top level first (State → District → Assembly → Block), then the tree order.
   found.sort((a, b) => (LEVEL_ORDER.indexOf(a.p.level) - LEVEL_ORDER.indexOf(b.p.level)) || (a.order - b.order));
   // Each designation's approved name, read from the Designation Master by id (the tree's own label as a fallback only).
   const ids = [...new Set(found.map(({ p }) => Number(p.designation_id)).filter((n) => Number.isInteger(n) && n > 0))];

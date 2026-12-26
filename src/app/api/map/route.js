@@ -1,49 +1,38 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { isOversight, normalizeRole, ROLES } from "@/lib/permissions";
+import { isOversight } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
-import { districtWorkerStats } from "@/lib/districtStats";
+import { districtWorkerSummary, districtScope } from "@/lib/districtStats";
 import { workerDistrictReconciliation } from "@/lib/workerCounts";
-import { callsUnion } from "@/lib/allCalls";
+import { liveSql } from "@/lib/politicalHierarchy";
+import { locationOrderSql } from "@/lib/locationOrder";
 
-// District-level map data: strength score + drill-down details per district,
-// grouped by zone. Scoped per role: zone-admins see their zone, etc.
+// District-level map data, grouped by ZONE. Master Data is the source of truth and is read LIVE on every request:
+//   zones     — the live Zones (Excel sequence) that hold in-scope districts (every live Zone for state-wide roles);
+//   districts — exactly the live Districts, each under the Zone that is its parent (districtZoneSql), keyed by ID;
+//   unmapped  — workers / calls still saved on a hidden older (legacy / removed) District, as one figure (never a tile per
+//               hidden District), so the totals stay exact.
+// No hard-coded district or zone lists, no name-based joins. Scoped per role (lib/districtStats districtScope):
+// zone-admins see their zone, district-admins their district, assembly-admins the district of their assembly.
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
     if (!session || !isOversight(session)) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
 
-    const role = normalizeRole(session.user.role);
-    const u = session.user;
-    let districtFilter = "";
-    const dParams = [];
-    if (role === ROLES.ZONE_ADMIN && u.scope_zone_id) {
-      districtFilter = `AND lz.id = ?`;
-      dParams.push(u.scope_zone_id);
-    } else if (role === ROLES.DISTRICT_ADMIN && u.home_district_id) {
-      districtFilter = `AND ld.id = ?`;
-      dParams.push(u.home_district_id);
-    } else if (role === ROLES.ASSEMBLY_ADMIN && u.scope_assembly_id) {
-      districtFilter = `AND ld.id = (SELECT parent_id FROM locations WHERE id = ?)`;
-      dParams.push(u.scope_assembly_id);
-    }
+    // Worker count, required target and Strength % per district all come from the ONE shared district-stats service —
+    // the SAME numbers the Workers-by-District tree map, Strength and Area Ranking use, so every module agrees.
+    const scoped = !!districtScope(session).where;
+    const { districts: stats, unmapped } = await districtWorkerSummary(session);
+    const ids = stats.map((s) => s.id);
 
-    // Every worker/contact figure comes from live, correctly-mapped sources
-    // keyed by district_id — the legacy `workers` table (Worker Management was
-    // removed) is intentionally NOT used here, so the Map, the Workers-by-
-    // District treemap, Strength and Area Ranking all agree.
+    // Per-district extras, all keyed by district ID. Completion % counts completed Regular contacts + completed
+    // Unfiltered Contacts of the district.
     const notWrong = (await notWrongNumberClause("ct")) + (await notPendingClause("ct"));
-    // Calls = Regular + Unfiltered (lib/allCalls); completion % likewise counts
-    // completed Regular contacts + completed Unfiltered Contacts of the district.
-    const src = await callsUnion({ where: " AND c.district_id IS NOT NULL" });
-    const [rows, stats] = await Promise.all([
-      query(
-      `SELECT ld.id, ld.name,
-              lz.name AS zone_name,
+    const extras = ids.length ? await query(
+      `SELECT ld.id,
               (SELECT COUNT(*) FROM teams t WHERE t.location_id = ld.id) AS team_count,
-              COALESCE(cc.n, 0) AS call_count,
               (SELECT COUNT(*) FROM users u WHERE u.role='caller' AND u.home_district_id = ld.id) AS caller_count,
               ROUND(COALESCE(
                 ((SELECT COALESCE(SUM(ct.is_completed), 0) FROM contacts ct WHERE ct.district_id = ld.id${notWrong})
@@ -51,45 +40,58 @@ export async function GET() {
                 / NULLIF((SELECT COUNT(*) FROM contacts ct WHERE ct.district_id = ld.id${notWrong})
                  + (SELECT COUNT(*) FROM unfiltered_contacts uf WHERE uf.district_id = ld.id), 0) * 100, 0)) AS call_completion_pct
          FROM locations ld
-         LEFT JOIN (SELECT c.district_id, COUNT(*) AS n FROM ${src.sql} c GROUP BY c.district_id) cc ON cc.district_id = ld.id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id
-         LEFT JOIN locations lz ON lz.id = lls.parent_id
-        WHERE ld.type = 'district' ${districtFilter}
-        ORDER BY lz.name, ld.name`,
-        [...src.params, ...dParams]
-      ),
-      districtWorkerStats(session),
-    ]);
+        WHERE ld.id IN (${ids.map(() => "?").join(",")})`,
+      ids
+    ) : [];
+    const extraById = new Map(extras.map((r) => [r.id, r]));
 
-    // Worker count, required target and Strength % per district all come from the
-    // ONE shared district-stats service — the SAME numbers the Workers-by-
-    // District tree map, Strength and Area Ranking use, so every module agrees.
-    // Districts with no contacts correctly show 0 (and every district appears);
-    // a NULL/invalid district on a contact simply isn't mapped here (no crash).
-    const statById = new Map(stats.map((s) => [s.id, s]));
-    const districts = rows.map((r) => {
-      const s = statById.get(r.id);
-      const workers = s ? s.actualWorkers : 0;
+    const districts = stats.map((s) => {
+      const x = extraById.get(s.id) || {};
       return {
-        ...r,
-        worker_count: workers,
-        // Contacts ARE the workers in this app; surface the SAME single-source
-        // count so the map's "Workers" and "Contacts" figures never disagree.
-        contact_count: workers,
-        required_workers: s ? s.requiredWorkers : 0,
-        strength_pct: s ? s.strengthPercentage : 0,
-        zone_name: r.zone_name || "Unzoned",
+        id: s.id,
+        name: s.district,
+        zone_id: s.zone_id,
+        zone_name: s.zone || null,
+        team_count: Number(x.team_count) || 0,
+        caller_count: Number(x.caller_count) || 0,
+        call_count: s.attemptCalls,
+        call_completion_pct: Number(x.call_completion_pct) || 0,
+        worker_count: s.actualWorkers,
+        // Contacts ARE the workers in this app; surface the SAME single-source count so the map's "Workers" and
+        // "Contacts" figures never disagree.
+        contact_count: s.actualWorkers,
+        required_workers: s.requiredWorkers,
+        strength_pct: s.strengthPercentage,
       };
     });
 
-    // Overall unique worker count vs the district figures: total = in a district + not mapped to one (no district / invalid district).
-    // Only for roles that see every district - a territory-scoped admin never receives state-wide numbers.
+    // Zones in the Master Data (Excel) sequence. State-wide roles get every live Zone (a Zone with no live District
+    // still shows, empty); territory-scoped roles only the Zones of their districts.
+    const zoneIds = [...new Set(districts.map((d) => d.zone_id).filter((z) => z != null))];
+    const zones = scoped
+      ? (zoneIds.length ? await query(
+          `SELECT id, name FROM locations WHERE type = 'zone' AND ${liveSql()} AND id IN (${zoneIds.map(() => "?").join(",")})
+            ORDER BY ${locationOrderSql()}`, zoneIds) : [])
+      : await query(`SELECT id, name FROM locations WHERE type = 'zone' AND ${liveSql()} ORDER BY ${locationOrderSql()}`);
+
+    // Overall unique worker count vs the district figures: total = live districts + hidden older districts + not mapped to
+    // any District (none / invalid). Only for roles that see every district - a territory-scoped admin never receives
+    // state-wide numbers.
     let workers_overall = null;
-    if (!districtFilter) {
+    if (!scoped) {
       const rec = await workerDistrictReconciliation();
-      workers_overall = { ...rec, sum_of_districts: districts.reduce((a, d) => a + (Number(d.worker_count) || 0), 0) };
+      workers_overall = {
+        ...rec,
+        sum_of_districts: districts.reduce((a, d) => a + (Number(d.worker_count) || 0), 0),
+        on_hidden_district: unmapped.actualWorkers,
+      };
     }
-    return NextResponse.json({ districts, workers_overall });
+    return NextResponse.json({
+      zones: zones.map((z) => ({ id: z.id, name: z.name })),
+      districts,
+      unmapped: { label: unmapped.label, worker_count: unmapped.actualWorkers, call_count: unmapped.attemptCalls },
+      workers_overall,
+    });
   } catch (err) {
     console.error("map error:", err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

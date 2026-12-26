@@ -19,7 +19,7 @@ import { AddContactModal, EditContactById } from "@/components/contacts/Contacts
 const LEVELS = [
   { key: "state", label: "State" },
   { key: "zone", label: "Zone" },
-  { key: "lok_sabha", label: "Lok Sabha" },
+  // No Lok Sabha level: Lok Sabha-level designations are retired (lib/designationRetired).
   { key: "district", label: "District" },
   { key: "assembly", label: "Assembly" },
   { key: "block", label: "Block" },

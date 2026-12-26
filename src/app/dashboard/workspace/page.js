@@ -442,15 +442,20 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     setQAssembly((prev) => { const nx = prev.filter((id) => ok.has(String(id))); return nx.length === prev.length ? prev : nx; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDistrict.join(",")]);
-  // District filter follows the caller's Zone (Zone → District): the Zone's own Districts from Master Data.
+  // District filter follows the caller's Zone(s) (Zone → District): the Districts of EVERY assigned Zone (zone_ids, else
+  // the single older zone_id) from Master Data.
+  const queueZoneKey = (queue.zone_ids?.length ? queue.zone_ids : queue.zone_id ? [queue.zone_id] : []).join(",");
   useEffect(() => {
-    const z = queue.zone_id;
-    if (!z) { setZoneDistricts(null); return undefined; }
+    if (!queueZoneKey) { setZoneDistricts(null); return undefined; }
     let alive = true;
-    fetch(`/api/locations?type=district&zone_id=${z}&include_legacy=1`).then((r) => (r.ok ? r.json() : { locations: [] }))
-      .then((d) => { if (alive) setZoneDistricts(d.locations || []); }).catch(() => {});
+    Promise.all(queueZoneKey.split(",").map((z) => fetch(`/api/locations?type=district&zone_id=${z}&include_legacy=1`).then((r) => (r.ok ? r.json() : { locations: [] }))))
+      .then((all) => {
+        const seen = new Set();
+        const ds = all.flatMap((d) => d.locations || []).filter((d) => !seen.has(d.id) && seen.add(d.id));
+        if (alive) setZoneDistricts(ds);
+      }).catch(() => {});
     return () => { alive = false; };
-  }, [queue.zone_id]);
+  }, [queueZoneKey]);
 
   // Hydrate saved filters AFTER mount (not in the useState initializer) so the first
   // client render matches the server HTML. Runs once; marks hydrated so the persist
@@ -944,7 +949,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   // selected/deselected like any other option in the multi-select.
   // The SAME Designation filter as Zone Contact: Level-wise then Rank-wise, each post once (Wing copies merged).
   const designationGroups = groupDesignationsForFilter(designations);
-  const designationOptions = designationGroups.map((g) => ({ id: String(g.id), name: g.name }));
+  // (`group` = the Level heading, as on the Contact Page; Lok Sabha-level designations are retired and never listed.)
+  const designationOptions = designationGroups.map((g) => ({ id: String(g.id), name: g.name, group: g.group }));
 
   // While a call of one type is in progress, the other type is locked so a live
   // call (and its regular-contact lock) is never left behind unseen.
@@ -1002,7 +1008,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
           </div>
           <div className="text-sm text-gray-600 mb-4">
             {queue.territory
-              ? <>{queue.territory.type === "zone" ? "Zone" : "District"}: <span className="font-semibold text-gray-900">{queue.territory.name}</span></>
+              ? <>{queue.territory.type === "zone" ? ((queue.zone_ids?.length || 0) > 1 ? "Zones" : "Zone") : "District"}: <span className="font-semibold text-gray-900">{queue.territory.name}</span></>
               : <span className="text-amber-600">No zone set. Ask an admin.</span>}
           </div>
 

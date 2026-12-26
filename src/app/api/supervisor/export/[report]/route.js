@@ -8,7 +8,7 @@ import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
 import { renderToBuffer } from "@/lib/pdf/render";
 import React from "react";
 import { PdfHeader, PDF_HEADER_HEIGHT } from "@/lib/pdf/commonHeader";
-import { scopeFilterSync, loadUserScope, normalizeRole, ROLES } from "@/lib/permissions";
+import { scopeFilterSync, loadUserScope, normalizeRole, ROLES, zoneIdsOf } from "@/lib/permissions";
 
 // Reports Audit Phase 1 (security fix): every builder below queried ALL
 // users / ALL districts / the WHOLE day's calls with no territory
@@ -39,8 +39,8 @@ function districtScopeWhere(user) {
     if (!user.scope_zone_id) return { where: "AND 1 = 0", params: [] };
     return {
       // districts of the zone (directly under it, or under one of its older Lok Sabhas)
-      where: `AND ${districtZoneSql("l.id")} = ?`,
-      params: [user.scope_zone_id],
+      where: `AND ${districtZoneSql("l.id")} IN (${zoneIdsOf(user).map(() => "?").join(",")})`,
+      params: zoneIdsOf(user),
     };
   }
   if (role === ROLES.DISTRICT_ADMIN || role === ROLES.CALLER || role === ROLES.WORKER) {

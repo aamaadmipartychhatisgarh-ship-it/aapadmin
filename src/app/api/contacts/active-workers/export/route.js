@@ -1,3 +1,4 @@
+import { baseDesignationName } from "@/lib/designationFilterGroups";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions, isSupervisor } from "@/lib/auth";
@@ -56,6 +57,11 @@ async function describeFilters(f) {
   if (f.assembly_id) out.push(`Assembly: ${await name("locations", f.assembly_id)}`);
   if (f.block_id) out.push(`Block: ${await name("locations", f.block_id)}`);
   if (f.designation_id) out.push(`Designation: ${await name("designations", f.designation_id)}`);
+  else if (f.designation_ids?.length) {
+    // The picked Designation entries (Wing copies merged, as in the filter): their base names, once each.
+    const rows = await query(`SELECT name FROM designations WHERE id IN (${f.designation_ids.map(() => "?").join(",")})`, f.designation_ids);
+    out.push(`Designation: ${[...new Set(rows.map((r) => baseDesignationName(r.name)))].join(", ") || f.designation_ids.length}`);
+  }
   if (f.worker_status) out.push(`Worker Status: ${ACTIVE_STATUS_LABEL[f.worker_status]}`);
   if (f.status) out.push(`Caller Status: ${ACTIVE_STATUS_LABEL[f.status]}`);
   if (f.search) out.push(`Search: "${f.search}"`);

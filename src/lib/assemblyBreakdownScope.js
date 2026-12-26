@@ -15,10 +15,11 @@ export async function breakdownScope(session) {
   if (await pageAllowed(session, "analytics", isOversight(session))) return { all: true };
   const access = await callerZoneAccess(session);
   if (!access?.zoneId) return null;
+  const zs = (access.zoneIds?.length ? access.zoneIds : [access.zoneId]).map(Number);
   const rows = await query(
     `SELECT a.id FROM locations a
        JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-      WHERE a.type = 'assembly' AND ${districtZoneSql("d.id")} = ?`, [access.zoneId]);
+      WHERE a.type = 'assembly' AND ${districtZoneSql("d.id")} IN (${zs.map(() => "?").join(",")})`, zs);
   const [z] = await query("SELECT name FROM locations WHERE id = ?", [access.zoneId]);
   return { all: false, ids: new Set(rows.map((r) => Number(r.id))), zoneId: access.zoneId, zoneName: z?.name || null };
 }

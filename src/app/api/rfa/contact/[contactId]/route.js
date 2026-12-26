@@ -27,7 +27,7 @@ export async function GET(_req, { params }) {
     const cid = parseInt(contactId, 10);
     if (!Number.isInteger(cid) || cid <= 0) return NextResponse.json({ message: "Invalid contact." }, { status: 400, headers: NO_STORE });
     await ensureRfaSchema();
-    if (callerZone && !(await contactInZone(cid, callerZone.zoneId))) return NextResponse.json({ message: "Contact not found in your Zone." }, { status: 404, headers: NO_STORE });
+    if (callerZone && !(await contactInZone(cid, (callerZone.zoneIds?.length ? callerZone.zoneIds : callerZone.zoneId)))) return NextResponse.json({ message: "Contact not found in your Zone." }, { status: 404, headers: NO_STORE });
     const scope = callerZone ? { where: "", params: [] } : supervisorScopeFilter(session.user, "c");
     const notPending = await notPendingClause("c");
     const [c] = await query(`SELECT c.id FROM contacts c WHERE c.id = ? ${notPending} ${scope.where}`, [cid, ...scope.params]);

@@ -122,6 +122,27 @@ export function canAccessSocial(session) {
   return isOversight(session) || isSocialMedia(session);
 }
 
+// --- Assigned Zones -----------------------------------------------------------
+// A user may hold ONE OR MORE Zones: users.scope_zone_ids ("4,9", primary first) next to users.scope_zone_id (always the
+// primary). THE rule for reading them, everywhere (server and browser): the list when it contains the current
+// scope_zone_id (primary moved to the front), else just [scope_zone_id] — so a writer that only sets the single column
+// always wins — else []. Accepts a users row or session.user (scope_zone_ids as an array, CSV or JSON text).
+function idList(v) {
+  if (v == null || v === "") return [];
+  let arr = v;
+  if (!Array.isArray(arr)) {
+    const t = String(v).trim();
+    if (t.startsWith("[")) { try { arr = JSON.parse(t); } catch { arr = []; } } else arr = t.split(",");
+  }
+  return [...new Set((Array.isArray(arr) ? arr : []).map((x) => Number(String(x).trim())).filter((n) => Number.isInteger(n) && n > 0))];
+}
+export function zoneIdsOf(user) {
+  const primary = Number(user?.scope_zone_id);
+  if (!Number.isInteger(primary) || primary <= 0) return [];
+  const list = idList(user?.scope_zone_ids);
+  return list.includes(primary) ? [primary, ...list.filter((z) => z !== primary)] : [primary];
+}
+
 // --- Geographic scope ------------------------------------------------------
 // Returns the scope a user is limited to. super_admin/state_admin = whole state.
 export function userScope(user) {
@@ -130,7 +151,7 @@ export function userScope(user) {
     return { level: "state", id: null };
   }
   if (role === ROLES.ZONE_ADMIN && user.scope_zone_id) {
-    return { level: "zone", id: user.scope_zone_id };
+    return { level: "zone", id: user.scope_zone_id, ids: zoneIdsOf(user) };
   }
   if (role === ROLES.DISTRICT_ADMIN && user.home_district_id) {
     return { level: "district", id: user.home_district_id };
@@ -191,9 +212,10 @@ const inList = (ids) => ids.map(() => "?").join(",");
 // this module is also bundled for the browser, so it must not import the DB layer).
 const zoneOfDistrictSql = (expr) =>
   `(SELECT CASE WHEN zp.type = 'zone' THEN zp.id WHEN zp.type = 'lok_sabha' THEN zp.parent_id END FROM locations zd JOIN locations zp ON zp.id = zd.parent_id WHERE zd.id = ${expr})`;
-// SQL: ids of the districts of a Zone (bound once as ?) — directly under it, or under one of its older Lok Sabhas.
-const ZONE_DISTRICTS_SQL = `SELECT zdd.id FROM locations zdd LEFT JOIN locations zpp ON zpp.id = zdd.parent_id
-   WHERE zdd.type = 'district' AND (zdd.parent_id = ? OR (zpp.type = 'lok_sabha' AND zpp.parent_id = ?))`;
+// SQL: ids of the districts of a list of Zones (`n` ids, bound TWICE: [...zones, ...zones]) — directly under one of them,
+// or under one of their older Lok Sabhas.
+const zoneDistrictsSql = (n) => `SELECT zdd.id FROM locations zdd LEFT JOIN locations zpp ON zpp.id = zdd.parent_id
+   WHERE zdd.type = 'district' AND (zdd.parent_id IN (${Array(n).fill("?").join(",")}) OR (zpp.type = 'lok_sabha' AND zpp.parent_id IN (${Array(n).fill("?").join(",")})))`;
 
 // SQL limiting rows to a list of districts, through whichever geo column the table has.
 function districtsClause(ids, tag, has) {
@@ -252,8 +274,10 @@ function baseScopeFilter(session, tag) {
   }
 
   // The columns we'll filter on — match the conventional names across tables.
-  if (role === ROLES.ZONE_ADMIN && u.scope_zone_id) {
-    return { where: `AND ${tag}zone_id = ?`, params: [u.scope_zone_id] };
+  // Zone Admin: every assigned Zone (the union).
+  const zones = zoneIdsOf(u);
+  if (role === ROLES.ZONE_ADMIN && zones.length) {
+    return { where: `AND ${tag}zone_id IN (${inList(zones)})`, params: zones };
   }
   if (role === ROLES.DISTRICT_ADMIN && u.home_district_id) {
     return { where: `AND ${tag}district_id = ?`, params: [u.home_district_id] };
@@ -295,23 +319,25 @@ function baseScopeFilterSync(user, tag, has) {
 
   // --- ZONE ADMIN ---------------------------------------------------------
   if (role === ROLES.ZONE_ADMIN) {
-    if (!user.scope_zone_id) return { where: "AND 1 = 0", params: [] };
+    // Every assigned Zone (the union of them).
+    const zones = zoneIdsOf(user);
+    if (!zones.length) return { where: "AND 1 = 0", params: [] };
     if (has("zone_id")) {
-      return { where: `AND ${tag}zone_id = ?`, params: [user.scope_zone_id] };
+      return { where: `AND ${tag}zone_id IN (${inList(zones)})`, params: zones };
     }
     if (has("district_id")) {
-      // districts of this zone (directly under it, or under one of its older Lok Sabhas)
+      // districts of these zones (directly under one, or under one of their older Lok Sabhas)
       return {
-        where: `AND ${tag}district_id IN (${ZONE_DISTRICTS_SQL})`,
-        params: [user.scope_zone_id, user.scope_zone_id],
+        where: `AND ${tag}district_id IN (${zoneDistrictsSql(zones.length)})`,
+        params: [...zones, ...zones],
       };
     }
     if (has("assembly_id")) {
       return {
         where: `AND ${tag}assembly_id IN (
-          SELECT a.id FROM locations a WHERE a.type = 'assembly' AND a.parent_id IN (${ZONE_DISTRICTS_SQL})
+          SELECT a.id FROM locations a WHERE a.type = 'assembly' AND a.parent_id IN (${zoneDistrictsSql(zones.length)})
         )`,
-        params: [user.scope_zone_id, user.scope_zone_id],
+        params: [...zones, ...zones],
       };
     }
     return { where: "AND 1 = 0", params: [] };
@@ -370,12 +396,17 @@ function baseScopeFilterSync(user, tag, has) {
 // loadUserScope() fetches them once and caches on the session-shaped object.
 export async function loadUserScope(session, query) {
   if (!session?.user?.id) return null;
-  if (session.user.home_district_id !== undefined && session.user.territory !== undefined) return session.user; // already loaded
+  if (session.user.home_district_id !== undefined && session.user.territory !== undefined && session.user.scope_zone_ids !== undefined) return session.user; // already loaded
   const rows = await query(
     `SELECT home_district_id, scope_zone_id, scope_lok_sabha_id, scope_assembly_id FROM users WHERE id = ?`,
     [session.user.id]
   );
   if (rows[0]) Object.assign(session.user, rows[0]);
+  // Every assigned Zone (primary first). The column may not exist yet on an old database → just the single Zone.
+  try {
+    const [zr] = await query("SELECT scope_zone_id, scope_zone_ids FROM users WHERE id = ?", [session.user.id]);
+    session.user.scope_zone_ids = zoneIdsOf(zr || session.user);
+  } catch { session.user.scope_zone_ids = zoneIdsOf(session.user); }
   if (session.user.territory === undefined) {
     // Assigned Districts / older Lok Sabha lists (columns may not exist yet on an old database → no territory).
     try {

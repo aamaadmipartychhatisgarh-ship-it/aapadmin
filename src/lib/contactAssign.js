@@ -100,7 +100,7 @@ export async function selfAssignContacts(session, zoneId, contactIds, designatio
   const ids = [...new Set((Array.isArray(contactIds) ? contactIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (!ids.length) return { status: 400, message: "Select at least one contact." };
   if (ids.length > 500) return { status: 400, message: "Select at most 500 contacts at a time." };
-  if (!zoneId) return { status: 403, message: "You have no Zone assigned." };
+  if (!zoneId || (Array.isArray(zoneId) && !zoneId.length)) return { status: 403, message: "You have no Zone assigned." };
   const me = Number(session.user.id);
   // Designation-wise pull: when a designation is chosen, only contacts that actually HOLD it (their designation set in
   // contact_designations, else the single legacy designation) are assigned - validated here, not trusted from the page.
@@ -271,7 +271,7 @@ export async function removeTemporaryAssignments(session, zoneId, contactIds) {
   const ids = [...new Set((Array.isArray(contactIds) ? contactIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (!ids.length) return { status: 400, message: "Select at least one contact." };
   if (ids.length > 500) return { status: 400, message: "Select at most 500 contacts at a time." };
-  if (!zoneId) return { status: 403, message: "You have no Zone assigned." };
+  if (!zoneId || (Array.isArray(zoneId) && !zoneId.length)) return { status: 403, message: "You have no Zone assigned." };
   await ensureCallerTypeColumn();
   await ensureContactAssignmentsSchema();
   const stampAt = await contactsHaveAssignedAt();

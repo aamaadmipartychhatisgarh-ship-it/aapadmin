@@ -1,4 +1,4 @@
-import { isRetiredDesignationName } from "@/lib/designationRetired";
+import { isRetiredDesignation } from "@/lib/designationRetired";
 import { NextResponse as Response } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -74,7 +74,7 @@ export async function GET(req) {
         )
       : await query(`SELECT id, name, level, ${wingCol}, ${sortCol}, ${rankCol} FROM designations ORDER BY ${orderByPlain}`);
     // Retired designations (lib/designationRetired, e.g. "Block General Secretary") are left out of every list.
-    for (let i = designations.length - 1; i >= 0; i -= 1) if (isRetiredDesignationName(designations[i].name)) designations.splice(i, 1);
+    for (let i = designations.length - 1; i >= 0; i -= 1) if (isRetiredDesignation(designations[i])) designations.splice(i, 1);
     // Every wing of each designation (one entry can carry many); `wing` stays the first.
     const wingsMap = await wingsMapFor(designations);
     for (const d of designations) d.wings = wingsMap.get(d.id) || [];

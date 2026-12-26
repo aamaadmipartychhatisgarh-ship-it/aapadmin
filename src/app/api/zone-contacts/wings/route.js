@@ -40,7 +40,7 @@ export async function POST(req) {
     if (!wing) return NextResponse.json({ message: "Pick a Wing from the list." }, { status: 400, headers: NO_STORE });
 
     await ensureContactWingsSchema();
-    const z = zoneContactClause(zone.zoneId, "c", zone.userId);
+    const z = zoneContactClause(zone.zoneIds?.length ? zone.zoneIds : zone.zoneId, "c", zone.userId);
     const me = Number(session.user.id);
     const rows = await query(
       `SELECT c.id, c.person_name, c.assigned_to_user_id FROM contacts c WHERE c.id IN (${ids.map(() => "?").join(",")}) ${z.where}`,

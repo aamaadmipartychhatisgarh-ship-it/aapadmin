@@ -1,10 +1,12 @@
 import { query } from "@/lib/db";
 import { districtZoneSql } from "@/lib/politicalHierarchy";
+import { userZoneIds } from "@/lib/userTerritory";
 
 // Assignment record + history (one row per assignment of a contact to a caller).
 //   original_zone_id   - the contact's own Zone when it was assigned (never changed by the assignment)
-//   assignment_zone_id - the caller's permanent Zone at that moment (users.scope_zone_id; never changed)
-//   is_temporary       - 1 when those two Zones differ: a legitimate temporary other-Zone call
+//   assignment_zone_id - the caller's permanent Zone at that moment (never changed): the contact's Zone when it is one of
+//                        the caller's Zones (a caller may hold several), else the caller's primary Zone (users.scope_zone_id)
+//   is_temporary       - 1 when the contact's Zone is NONE of the caller's Zones: a legitimate temporary other-Zone call
 // Exactly one ACTIVE row (ended_at IS NULL) per contact: assigning again closes the previous row first, so
 // reassignment keeps the full history and can never leave two active assignments. contacts.assigned_to_user_id
 // stays the source of truth for who owns the call; this table explains and audits it.
@@ -47,10 +49,14 @@ export async function recordAssignments(conn, contactIds, callerId, byUserId) {
   await endAssignments(conn, ids, "reassigned");
   const ph = ids.map(() => "?").join(",");
   const run = (sql, p) => (conn ? conn.query(sql, p) : query(sql, p));
+  // Every Zone of the caller (primary first; [] = no Zone → never temporary, as before).
+  const zones = await userZoneIds(callerId).catch(() => []);
+  const primary = zones[0] ?? null;
+  const inZones = zones.length ? `z.zid IN (${zones.map(() => "?").join(",")})` : "0";
   await run(
     `INSERT INTO contact_assignments (contact_id, caller_id, original_zone_id, assignment_zone_id, is_temporary, assigned_by_user_id)
-     SELECT c.id, ?, z.zid, u.scope_zone_id,
-            (u.scope_zone_id IS NOT NULL AND z.zid IS NOT NULL AND u.scope_zone_id <> z.zid), ?
+     SELECT c.id, ?, z.zid, CASE WHEN ${inZones} THEN z.zid ELSE ? END,
+            (? IS NOT NULL AND z.zid IS NOT NULL AND NOT (${inZones})), ?
        FROM contacts c
        JOIN users u ON u.id = ?
        LEFT JOIN (
@@ -58,7 +64,7 @@ export async function recordAssignments(conn, contactIds, callerId, byUserId) {
            FROM contacts c2 WHERE c2.id IN (${ph})
        ) z ON z.cid = c.id
       WHERE c.id IN (${ph})`,
-    [callerId, byUserId ?? null, callerId, ...ids, ...ids]
+    [callerId, ...zones, primary, primary, ...zones, byUserId ?? null, callerId, ...ids, ...ids]
   );
 }
 

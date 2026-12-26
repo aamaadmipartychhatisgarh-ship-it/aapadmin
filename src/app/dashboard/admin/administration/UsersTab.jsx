@@ -5,7 +5,7 @@ import { ShieldAlert, Zap, Pencil, Trash2, Loader2, Search, X } from "lucide-rea
 import PersonDetailModal from "@/components/PersonDetailModal";
 import { isTopAdmin, ASSIGNABLE_ROLES as ALL_ASSIGNABLE_ROLES, roleLabel, normalizeRole } from "@/lib/permissions";
 
-// One or more Districts for a user: a searchable checkbox list with the chosen ones as removable chips.
+// One or more Districts / Zones for a user: a searchable checkbox list with the chosen ones as removable chips.
 function AssignList({ label, options, value, onChange, testId, hint, dark = false }) {
   const [q, setQ] = useState("");
   const sel = new Set((value || []).map(String));
@@ -72,6 +72,16 @@ function CallerTypePick({ value, onChange, testId, light = false }) {
   );
 }
 
+// A user's Zones (primary first): the list from /api/users, else the single older column.
+const userZoneIds = (u) => (Array.isArray(u?.zone_ids) && u.zone_ids.length ? u.zone_ids : u?.scope_zone_id ? [u.scope_zone_id] : []).map(Number);
+// Zones offered for a user: every live Zone, plus any older (legacy) Zone the user still holds — marked, so the Admin
+// can see it and remove it. A legacy Zone is never offered as a new choice.
+const zoneOptions = (zones, held = []) => {
+  const keep = new Set(held.map(String));
+  return zones.filter((z) => z.status !== "legacy" || keep.has(String(z.id)))
+    .map((z) => (z.status === "legacy" ? { ...z, name: `${z.name} (old — re-assign)` } : z));
+};
+
 // "Raipur, Durg" or "—".
 const listText = (names) => (names && names.length ? names.join(", ") : "—");
 
@@ -88,7 +98,7 @@ export default function UsersTab({ session }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("caller");
-  const [zoneId, setZoneId] = useState("");
+  const [zoneIds, setZoneIds] = useState([]);
   const [callerType, setCallerType] = useState("permanent");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -105,7 +115,7 @@ export default function UsersTab({ session }) {
   const visibleUsers = users.filter((u) =>
     (!search || u.username.toLowerCase().includes(search.trim().toLowerCase())) &&
     (!roleFilter || normalizeRole(u.role) === roleFilter) &&
-    (!zoneFilter || String(u.scope_zone_id || "") === zoneFilter)
+    (!zoneFilter || userZoneIds(u).some((z) => String(z) === zoneFilter))
   );
 
   useEffect(() => {
@@ -166,7 +176,7 @@ export default function UsersTab({ session }) {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ username, password, role, scope_zone_id: zoneId || null, district_ids: districtIds, ...(role === "caller" ? { caller_type: callerType } : {}) }),
+        body: JSON.stringify({ username, password, role, zone_ids: zoneIds, district_ids: districtIds, ...(role === "caller" ? { caller_type: callerType } : {}) }),
       });
 
       const data = await res.json();
@@ -176,7 +186,7 @@ export default function UsersTab({ session }) {
         setUsername("");
         setPassword("");
         setRole("caller");
-        setZoneId("");
+        setZoneIds([]);
         setCallerType("permanent");
         setDistrictIds([]);
         fetchUsers();
@@ -235,14 +245,8 @@ export default function UsersTab({ session }) {
               ))}
             </select>
             {role === "caller" && <CallerTypePick value={callerType} onChange={setCallerType} testId="new-user-caller-type" />}
-            <select
-              value={zoneId}
-              onChange={(e) => setZoneId(e.target.value)}
-              className="w-full bg-gray-100 border border-gray-200 h-12 rounded-2xl px-4 text-sm font-medium text-gray-900 focus:ring-2 focus:ring-[#164FA3] outline-none appearance-none"
-            >
-              <option value="">— No zone —</option>
-              {zones.filter((z) => z.status !== "legacy").map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-            </select>
+            <AssignList label="Zone" options={zoneOptions(zones)} value={zoneIds} onChange={setZoneIds} testId="user-zones-select" hint="primary" />
+            <p className="text-[11px] text-gray-400 -mt-1">Choose one or more Zones. The user works only the contacts of these Zones (all of them together; the first is their primary Zone).</p>
             <AssignList label="District" options={districts} value={districtIds} onChange={setDistrictIds} testId="new-user-districts" hint="main" />
             <p className="text-[11px] text-gray-400 -mt-1">Choose one or more Districts. The user can only reach data of these areas (the first District is their main District). Super Admin / State Admin always see the whole state.</p>
             <button type="submit" disabled={loading} className="w-full h-12 bg-[#164FA3] hover:bg-blue-800 text-white font-semibold rounded-2xl transition-all shadow-md mt-2">
@@ -332,16 +336,28 @@ export default function UsersTab({ session }) {
                         </span>
                       )}
                     </td>
-                    <td className="py-4">
-                      <select
-                        value={u.scope_zone_id || ""}
-                        onChange={(e) => updateUser(u.id, { scope_zone_id: e.target.value || null })}
-                        className="bg-white/10 text-white text-xs rounded px-2 py-1 border border-white/20"
-                      >
-                        <option className="text-gray-900" value="">—</option>
-                        {zones.filter((z) => z.status !== "legacy" || String(z.id) === String(u.scope_zone_id)).map((z) => <option key={z.id} value={z.id} className="text-gray-900">{z.name}{z.status === "legacy" ? " (old — pick a new Zone)" : ""}</option>)}
-                      </select>
-                      {zones.some((z) => z.status === "legacy" && String(z.id) === String(u.scope_zone_id)) && (
+                    <td className="py-4 max-w-[220px]">
+                      {/* Every assigned Zone as a chip (primary first). An older Zone is flagged per chip. */}
+                      <div className="flex flex-wrap gap-1" data-testid={`user-zones-${u.id}`}>
+                        {userZoneIds(u).length === 0 && <span className="text-xs text-blue-100">—</span>}
+                        {userZoneIds(u).map((zid, i) => {
+                          const z = zones.find((x) => String(x.id) === String(zid));
+                          const nm = z?.name || u.zones?.find((x) => String(x.id) === String(zid))?.name || `#${zid}`;
+                          const old = z?.status === "legacy";
+                          return (
+                            <span key={zid} data-testid={`user-zone-chip-${u.id}-${zid}`} title={i === 0 ? "Primary Zone" : undefined}
+                              className={`inline-flex items-center gap-1 text-[11px] font-semibold rounded-full pl-2 ${canManage ? "pr-1" : "pr-2"} py-0.5 ${old ? "bg-amber-300/20 text-amber-200 border border-amber-300/40" : "bg-white/15 text-white border border-white/20"}`}>
+                              {nm}{old ? " (old)" : ""}
+                              {canManage && (
+                                <button type="button" aria-label={`Remove ${nm}`} data-testid={`user-zone-chip-remove-${u.id}-${zid}`}
+                                  onClick={() => { if (confirm(`Remove Zone "${nm}" from ${u.username}?`)) updateUser(u.id, { zone_ids: userZoneIds(u).filter((x) => String(x) !== String(zid)) }); }}
+                                  className="rounded-full hover:bg-white/20 p-0.5"><X size={10} /></button>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                      {userZoneIds(u).some((zid) => zones.some((z) => z.status === "legacy" && String(z.id) === String(zid))) && (
                         <div className="text-[10px] text-amber-300 mt-1" data-testid={`user-old-zone-${u.id}`}>Old Zone — re-assign</div>
                       )}
                     </td>
@@ -400,7 +416,7 @@ export default function UsersTab({ session }) {
         <PersonDetailModal
           type="user"
           data={{ username: viewingUser.username, role: viewingUser.role, is_active: viewingUser.is_active !== 0,
-            zone_name: viewingUser.zone_name || null, district_names: viewingUser.district_names || [] }}
+            zone_name: (viewingUser.zone_names?.length ? viewingUser.zone_names.join(", ") : viewingUser.zone_name) || null, district_names: viewingUser.district_names || [] }}
           onClose={() => setViewingUser(null)}
         />
       )}
@@ -412,7 +428,7 @@ function EditUserModal({ user, zones, districts, onClose, onSaved }) {
   const [username, setUsername] = useState(user.username || "");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState(normalizeRole(user.role));
-  const [zoneId, setZoneId] = useState(user.scope_zone_id || "");
+  const [zoneIds, setZoneIds] = useState(userZoneIds(user));
   const [callerType, setCallerType] = useState(user.caller_type || "permanent");
   const [districtIds, setDistrictIds] = useState(user.district_ids || []);
   const [saving, setSaving] = useState(false);
@@ -420,10 +436,11 @@ function EditUserModal({ user, zones, districts, onClose, onSaved }) {
 
   async function save() {
     setSaving(true); setError("");
-    const patch = { username, role, scope_zone_id: zoneId || null, ...(role === "caller" ? { caller_type: callerType } : {}) };
-    // The District list is sent only when changed, so saving a name / role never changes anyone's area.
+    const patch = { username, role, ...(role === "caller" ? { caller_type: callerType } : {}) };
+    // The Zone and District lists are sent only when changed, so saving a name / role never changes anyone's area.
     // (Lok Sabha is no longer assignable; an older stored Lok Sabha territory is left as it is.)
     const same = (a, b) => (a || []).map(String).join(",") === (b || []).map(String).join(",");
+    if (!same(zoneIds, userZoneIds(user))) patch.zone_ids = zoneIds;
     if (!same(districtIds, user.district_ids)) patch.district_ids = districtIds;
     if (password) patch.password = password; // only change password if a new one is typed
     const r = await fetch(`/api/users/${user.id}`, {
@@ -457,13 +474,10 @@ function EditUserModal({ user, zones, districts, onClose, onSaved }) {
           </select>
         </div>
         {role === "caller" && <CallerTypePick value={callerType} onChange={setCallerType} testId="edit-user-caller-type" light />}
-        <div>
-          <label className="text-xs text-gray-500">Zone</label>
-          <select className={inp + " appearance-none"} value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
-            <option value="">— No zone —</option>
-            {zones.filter((z) => z.status !== "legacy" || String(z.id) === String(user.scope_zone_id)).map((z) => <option key={z.id} value={z.id}>{z.name}{z.status === "legacy" ? " (old — pick a new Zone)" : ""}</option>)}
-          </select>
-        </div>
+        <AssignList label="Zone" options={zoneOptions(zones, userZoneIds(user))} value={zoneIds} onChange={setZoneIds} testId="edit-user-zones" hint="primary" />
+        {zoneIds.some((zid) => zones.some((z) => z.status === "legacy" && String(z.id) === String(zid))) && (
+          <div className="text-[11px] text-amber-700 -mt-1" data-testid="edit-user-old-zone">An older Zone is still assigned — remove it and pick one of the new Zones.</div>
+        )}
         {user.legacy_lok_sabha_names?.length > 0 && (
           <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-2 text-xs" data-testid="edit-user-old-ls">
             <div className="font-semibold">Older Lok Sabha territory — assign Districts</div>
@@ -472,7 +486,7 @@ function EditUserModal({ user, zones, districts, onClose, onSaved }) {
           </div>
         )}
         <AssignList label="District" options={districts} value={districtIds} onChange={setDistrictIds} testId="edit-user-districts" hint="main" />
-        <p className="text-[11px] text-gray-400">The user can only reach data of the chosen Districts (applies within a minute). Zone stays as set above.</p>
+        <p className="text-[11px] text-gray-400">The user can only reach data of the chosen Zones / Districts (applies within a minute). With several Zones the user works all of them together.</p>
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
           <button onClick={save} disabled={saving || !username.trim()} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">

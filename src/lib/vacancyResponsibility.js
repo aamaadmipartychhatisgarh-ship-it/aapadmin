@@ -20,8 +20,8 @@ import { ensureHierarchySchema } from "@/lib/politicalHierarchy";
 //   Lok Sabha Prabhari          →  State President + State Working President    State
 //   Lok Sabha President         →  State President + State Working President    State
 //   Lok Sabha Team              →  Lok Sabha Prabhari + Lok Sabha President     same Lok Sabha
-//   District Prabhari           →  Lok Sabha Prabhari                           parent Lok Sabha
-//   District President          →  Lok Sabha President                          parent Lok Sabha
+//   District Prabhari           →  State President + State Working President    State   (Lok Sabha level retired)
+//   District President          →  State President + State Working President    State   (Lok Sabha level retired)
 //   District Team               →  District Prabhari + District President       same District
 //   Assembly Prabhari           →  District Prabhari                            parent District
 //   Assembly President          →  District President                           parent District
@@ -79,7 +79,8 @@ const STATE_PRESIDENTS = [["state", "president"], ["state", "working_president"]
 const RULES = {
   state: { prabhari: [["state", "prabhari"]], president: [["state", "prabhari"]], team: [["state", "prabhari"]] },
   lok_sabha: { prabhari: STATE_PRESIDENTS, president: STATE_PRESIDENTS, team: BOTH("lok_sabha") },
-  district: { prabhari: [["lok_sabha", "prabhari"]], president: [["lok_sabha", "president"]], team: BOTH("district") },
+  // Lok Sabha-level designations are retired (lib/designationRetired): District leadership answers to the State Presidents.
+  district: { prabhari: STATE_PRESIDENTS, president: STATE_PRESIDENTS, team: BOTH("district") },
   assembly: { prabhari: [["district", "prabhari"]], president: [["district", "president"]], team: BOTH("assembly") },
   block: { prabhari: [["assembly", "prabhari"]], president: [["assembly", "president"]], team: BOTH("assembly") },
 };
@@ -180,7 +181,7 @@ export function ancestryOf(index, level, locId) {
 }
 
 // Load every current holder of a leadership designation (Prabhari / President /
-// Working President) at State, Lok Sabha, District and Assembly, bucketed by
+// Working President) at State, District and Assembly, bucketed by
 // "level:kind" → locationId → [{ contact_id, person_name, mobile, role }]. `role`
 // is the designation the person ACTUALLY holds (Designation Master name). Read
 // live from the assignments, so filling/removing a leader updates it at once.
@@ -201,7 +202,8 @@ export async function loadResponsibleHolders() {
   await vacancyDesignationList();
   await ensureHierarchySchema();
   const holders = new Map();
-  for (const level of ["state", "lok_sabha", "district", "assembly"]) {
+  // (No Lok Sabha level: Lok Sabha-level designations are retired — lib/designationRetired — and no rule refers to them.)
+  for (const level of ["state", "district", "assembly"]) {
     // eslint-disable-next-line no-await-in-loop
     const rows = await query(
       `SELECT ${level === "state" ? "0" : RESP_LOC_EXPR[level]} AS loc_id, c.id AS contact_id, c.person_name, c.phone_number, vdl.name AS dname,

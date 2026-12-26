@@ -17,7 +17,8 @@ export async function canManageBlocks(session, action, assemblyId) {
   if (normalizeRole(session.user.role) !== ROLES.CALLER) return false;
   const zone = await callerZoneAccess(session);
   if (!zone?.zoneId) return false;
-  return (await zoneOfLocation(assemblyId)) === Number(zone.zoneId);
+  const zs = (zone.zoneIds?.length ? zone.zoneIds : [zone.zoneId]).map(Number);
+  return zs.includes(Number(await zoneOfLocation(assemblyId)));
 }
 
 // The Zone above a location (walks up the tree), or null.

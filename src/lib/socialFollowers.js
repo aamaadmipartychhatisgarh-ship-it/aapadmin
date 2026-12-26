@@ -1,5 +1,5 @@
 import { query } from "@/lib/db";
-import { normalizeRole, ROLES } from "@/lib/permissions";
+import { normalizeRole, ROLES, zoneIdsOf } from "@/lib/permissions";
 import { ensureSocialPageSchema } from "@/lib/socialPageSchema";
 import { todayIST } from "@/lib/socialDates";
 import { districtZoneSql, districtLokSabhaSql, validateLocationChain, ensureHierarchySchema } from "@/lib/politicalHierarchy";
@@ -73,8 +73,8 @@ export function socialPageScope(session, alias = "sp") {
   const noArea = `${a}.zone_id IS NULL AND ${a}.district_id IS NULL AND ${a}.lok_sabha_id IS NOT NULL`;
   if (role === ROLES.ZONE_ADMIN && u.scope_zone_id) {
     return {
-      where: `AND (${a}.zone_id = ? OR (${noArea} AND ${a}.lok_sabha_id IN (SELECT ${districtLokSabhaSql("fd.id")} FROM locations fd WHERE fd.type = 'district' AND ${districtZoneSql("fd.id")} = ?)))`,
-      params: [u.scope_zone_id, u.scope_zone_id],
+      where: `AND (${a}.zone_id IN (${zoneIdsOf(u).map(() => "?").join(",")}) OR (${noArea} AND ${a}.lok_sabha_id IN (SELECT ${districtLokSabhaSql("fd.id")} FROM locations fd WHERE fd.type = 'district' AND ${districtZoneSql("fd.id")} IN (${zoneIdsOf(u).map(() => "?").join(",")}))))`,
+      params: [...zoneIdsOf(u), ...zoneIdsOf(u)],
     };
   }
   const districtScope = (dExpr, v) => ({

@@ -4,7 +4,9 @@ import { authOptions, isSupervisor } from "@/lib/auth";
 import { scopeFilterSync } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
-import { districtWorkerStats } from "@/lib/districtStats";
+import { districtWorkerStats, callDistrictSql, UNMAPPED_DISTRICT_LABEL } from "@/lib/districtStats";
+import { districtZoneSql, liveSql } from "@/lib/politicalHierarchy";
+import { locationOrderSql } from "@/lib/locationOrder";
 import { contactsByAssembly } from "@/lib/workerCounts";
 import { callsUnion, CALL_TYPE_SPLIT } from "@/lib/allCalls";
 
@@ -87,43 +89,65 @@ export async function GET(req) {
       params
     );
 
-    // 4. Stacked bar: status mix for EVERY district in the master list
-    // (Chhattisgarh's full set), so a district with no calls still appears with
-    // zeros. Starts FROM the district master and LEFT JOINs calls; the date +
-    // role-scope conditions live in the JOIN's ON clause so they filter the
-    // calls WITHOUT dropping any district. The single-district global filter is
-    // intentionally NOT applied here — this chart's whole point is the
-    // all-districts breakdown.
+    // 4. Stacked bar: District × Status Mix. Rows = EVERY live District of the Master Data (liveSql), in the Master Data
+    // (Excel) sequence — Zone order (districtZoneSql: the District's parent Zone), then District order — so a district with
+    // no calls still appears with zeros. Calls are counted by DISTRICT ID (callDistrictSql: the District of the Contact the
+    // call was logged against, else the District stored on the call / its Unfiltered Contact) — never by name. Hidden
+    // older (legacy / removed) Districts are NOT rows: calls on them (or on an id that is not a District) are totalled in
+    // ONE `stackedDistrictUnmapped` row, and calls with no District at all in `stackedDistrictNoDistrict`, so
+    //   sum(rows) + unmapped + no_district = grand total (stackedDistrictTotals).
+    // The date + role-scope conditions filter the calls; the single-district global filter is intentionally NOT applied
+    // here — this chart's whole point is the all-districts breakdown.
     const sdCallParams = [];
     let sdCallWhere = "";
     if (dateFrom) { sdCallWhere += " AND DATE(c.called_at) >= ?"; sdCallParams.push(dateFrom); }
     if (dateTo)   { sdCallWhere += " AND DATE(c.called_at) <= ?"; sdCallParams.push(dateTo); }
-    // Scope the CALLS to the viewer's territory (empty for super_admin/state_admin/
-    // supervisor → all calls). Applied to the calls source (then LEFT JOINed) so
-    // out-of-scope districts still show, just with zero counts.
+    // Scope the CALLS to the viewer's territory (empty for super_admin/state_admin/supervisor → all calls). Out-of-scope
+    // districts still show, just with zero counts.
     const sdScope = scopeFilterSync(session.user, "c");
     sdCallWhere += " " + sdScope.where;
     sdCallParams.push(...sdScope.params);
     const sdSrc = await callsUnion({ where: sdCallWhere, params: sdCallParams });
-    const sdOn = "c.district_id = ld.id";
-    const sdParams = sdSrc.params;
-    const stackedDistrict = await query(
-      `SELECT ld.name AS district,
-              SUM(CASE WHEN cs.name = 'Phone Picked' THEN 1 ELSE 0 END) AS connected,
-              SUM(CASE WHEN cs.name = 'Not Picked' THEN 1 ELSE 0 END) AS no_answer,
-              SUM(CASE WHEN cs.name = 'Wrong Number' THEN 1 ELSE 0 END) AS wrong_number,
-              SUM(CASE WHEN cs.name = 'Rudely Behaved' THEN 1 ELSE 0 END) AS rejected,
-              SUM(CASE WHEN cs.name = 'Busy' THEN 1 ELSE 0 END) AS busy,
-              SUM(CASE WHEN cs.name = 'Switched Off' THEN 1 ELSE 0 END) AS switched_off,
-              COUNT(c.id) AS total
-         FROM locations ld
-         LEFT JOIN ${sdSrc.sql} c ON ${sdOn}
-         LEFT JOIN call_statuses cs ON cs.id = c.status_id
-        WHERE ld.type = 'district'
-        GROUP BY ld.id, ld.name
-        ORDER BY total DESC, ld.name ASC`,
-      sdParams
-    );
+    const [sdDistricts, sdCounts] = await Promise.all([
+      query(
+        `SELECT ld.id, ld.name, lz.id AS zone_id, lz.name AS zone
+           FROM locations ld
+           LEFT JOIN locations lz ON lz.id = ${districtZoneSql("ld.id")} AND lz.type = 'zone' AND ${liveSql("lz")}
+          WHERE ld.type = 'district' AND ${liveSql("ld")}
+          ORDER BY (lz.sort_order IS NULL), lz.sort_order, lz.name, ${locationOrderSql("ld")}`
+      ),
+      query(
+        `SELECT x.district_id, x.status, COUNT(*) AS n
+           FROM (SELECT ${callDistrictSql("c")} AS district_id, cs.name AS status
+                   FROM ${sdSrc.sql} c LEFT JOIN call_statuses cs ON cs.id = c.status_id) x
+          GROUP BY x.district_id, x.status`,
+        sdSrc.params
+      ),
+    ]);
+    const SD_KEYS = { "Phone Picked": "connected", "Not Picked": "no_answer", "Wrong Number": "wrong_number",
+      "Rudely Behaved": "rejected", "Busy": "busy", "Switched Off": "switched_off" };
+    const sdRow = (extra) => ({ ...extra, connected: 0, no_answer: 0, wrong_number: 0, rejected: 0, busy: 0, switched_off: 0, other: 0, total: 0 });
+    const sdById = new Map();
+    const stackedDistrict = sdDistricts.map((d) => {
+      const r = sdRow({ district_id: d.id, district: d.name, zone_id: d.zone_id, zone: d.zone });
+      sdById.set(Number(d.id), r);
+      return r;
+    });
+    const stackedDistrictUnmapped = sdRow({ district_id: null, district: UNMAPPED_DISTRICT_LABEL });
+    const stackedDistrictNoDistrict = sdRow({ district_id: null, district: "No District recorded" });
+    for (const r of sdCounts) {
+      const target = r.district_id == null ? stackedDistrictNoDistrict : (sdById.get(Number(r.district_id)) || stackedDistrictUnmapped);
+      const n = Number(r.n) || 0;
+      target[SD_KEYS[r.status] || "other"] += n;
+      target.total += n;
+    }
+    const sdSum = stackedDistrict.reduce((a, r) => a + r.total, 0);
+    const stackedDistrictTotals = {
+      sum_of_districts: sdSum,
+      unmapped: stackedDistrictUnmapped.total,
+      no_district: stackedDistrictNoDistrict.total,
+      grand_total: sdSum + stackedDistrictUnmapped.total + stackedDistrictNoDistrict.total,
+    };
 
     // 5. Area: cumulative completed contacts over time (uses calls timeline as proxy)
     const cumulativeRaw = await query(
@@ -271,6 +295,9 @@ export async function GET(req) {
       topAgents,
       statusPie,
       stackedDistrict,
+      stackedDistrictUnmapped,
+      stackedDistrictNoDistrict,
+      stackedDistrictTotals,
       cumulative,
       heatmap,
       treemap,

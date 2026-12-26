@@ -19,6 +19,9 @@ export default function StrengthView() {
   useEffect(() => { fetch("/api/strength").then((r) => r.json()).then(setData).finally(() => setLoading(false)); }, []);
   if (loading || !data) return <div className="flex h-64 items-center justify-center"><Loader2 className="animate-spin text-[#164FA3]" /></div>;
   const s = data.summary;
+  const un = data.unmapped;
+  const totals = data.totals;
+  const fmt = (n) => Number(n || 0).toLocaleString();
 
   return (
     <div className="space-y-6">
@@ -51,11 +54,11 @@ export default function StrengthView() {
             {data.areas.map((a, i) => {
               const meta = BAND[a.band];
               return (
-                <tr key={a.id} className="border-t border-gray-100 hover:bg-gray-50">
+                <tr key={a.id} data-testid={`strength-district-${a.id}`} className="border-t border-gray-100 hover:bg-gray-50">
                   <td className="px-4 py-3 text-gray-400 font-bold">{i + 1}</td>
                   <td className="px-4 py-3 font-medium text-gray-900">{a.district ?? a.name}</td>
                   <td className="px-4 py-3 text-gray-600">{Number(a.requiredWorkers || 0).toLocaleString()}</td>
-                  <td className="px-4 py-3 text-gray-600">{Number(a.workers ?? a.worker_count ?? 0).toLocaleString()}</td>
+                  <td className="px-4 py-3 text-gray-600" data-testid={`strength-district-${a.id}-workers`}>{Number(a.workers ?? a.worker_count ?? 0).toLocaleString()}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden"><div className={`h-full ${meta.color}`} style={{ width: `${Math.max(0, Math.min(100, Number(a.score) || 0))}%` }} /></div>
@@ -66,9 +69,33 @@ export default function StrengthView() {
                 </tr>
               );
             })}
+            {/* Workers still saved on a hidden older (legacy / removed) District: one clearly labelled row, outside the
+                ranking, so they never silently vanish from the totals. Shown only when there are any. */}
+            {un && (un.workers > 0 || un.attemptCalls > 0) && (
+              <tr data-testid="strength-unmapped" className="border-t-2 border-dashed border-gray-200 bg-amber-50/40">
+                <td className="px-4 py-3 text-gray-300 font-bold">—</td>
+                <td className="px-4 py-3 font-medium text-gray-700">
+                  {un.label || "Not mapped to a current District"}
+                  <div className="text-[11px] font-normal text-gray-500">Saved on an older District that is no longer in the District master — not ranked.</div>
+                </td>
+                <td className="px-4 py-3 text-gray-400">—</td>
+                <td className="px-4 py-3 text-gray-600" data-testid="strength-unmapped-workers">{fmt(un.workers)}</td>
+                <td className="px-4 py-3 text-gray-400">—</td>
+              </tr>
+            )}
           </tbody>
         </table>
         </div>
+        {totals && (
+          <p className="px-5 py-3 border-t border-gray-100 text-xs text-gray-600" data-testid="strength-totals">
+            Total workers <strong className="text-gray-900" data-testid="strength-total">{fmt(totals.total)}</strong> = Districts{" "}
+            <strong className="text-gray-900" data-testid="strength-sum-districts">{fmt(totals.sum_of_districts)}</strong>
+            {" "}+ not mapped to a current District <strong className="text-gray-900">{fmt(totals.unmapped)}</strong>
+            {totals.no_district != null && (
+              <> + no District recorded <strong className="text-gray-900" data-testid="strength-no-district">{fmt(totals.no_district)}</strong></>
+            )}.
+          </p>
+        )}
       </div>
     </div>
   );

@@ -14,6 +14,7 @@ import { ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
 import { ensureQualificationColumns } from "@/lib/contactQualification";
 import { ensureVehicleColumn } from "@/lib/contactVehicle";
 import { EDUCATION_LEVELS } from "@/lib/qualificationOptions";
+import { activeDesignationSql } from "@/lib/designationRetired";
 
 // "28 Years | 10th Pass | 2 Wheeler" for the person assigned to a post (parts not recorded are left out).
 function workerProfileLine(r) {
@@ -47,7 +48,9 @@ import { prabhariByAssembly } from "@/lib/assemblyPrabhari";
 // Both the page API and the PDF/Excel export call THIS function with the same
 // inputs, so the exported file always matches exactly what the page shows.
 
-export const LEVELS = ["state", "zone", "lok_sabha", "district", "assembly", "block"];
+// Lok Sabha-level designations are RETIRED (lib/designationRetired): there is no Lok Sabha level tab, and no retired designation
+// is a column, option, holder or count at any level (a contact that still holds one keeps it — it is just not listed here).
+export const LEVELS = ["state", "zone", "district", "assembly", "block"];
 export const LEVEL_LABEL = {
   state: "State", zone: "Zone", lok_sabha: "Lok Sabha",
   district: "District", assembly: "Assembly", block: "Block",
@@ -140,7 +143,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   const levelDesignations = fixed
     ? fixed.map((d) => ({ id: d.id, name: d.name, wing: d.wing, wings: d.wings }))
     : await query(
-      `SELECT id, name, ${wingSelect} FROM designations WHERE level = ? ${enabledClause} ORDER BY (sort_order IS NULL), sort_order, name`,
+      `SELECT id, name, ${wingSelect} FROM designations WHERE level = ? ${enabledClause} AND ${activeDesignationSql("")} ORDER BY (sort_order IS NULL), sort_order, name`,
       [level]
     );
   // Every wing of each designation (one entry can carry many); `wing` stays the first.
@@ -153,7 +156,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   // level, disabled or deleted in the master still counts its holders for its fixed post.
   const desJoin = (lvlSql) => (fixedIds
     ? `LEFT JOIN designations d ON d.id = cd.designation_id`
-    : `JOIN designations d ON d.id = cd.designation_id AND d.level = ${lvlSql}`);
+    : `JOIN designations d ON d.id = cd.designation_id AND d.level = ${lvlSql} AND ${activeDesignationSql("d")}`);
   const fixedWhere = fixedIds ? (fixedIds.length ? ` AND cd.designation_id IN (${fixedIds.join(",")})` : " AND 1 = 0") : "";
   // Optional wing filter: a set of stored wing names. When present, only
   // designations belonging to one of those wings are kept (empty set of matches →

@@ -1,6 +1,6 @@
 // CONTACTS → Designation FILTER dropdown: every designation ONCE, Level-wise then Rank-wise.
 //
-// Order: State → Zone → Lok Sabha → District → Assembly (Vidhansabha) → Block → designations without a level (Member / Other),
+// Order: State → Zone → District → Assembly (Vidhansabha) → Block → designations without a level (Member / Other),
 // and inside a level by the designation's Rank (then sort order, then name) — the same Level + Rank the Incomplete Designation
 // page uses.
 //
@@ -8,11 +8,13 @@
 // spelling variants of the same post at the same level ("Loksabha Prabhari" / "Lok Sabha Prabhari", "Sanghathan" /
 // "Sangathan", a stray duplicate row) are ONE entry. The entry carries every underlying designation id, so picking it matches
 // a contact holding any of them; the Wing filter (applied per assignment on the server) then narrows it to a Wing.
-// Pure functions, no imports — safe on the client.
+// Lok Sabha-level designations are RETIRED (lib/designationRetired): they never form an entry and there is no
+// "Lok Sabha" group, even if a caller passes the raw master list. Pure functions — safe on the client.
+import { isRetiredDesignation } from "@/lib/designationRetired";
 
-export const FILTER_LEVEL_ORDER = ["state", "zone", "lok_sabha", "district", "assembly", "block", ""];
+export const FILTER_LEVEL_ORDER = ["state", "zone", "district", "assembly", "block", ""];
 export const FILTER_LEVEL_LABEL = {
-  state: "State", zone: "Zone", lok_sabha: "Lok Sabha", district: "District", assembly: "Vidhansabha", block: "Block", "": "Member / Other",
+  state: "State", zone: "Zone", district: "District", assembly: "Vidhansabha", block: "Block", "": "Member / Other",
 };
 
 const WING_SUFFIX = /,\s*[^,]*\bwing\s*$/i;
@@ -48,6 +50,7 @@ const cmpNullLast = (a, b) => (a == null && b == null ? 0 : a == null ? 1 : b ==
 export function groupDesignationsForFilter(designations = []) {
   const groups = new Map();
   for (const d of designations) {
+    if (isRetiredDesignation(d)) continue;
     const level = levelOf(d);
     const key = `${level}|${designationPostKey(d.name) || `#${d.id}`}`;
     let g = groups.get(key);

@@ -35,7 +35,7 @@ export async function POST(req) {
   const ids = Array.isArray(body?.ids) ? body.ids : [];
   if (!ids.length) return NextResponse.json({ message: "Select at least one row." }, { status: 400 });
   try {
-    const n = await applyAction(action, ids, session.user?.id || null);
+    const n = await applyAction(action, ids, session.user?.id || null, session.user?.name || session.user?.username || null);
     logAudit(session, { action: `announcement.${action}`, entityType: "rfa_review", entityId: ids.slice(0, 50).join(","), details: `${n} row(s)` });
     const label = action === "announced" ? "marked Announced" : action === "pending" ? "moved back to Pending" : "deleted";
     return NextResponse.json({ updated: n, message: `${n} ${n === 1 ? "announcement" : "announcements"} ${label}.` });

@@ -4,6 +4,7 @@ import { tempEligibleSql, ensureCallerTypeColumn, normalizeCallerType } from "@/
 import { contactsHaveAssignedAt, contactsHaveAssignedBy, effectiveZoneSql } from "@/lib/assignmentRules";
 import { ensureContactAssignmentsSchema, endAssignments } from "@/lib/contactAssignments";
 import { logAudit } from "@/lib/audit";
+import { zoneIdsOf, ensureTerritoryColumns } from "@/lib/userTerritory";
 
 // WHO MANAGES A CONTACT'S ASSIGNMENT — decided by its designation, two separate systems that never overlap:
 //
@@ -64,16 +65,18 @@ export function releaseMisroutedFor(userId) {
 async function releaseMisrouted(extraWhere, extraParams) {
   {
     await ensureCallerTypeColumn();
+    await ensureTerritoryColumns();
     const rows = await query(
-      `SELECT c.id, c.assigned_to_user_id AS uid, u.role, u.caller_type, u.scope_zone_id, u.username, ${effectiveZoneSql("c")} AS zone_id
+      `SELECT c.id, c.assigned_to_user_id AS uid, u.role, u.caller_type, u.scope_zone_id, u.scope_zone_ids, u.username, ${effectiveZoneSql("c")} AS zone_id
          FROM contacts c LEFT JOIN users u ON u.id = c.assigned_to_user_id
         WHERE c.assigned_to_user_id IS NOT NULL AND ${postContactSql("c")}${extraWhere}`, extraParams);
     const wrong = rows.filter((r) => {
       if (!r.role) return true;                                              // the user no longer exists
       if (normalizeRole(r.role) !== ROLES.CALLER) return true;               // not a caller
       if (normalizeCallerType(r.caller_type) === "temporary") return true;   // Temporary Callers only work Member contacts
-      if (r.scope_zone_id == null || r.zone_id == null) return false;        // nothing to compare — leave it
-      return String(r.scope_zone_id) !== String(r.zone_id);                  // a Permanent Caller of ANOTHER Zone
+      const zones = zoneIdsOf(r);                                            // every Zone of the caller (primary first)
+      if (!zones.length || r.zone_id == null) return false;                  // nothing to compare — leave it
+      return !zones.some((z) => String(z) === String(r.zone_id));            // a Permanent Caller of NONE of its Zone
     });
     if (!wrong.length) return 0;
     await ensureContactAssignmentsSchema();

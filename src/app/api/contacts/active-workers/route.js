@@ -32,7 +32,8 @@ async function ensureActiveStatusColumn() {
 // COMPLETE authorized dataset (never a paginated subset) and honour the caller's
 // role/territory scope and Page Access exactly like the Contacts list.
 //   Filters: search (worker name / mobile / caller), district_id, assembly_id,
-//   block_id, designation_id, status (caller), worker_status (card).
+//   block_id, designation_id, designation_ids (CSV: the Contact Page designation entry's ids), status (caller),
+//   worker_status (card).
 //   &list=1&user_id=N → that caller's COMPLETE worker list (same filters, no cap).
 // The query lives in lib/activeWorkers, shared with the PDF export.
 export const dynamic = "force-dynamic";

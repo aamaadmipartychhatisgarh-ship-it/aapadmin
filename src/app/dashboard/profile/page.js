@@ -103,15 +103,16 @@ function AssignedArea() {
     return () => { alive = false; };
   }, []);
   if (!a) return null;
-  const rows = [["Zone", a.zones], ["District", a.districts]];
+  // Every assigned Zone (a user may hold several — they reach the union of them).
+  const rows = [["Zone", a.zones, (a.zones?.length || 0) > 1 ? "Zones" : "Zone"], ["District", a.districts, "District"]];
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6" data-testid="profile-assigned-area">
       <h3 className="font-bold text-gray-900 flex items-center gap-2 mb-3"><MapPin size={16} className="text-[#164FA3]" /> Assigned area</h3>
       {a.whole_state ? <p className="text-sm text-gray-600">Whole state (all Zones and Districts).</p> : (
         <dl className="grid grid-cols-[110px_1fr] gap-y-2 text-sm">
-          {rows.map(([label, list]) => (
+          {rows.map(([label, list, shown]) => (
             <div key={label} className="contents">
-              <dt className="text-gray-500">{label}</dt>
+              <dt className="text-gray-500">{shown}</dt>
               <dd className="text-gray-900 font-medium" data-testid={`assigned-${label.toLowerCase().replace(/ /g, "-")}`}>{list?.length ? list.join(", ") : "—"}</dd>
             </div>
           ))}

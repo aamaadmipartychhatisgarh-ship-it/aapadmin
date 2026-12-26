@@ -1,6 +1,7 @@
 import { query } from "@/lib/db";
 import { wingsMapFor } from "@/lib/designationWings";
 import { ensureWingSchema } from "@/lib/wingDesignations";
+import { isRetiredDesignation } from "@/lib/designationRetired";
 
 // DESIGNATION VACANCIES — the FIXED designation list.
 //
@@ -14,6 +15,10 @@ import { ensureWingSchema } from "@/lib/wingDesignations";
 //
 // The list is captured ONCE (ledger `vacancy_designation_list_v1`), from the designations enabled in Master Data at that moment
 // at the vacancy levels — i.e. exactly the posts Designation Vacancies showed until now. It is never rebuilt automatically.
+//
+// RETIRED designations (lib/designationRetired — every Lok Sabha-level post, "Block General Secretary") are left out when the
+// list is READ: they are no Designation Vacancies post, option, count or level any more. Their captured rows stay in the
+// table untouched (nothing deleted), and their holders keep the designation on their contact.
 
 export const VACANCY_LIST_LEVELS = ["state", "lok_sabha", "district", "assembly"];
 const LEDGER = "vacancy_designation_list_v1";
@@ -66,7 +71,7 @@ async function capture() {
 async function load() {
   await capture();
   const rows = await query("SELECT designation_id, level, name, wing, wings, base_name, position FROM vacancy_designation_list ORDER BY position");
-  const list = rows.map((r) => {
+  const list = rows.filter((r) => !isRetiredDesignation({ name: r.name, level: r.level })).map((r) => {
     let wings = [];
     try { wings = JSON.parse(r.wings || "[]"); } catch { wings = []; }
     return { id: Number(r.designation_id), level: r.level, name: r.name, wing: r.wing || null, wings: Array.isArray(wings) ? wings : [], base_name: r.base_name || null, position: Number(r.position) };

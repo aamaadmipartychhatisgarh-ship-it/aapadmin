@@ -9,6 +9,7 @@ import { notWrongNumberClause, notNotInterestedClause, notPendingClause } from "
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
 import { isTemporaryCaller } from "@/lib/callerType";
+import { userZoneIds } from "@/lib/userTerritory";
 
 // On-demand daily top-up for the signed-in caller. For each active rule, fill
 // the caller's queue up to the daily quota: first from the unassigned pool,
@@ -42,7 +43,8 @@ export async function POST() {
       // The caller's home zone bounds every rule — daily assignment always pulls
       // from that zone (the rule's own geo/designation narrows further).
       const [[me]] = await conn.execute(`SELECT scope_zone_id FROM users WHERE id = ?`, [userId]);
-      const zone = zoneMatch(me?.scope_zone_id);
+      const myZones = me?.scope_zone_id ? await userZoneIds(userId) : [];
+      const zone = zoneMatch(myZones.length ? myZones : me?.scope_zone_id);
       // The daily top-up must never hand a caller a Wrong Number contact —
       // neither from the pool nor pulled from another caller.
       const notWrong = (await notWrongNumberClause("c")) + (await notPendingClause("c")) + ` AND ${effectiveZoneSql("c")} IS NOT NULL`;

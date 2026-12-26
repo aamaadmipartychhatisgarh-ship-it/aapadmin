@@ -16,7 +16,8 @@ import { query } from "@/lib/db";
 //   glossary + transliteration of lib/hindi). Free text typed by users (Address, Remarks, Reason) and user account names is printed exactly as
 //   entered — Hindi stays Hindi — so nothing a reviewer wrote is altered.
 
-const STATUS_HI = { Pending: "लंबित", Correct: "सही", Incorrect: "गलत", All: "सभी" };
+const STATUS_HI = { Pending: "लंबित", Correct: "सही", Incorrect: "गलत", All: "सभी", Announced: "घोषित", AnnPending: "घोषणा लंबित" };
+const FILTER_HI = { "Start Date": "प्रारंभ तिथि", "End Date": "अंतिम तिथि", Zone: "ज़ोन", District: "जिला", Assembly: "विधानसभा", Block: "ब्लॉक", Designation: "पद", Search: "खोज" };
 
 // Page: A4 landscape = 842pt wide; 18pt side padding → 806pt of table.
 const COLS = [
@@ -67,8 +68,9 @@ async function masterHindi() {
   return m;
 }
 
-// rows: RfA rows as read by /api/rfa; fmtDate formats a timestamp; label = Pending / Correct / Incorrect / All.
-export async function renderRfaPdfHindi({ rows, label, fmtDate, generatedBy }) {
+// rows: RfA rows as read by /api/rfa; fmtDate formats a timestamp; label = Pending / Correct / Incorrect / Announced /
+// AnnPending / All; filters = [[label, value]…] the list was filtered with (printed under the title).
+export async function renderRfaPdfHindi({ rows, label, fmtDate, generatedBy, filters = [] }) {
   await ensureStdFonts();
   ensureFonts();
   const headerPhoto = await loadPdfHeaderPhoto();
@@ -87,7 +89,7 @@ export async function renderRfaPdfHindi({ rows, label, fmtDate, generatedBy }) {
     assembly: hi(r.assembly_name),
     address: r.address || "",
     remarks: [r.contact_remarks, (r.permanent_caller_remark || r.caller_remark) ? `कॉलर टिप्पणी: ${r.permanent_caller_remark || r.caller_remark}` : ""].filter(Boolean).join("\n"),
-    status: statusHi(r.status),
+    status: [statusHi(r.status), r.workflow_state === "announced" ? STATUS_HI.Announced : r.workflow_state === "pending" ? STATUS_HI.AnnPending : ""].filter(Boolean).join("\n"),
     reason: r.review_remark || "",
     submitted: by(r.submitted_by_name, r.submitted_at),
     reviewed: by(r.reviewed_by_name, r.reviewed_at),
@@ -103,7 +105,8 @@ export async function renderRfaPdfHindi({ rows, label, fmtDate, generatedBy }) {
       Page, { size: "A4", orientation: "landscape", style: [st.page, font] },
       React.createElement(PdfHeader, { photo: headerPhoto, title: "आम आदमी पार्टी छत्तीसगढ़", subtitle: "RfA समीक्षा", titleStyle: font }),
       React.createElement(Text, { style: [st.title, font] }, "RfA समीक्षा रिपोर्ट"),
-      React.createElement(Text, { style: [st.subtitle, font] }, `स्थिति: ${STATUS_HI[label] || label}  ·  कुल ${rows.length} रिकॉर्ड`),
+      React.createElement(Text, { style: [st.subtitle, font] }, `स्थिति: ${STATUS_HI[label] || label}  ·  कुल ${rows.length} रिकॉर्ड`
+        + (filters.length ? `  ·  फ़िल्टर: ${filters.map(([k, v]) => `${FILTER_HI[k] || k}: ${["Zone", "District", "Assembly", "Block", "Designation"].includes(k) ? hi(v) : v}`).join(", ")}` : "")),
       React.createElement(
         View, { style: st.headRow, fixed: true },
         COLS.map((c) => React.createElement(Text, { key: c.key, style: [st.headCell, font, { width: c.w }] }, c.hi))

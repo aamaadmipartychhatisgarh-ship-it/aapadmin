@@ -66,8 +66,15 @@ function zoneAncestorSql(col, type, p) {
 }
 
 // Constrain contacts to a Zone (the rule above). Returns { where, params } (an AND-fragment), or no condition when no
-// zone is given.
+// zone is given. `zoneId` may also be a LIST of Zone ids (a user with several Zones): the contact must be in ANY of them.
+// A list that holds no valid id matches NOTHING (never "no condition"), so an empty Zone list can never widen access.
 export function zoneMatch(zoneId, alias = "c") {
+  if (Array.isArray(zoneId)) {
+    const ids = [...new Set(zoneId.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return { where: " AND 1 = 0", params: [] };
+    if (ids.length === 1) return { where: ` AND ${effectiveZoneSql(alias)} = ?`, params: ids };
+    return { where: ` AND ${effectiveZoneSql(alias)} IN (${ids.map(() => "?").join(",")})`, params: ids };
+  }
   if (!zoneId) return { where: "", params: [] };
   return { where: ` AND ${effectiveZoneSql(alias)} = ?`, params: [zoneId] };
 }

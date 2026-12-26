@@ -9,6 +9,8 @@ import Avatar from "@/components/Avatar";
 import { isAdmin } from "@/lib/permissions";
 import { usePageGuard } from "@/components/usePageGuard";
 import { ACTIVE_STATUS_OPTIONS, ACTIVE_STATUS_LABEL, normalizeActiveStatus } from "@/lib/activeStatus";
+import FilterMultiSelect from "@/components/FilterMultiSelect";
+import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
 
 // Badge colours for the four canonical Active Status values (Very Active / Active
 // stand out clearly). Unset → a plain "Not set" chip.
@@ -44,11 +46,16 @@ export default function ActiveWorkersPage() {
   const [districtId, setDistrictId] = useState("");
   const [assemblyId, setAssemblyId] = useState("");
   const [blockId, setBlockId] = useState("");
-  const [designationId, setDesignationId] = useState("");
+  // Designation filter: the Contact Page's own designation master (/api/designations) and grouping (lib/designationFilterGroups —
+  // Level-wise then Rank-wise, each post once with its Wing copies merged; no retired / Lok Sabha-level designation).
+  // designationIds = the picked entries; designationQueryIds = every designation id they cover (what the server gets).
+  const [designationIds, setDesignationIds] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assemblies, setAssemblies] = useState([]);
   const [blocks, setBlocks] = useState([]);
   const [designations, setDesignations] = useState([]);
+  const designationGroups = useMemo(() => groupDesignationsForFilter(designations), [designations]);
+  const designationQueryIds = useMemo(() => expandDesignationFilterIds(designationIds, designationGroups), [designationIds, designationGroups]);
   const [exporting, setExporting] = useState(false);
   const [exportErr, setExportErr] = useState("");
 
@@ -60,10 +67,10 @@ export default function ActiveWorkersPage() {
     if (districtId) p.set("district_id", districtId);
     if (assemblyId) p.set("assembly_id", assemblyId);
     if (blockId) p.set("block_id", blockId);
-    if (designationId) p.set("designation_id", designationId);
+    if (designationIds.length) p.set("designation_ids", designationQueryIds.join(","));
     return p.toString();
-  }, [workerStatus, search, districtId, assemblyId, blockId, designationId]);
-  const anyFilter = !!(search || districtId || assemblyId || blockId || designationId);
+  }, [workerStatus, search, districtId, assemblyId, blockId, designationIds, designationQueryIds]);
+  const anyFilter = !!(search || districtId || assemblyId || blockId || designationIds.length);
 
   // Debounced search (applies 400 ms after typing stops).
   useEffect(() => {
@@ -89,7 +96,7 @@ export default function ActiveWorkersPage() {
   }, [allowed, assemblyId]);
 
   const clearFilters = () => {
-    setExpanded(null); setSearchInput(""); setSearch(""); setDistrictId(""); setAssemblyId(""); setBlockId(""); setDesignationId("");
+    setExpanded(null); setSearchInput(""); setSearch(""); setDistrictId(""); setAssemblyId(""); setBlockId(""); setDesignationIds([]);
   };
 
   // Export every matching worker (all callers, all rows — not just what is
@@ -222,10 +229,10 @@ export default function ActiveWorkersPage() {
             <option value="">All Blocks</option>
             {blocks.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>
-          <select aria-label="Designation" value={designationId} onChange={(e) => { setExpanded(null); setDesignationId(e.target.value); }} className="h-10 rounded-lg border border-gray-200 text-sm px-2 bg-white">
-            <option value="">All Designations</option>
-            {designations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
+          <div data-testid="aw-designation-filter" className="flex items-center">
+            <FilterMultiSelect label="designations" items={designationGroups} selected={designationIds} searchable
+              onChange={(v) => { setExpanded(null); setDesignationIds(v); }} />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-3 mt-3">
           {anyFilter && (

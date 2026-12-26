@@ -78,9 +78,12 @@ export const OW_RESPONSIBLE = {
     prabhari: [["state", "president"], ["state", "sangathan_mantri"]],
     sangathan_mantri: [["lok_sabha", "prabhari"], ["lok_sabha", "president"]],
   },
+  // Lok Sabha-level designations are retired (lib/designationRetired), so a District post is filled by the Wing's State
+  // leadership (what a Lok Sabha post had), never by a retired Lok Sabha post. (The lok_sabha entries in OW_STRUCTURE /
+  // above are kept only so the Designation master's enable rules do not change; Designation Vacancies no longer scans that level.)
   district: {
-    president: [["lok_sabha", "president"]],
-    prabhari: [["lok_sabha", "prabhari"]],
+    president: [["state", "president"], ["state", "sangathan_mantri"]],
+    prabhari: [["state", "president"], ["state", "sangathan_mantri"]],
     sangathan_mantri: [["district", "president"], ["district", "prabhari"]],
   },
   assembly: {

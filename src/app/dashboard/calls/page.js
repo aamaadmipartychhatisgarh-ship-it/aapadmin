@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -10,6 +10,8 @@ import { useCallerPreview, isPreviewingCallerNow } from "@/lib/useCallerPreview"
 import { formatDate } from "@/lib/dateFormat";
 import { formatDurationHrMinSec } from "@/lib/callDuration";
 import CollapsibleSection from "@/components/CollapsibleSection";
+import FilterMultiSelect from "@/components/FilterMultiSelect";
+import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
 
 const STATUS_PILL = {
   "Phone Picked":   "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -32,7 +34,11 @@ export default function CallsPage() {
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
   const [designations, setDesignations] = useState([]);
-  const [designationId, setDesignationId] = useState("");
+  // Designation filter: the Contact Page / Zone Contact master (/api/designations) and grouping (lib/designationFilterGroups —
+  // Level-wise then Rank-wise, each post once, no retired / Lok Sabha-level designation). The server gets every id covered.
+  const [designationIds, setDesignationIds] = useState([]);
+  const designationGroups = useMemo(() => groupDesignationsForFilter(designations), [designations]);
+  const designationQueryIds = useMemo(() => expandDesignationFilterIds(designationIds, designationGroups), [designationIds, designationGroups]);
   const [statuses, setStatuses] = useState([]);
   const [statusId, setStatusId] = useState("");
   const [sentiment, setSentiment] = useState("");
@@ -63,13 +69,13 @@ export default function CallsPage() {
     const t = setTimeout(load, search ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, session, previewingCaller, search, designationId, statusId, sentiment, dateFrom, dateTo]);
+  }, [status, session, previewingCaller, search, designationIds, designationQueryIds, statusId, sentiment, dateFrom, dateTo]);
 
   async function load() {
     setLoading(true);
     const params = new URLSearchParams();
     if (search) params.set("search", search);
-    if (designationId) params.set("designation_id", designationId);
+    if (designationIds.length) params.set("designation_ids", designationQueryIds.join(","));
     if (statusId) params.set("status_id", statusId);
     if (sentiment) params.set("sentiment", sentiment);
     if (dateFrom) params.set("date_from", dateFrom);
@@ -117,10 +123,9 @@ export default function CallsPage() {
           onChange={(e) => setSearch(e.target.value)}
           className="flex-1 min-w-[180px] outline-none text-sm py-2"
         />
-        <select value={designationId} onChange={(e) => setDesignationId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
-          <option value="">All designations</option>
-          {designations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
+        <span data-testid="calls-designation-filter" className="inline-flex">
+          <FilterMultiSelect label="designations" items={designationGroups} selected={designationIds} onChange={setDesignationIds} searchable />
+        </span>
         <select value={statusId} onChange={(e) => setStatusId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
           <option value="">All statuses</option>
           {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

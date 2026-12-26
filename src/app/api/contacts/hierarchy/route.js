@@ -1,3 +1,4 @@
+import { activeDesignationSql } from "@/lib/designationRetired";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions, isSupervisor } from "@/lib/auth";
@@ -56,7 +57,8 @@ export async function GET(req) {
     const { searchParams } = new URL(req.url);
     const level = String(searchParams.get("level") || "district").toLowerCase();
     const groupExpr = LEVEL_EXPR[level];
-    if (!groupExpr) return NextResponse.json({ message: "Invalid level." }, { status: 400 });
+    // Lok Sabha-level designations are retired (lib/designationRetired) — the level is no longer offered.
+    if (!groupExpr || level === "lok_sabha") return NextResponse.json({ message: "Invalid level." }, { status: 400 });
     const designationId = parseInt(searchParams.get("designation_id"), 10);
     const hasDesignation = Number.isInteger(designationId) && designationId > 0;
 
@@ -69,7 +71,7 @@ export async function GET(req) {
       const notWrong = (await notWrongNumberClause("c")) + (await notNotInterestedClause("c")) + (await notPendingClause("c"));
       // Only State-level designations (PROMPT 14). Legacy rows with no level yet
       // (level IS NULL) still show so nothing disappears before migration.
-      const desConds = ["(d.level = 'state' OR d.level IS NULL)"];
+      const desConds = ["(d.level = 'state' OR d.level IS NULL)", activeDesignationSql("d")];
       const desParams = [];
       if (hasDesignation) { desConds.push("d.id = ?"); desParams.push(designationId); }
       const desWhere = "WHERE " + desConds.join(" AND ");
@@ -111,7 +113,7 @@ export async function GET(req) {
     //    District-level designations. Legacy rows with no level (NULL) still show
     //    at every level so nothing disappears before they are assigned one.
     //    Optionally narrowed further by the Designation dropdown.
-    const desConds = ["(level = ? OR level IS NULL)"];
+    const desConds = ["(level = ? OR level IS NULL)", activeDesignationSql("")];
     const desParams = [level];
     if (hasDesignation) { desConds.push("id = ?"); desParams.push(designationId); }
     const designations = await query(

@@ -67,6 +67,9 @@ export async function GET(req) {
     const assembly_id = searchParams.get("assembly_id");
     const status_id = searchParams.get("status_id");
     const designation_id = searchParams.get("designation_id");
+    // designation_ids (CSV): every designation id of the picked Designation filter entries (the Contact Page grouping —
+    // lib/designationFilterGroups — merges a post's Wing copies into one entry). Matched on the call's designation snapshot.
+    const designation_ids = [...new Set(String(searchParams.get("designation_ids") || "").split(",").map((v) => parseInt(v, 10)).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
     const sentiment = searchParams.get("sentiment");
     const user_id = searchParams.get("user_id");
     const search = searchParams.get("search");
@@ -104,6 +107,7 @@ export async function GET(req) {
     // the dataset matching every OTHER filter and stay stable no matter which
     // status is selected — picking "Phone Picked" must not make Picked == Total.
     if (designation_id) { where += " AND c.designation_id = ?"; params.push(designation_id); }
+    if (designation_ids.length) { where += ` AND c.designation_id IN (${designation_ids.map(() => "?").join(",")})`; params.push(...designation_ids); }
     if (sentiment) { where += " AND c.sentiment = ?"; params.push(sentiment); }
     if (search) {
       where += " AND (c.person_name LIKE ? OR c.phone_number LIKE ?)";

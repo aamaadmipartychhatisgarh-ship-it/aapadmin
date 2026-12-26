@@ -56,7 +56,7 @@ export default function VacanciesPage() {
           <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white" style={{ background: BRAND }}><UserCog size={22} /></div>
           <div>
             <h1 className="text-xl font-bold text-gray-900">Designation Vacancies &amp; Reminders</h1>
-            <p className="text-sm text-gray-500">Live vacant posts across State → Lok Sabha → District → Assembly → Block, with WhatsApp reminders to the responsible person.</p>
+            <p className="text-sm text-gray-500">Live vacant posts across State → District → Assembly → Block, with WhatsApp reminders to the responsible person.</p>
           </div>
         </div>
       </div>

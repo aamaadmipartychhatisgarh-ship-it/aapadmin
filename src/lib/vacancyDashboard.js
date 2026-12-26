@@ -1,5 +1,6 @@
 import { fetchIncompleteDesignation } from "@/lib/incompleteDesignations";
 import { fixedDesignationOrder } from "@/lib/vacancyDesignationList";
+import { activeDesignationSql } from "@/lib/designationRetired";
 import {
   TEAM_LEVELS, loadLocationIndex, loadResponsibleHolders,
   ancestryOf, resolveResponsible,
@@ -15,7 +16,9 @@ const LEVEL_LABEL = { state: "State", lok_sabha: "Lok Sabha", district: "Distric
 // designation is placed by its own Master Data level (designations.level), never by its name, and every position is one
 // (level x organisational unit x designation): a member counts only against the designation they hold AT THAT LEVEL, in the unit they
 // belong to, so a holder at one level never fills (or empties) a post at another. Block-level designations are not part of this page.
-const VACANCY_LEVELS = ["state", "lok_sabha", "district", "assembly"];
+// Lok Sabha-level designations are RETIRED (lib/designationRetired): the Lok Sabha level is no longer part of this page — no
+// level tab / filter, no posts, options or counts; totals come from the remaining levels only.
+const VACANCY_LEVELS = ["state", "district", "assembly"];
 // Every organisational level the Master Data can carry (State, Lok Sabha, District, Assembly, Block): used only to tell a
 // designation that simply belongs to another level from one with no usable level at all.
 const ORG_LEVELS = ["state", ...TEAM_LEVELS];
@@ -151,7 +154,8 @@ export async function buildVacancyDataset(session, filters = {}) {
       const anc = ancestryOf(index, level, r.location_id);
       // A real location whose parent chain is broken in the master (e.g. an
       // assembly with no district) — still a position, flagged for the data check.
-      const hierarchyIncomplete = (level === "assembly" && !anc.district_id) || (level === "district" && !anc.lok_sabha_id) || (level === "block" && !anc.assembly_id);
+      // (A District's parent is no longer a Lok Sabha — that level is retired — so a District is never flagged for it.)
+      const hierarchyIncomplete = (level === "assembly" && !anc.district_id) || (level === "block" && !anc.assembly_id);
       allRows.push({
         level,
         level_label: LEVEL_LABEL[level],
@@ -390,7 +394,7 @@ export async function buildVacancyDataset(session, filters = {}) {
   const noLevel = await query(
     `SELECT id, name, level FROM designations
       WHERE (level IS NULL OR TRIM(level) = '' OR level NOT IN (${validLevels.map(() => "?").join(",")}))
-        ${hasEnabled ? "AND (enabled = 1 OR enabled IS NULL)" : ""}
+        ${hasEnabled ? "AND (enabled = 1 OR enabled IS NULL)" : ""} AND ${activeDesignationSql("")}
       ORDER BY name`,
     validLevels
   );
@@ -400,7 +404,7 @@ export async function buildVacancyDataset(session, filters = {}) {
   const notListed = await query(
     `SELECT id, name, level FROM designations
       WHERE (level IS NULL OR TRIM(level) = '' OR level NOT IN (${ORG_LEVELS.map(() => "?").join(",")}))
-        ${hasEnabled ? "AND (enabled = 1 OR enabled IS NULL)" : ""}
+        ${hasEnabled ? "AND (enabled = 1 OR enabled IS NULL)" : ""} AND ${activeDesignationSql("")}
       ORDER BY name`,
     ORG_LEVELS
   );

@@ -1,6 +1,6 @@
 import { query } from "@/lib/db";
 import { districtZoneSql } from "@/lib/politicalHierarchy";
-import { isCaller } from "@/lib/permissions";
+import { isCaller, zoneIdsOf } from "@/lib/permissions";
 
 // Zone-wise access control for Worker/Voter Registration records.
 //
@@ -30,11 +30,12 @@ function callerAssemblyScope(session) {
   // may narrow it, but only to an assembly INSIDE that Zone - never beyond it.
   if (!zone) return { denied: true };
   const asm = Number(u.scope_assembly_id) || null;
+  const zs = zoneIdsOf(u).length ? zoneIdsOf(u) : [zone];
   return {
     sql: `SELECT a.id FROM locations a
             JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-           WHERE a.type = 'assembly' AND ${districtZoneSql("d.id")} = ?${asm ? " AND a.id = ?" : ""}`,
-    params: asm ? [zone, asm] : [zone],
+           WHERE a.type = 'assembly' AND ${districtZoneSql("d.id")} IN (${zs.map(() => "?").join(",")})${asm ? " AND a.id = ?" : ""}`,
+    params: asm ? [...zs, asm] : zs,
   };
 }
 

@@ -19,10 +19,6 @@ const STATUS_COLORS = {
   "Busy":           "#8B5CF6",
   "Switched Off":   "#0EA5E9",
 };
-const ZONE_COLORS = {
-  Raipur: "#164FA3", Bilaspur: "#10B981", Surguja: "#FCB712",
-  Durg: "#EF4444", Bastar: "#8B5CF6",
-};
 
 // Full analytics charts suite — extracted from the old standalone /dashboard/analytics
 // page so it can be embedded as a tab inside the Dashboard Overview (see
@@ -105,8 +101,12 @@ export default function AnalyticsPanel() {
     })),
   [data]);
 
+  // One bar per live District (Master Data sequence) + ONE labelled "Not mapped to a current District" bar for calls on a
+  // hidden older District (only when there are any). Calls with no District at all are only in the totals line.
   const stackedData = useMemo(() =>
-    (data?.stackedDistrict || []).map((r) => ({
+    [...(data?.stackedDistrict || []), ...(Number(data?.stackedDistrictUnmapped?.total) > 0 ? [{ ...data.stackedDistrictUnmapped, unmapped: true }] : [])].map((r) => ({
+      id: r.unmapped ? "unmapped" : r.district_id,
+      total: Number(r.total) || 0,
       district: r.district,
       Connected: Number(r.connected),
       "Not Picked": Number(r.no_answer),
@@ -114,8 +114,10 @@ export default function AnalyticsPanel() {
       Rejected: Number(r.rejected),
       Busy: Number(r.busy),
       "Switched Off": Number(r.switched_off),
+      Other: Number(r.other) || 0,
     })),
   [data]);
+  const sdTotals = data?.stackedDistrictTotals || null;
 
   // Top Agents bar data comes from the card's OWN date-scoped fetch (taData),
   // not the shared analytics payload, so its date filter is fully independent.
@@ -304,7 +306,7 @@ export default function AnalyticsPanel() {
           {/* Row 3: Stacked bar — district status mix */}
           <Panel title="District × Status Mix" icon={Layers}>
             {stackedData.length === 0 ? <Empty /> : (
-              // All 33 districts always show — scroll horizontally so every bar +
+              // Every live District of the Master Data always shows — scroll horizontally so every bar +
               // its label stays legible instead of being squeezed to fit.
               <div className="overflow-x-auto">
                 <div style={{ minWidth: Math.max(700, stackedData.length * 44), height: 350 }}>
@@ -321,10 +323,45 @@ export default function AnalyticsPanel() {
                       <Bar dataKey="Rejected" stackId="a" fill="#EF4444" />
                       <Bar dataKey="Busy" stackId="a" fill="#8B5CF6" />
                       <Bar dataKey="Switched Off" stackId="a" fill="#0EA5E9" />
+                      <Bar dataKey="Other" stackId="a" fill="#A1A1AA" />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
               </div>
+            )}
+            {/* Totals reconcile: sum of the District rows + not mapped to a current District + no District = all calls. */}
+            {sdTotals && (
+              <p className="mt-3 text-xs text-gray-600" data-testid="statusmix-totals">
+                Total calls <strong className="text-gray-900" data-testid="statusmix-total">{sdTotals.grand_total.toLocaleString("en-IN")}</strong> = Districts{" "}
+                <strong className="text-gray-900" data-testid="statusmix-sum-districts">{sdTotals.sum_of_districts.toLocaleString("en-IN")}</strong>
+                {" "}+ not mapped to a current District <strong className="text-gray-900" data-testid="statusmix-unmapped-total">{sdTotals.unmapped.toLocaleString("en-IN")}</strong>
+                {" "}+ no District recorded <strong className="text-gray-900" data-testid="statusmix-no-district">{sdTotals.no_district.toLocaleString("en-IN")}</strong>.
+              </p>
+            )}
+            {stackedData.length > 0 && (
+              <details className="mt-2 text-xs">
+                <summary className="cursor-pointer text-[#164FA3] font-medium">Show as table</summary>
+                <div className="overflow-x-auto mt-2">
+                  <table className="w-full text-xs" data-testid="statusmix-table">
+                    <thead className="bg-gray-50 text-left text-gray-600">
+                      <tr>
+                        <th className="px-2 py-1.5">District</th>
+                        {["Connected", "Not Picked", "Wrong Number", "Rejected", "Busy", "Switched Off", "Other"].map((h) => <th key={h} className="px-2 py-1.5 text-right">{h}</th>)}
+                        <th className="px-2 py-1.5 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {stackedData.map((r) => (
+                        <tr key={r.id} data-testid={r.id === "unmapped" ? "statusmix-unmapped" : `statusmix-district-${r.id}`} className="border-t border-gray-100">
+                          <td className="px-2 py-1.5 font-medium text-gray-800">{r.district}</td>
+                          {["Connected", "Not Picked", "Wrong Number", "Rejected", "Busy", "Switched Off", "Other"].map((h) => <td key={h} className="px-2 py-1.5 text-right text-gray-600">{r[h]}</td>)}
+                          <td className="px-2 py-1.5 text-right font-semibold text-gray-900" data-testid={r.id === "unmapped" ? "statusmix-unmapped-row-total" : `statusmix-district-${r.id}-total`}>{r.total}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
             )}
           </Panel>
 

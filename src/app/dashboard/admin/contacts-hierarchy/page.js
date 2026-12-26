@@ -10,7 +10,6 @@ import Avatar from "@/components/Avatar";
 const LEVELS = [
   { key: "state", label: "State" },
   { key: "zone", label: "Zone" },
-  { key: "lok_sabha", label: "Lok Sabha" },
   { key: "district", label: "District" },
   { key: "assembly", label: "Assembly" },
   { key: "block", label: "Block" },

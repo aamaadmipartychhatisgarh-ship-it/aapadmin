@@ -37,6 +37,8 @@ function targetInfo(district) {
 
 export default function TerritoryMap() {
   const [districts, setDistricts] = useState([]);
+  const [zoneList, setZoneList] = useState([]); // live Zones in the Master Data (Excel) sequence, from /api/map
+  const [unmapped, setUnmapped] = useState(null); // workers / calls still saved on a hidden older District (one figure)
   const [overall, setOverall] = useState(null); // overall unique workers vs the district figures (roles that see every district)
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
@@ -46,7 +48,10 @@ export default function TerritoryMap() {
   useEffect(() => { load(); }, []);
   async function load() {
     const r = await fetch("/api/map");
-    if (r.ok) { const d = await r.json(); setDistricts(d.districts || []); setOverall(d.workers_overall || null); }
+    if (r.ok) {
+      const d = await r.json();
+      setDistricts(d.districts || []); setZoneList(d.zones || []); setUnmapped(d.unmapped || null); setOverall(d.workers_overall || null);
+    }
     setLoading(false);
   }
   // Keep the map current without a manual refresh.
@@ -57,19 +62,29 @@ export default function TerritoryMap() {
     return () => { window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
   }, []);
 
-  // Inside each Division, the district with the HIGHEST Strength % comes first (then more workers, then by name); a district
-  // with no target (no %) goes last. Divisions keep their order.
+  // Zones are the primary grouping, in the Master Data (Excel) sequence; under each Zone exactly the live Districts whose
+  // parent is that Zone (grouped by zone ID, never by name). Inside a Zone, the district with the HIGHEST Strength % comes
+  // first (then more workers, then by name); a district with no target (no %) goes last. A live District whose Zone is not a
+  // current Zone is shown under "Not under a current Zone" instead of disappearing.
   const byStrength = (a, b) => {
     const ta = targetInfo(a), tb = targetInfo(b);
     const pa = ta.hasTarget ? ta.pct : -1, pb = tb.hasTarget ? tb.pct : -1;
     return (pb - pa) || (tb.workers - ta.workers) || String(a.name || "").localeCompare(String(b.name || ""));
   };
   const zones = useMemo(() => {
-    const m = {};
-    districts.forEach((d) => { (m[d.zone_name] = m[d.zone_name] || []).push(d); });
-    return Object.entries(m).map(([z, items]) => [z, [...items].sort(byStrength)]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [districts]);
+    const byZone = new Map();
+    districts.forEach((d) => {
+      const k = d.zone_id == null ? "none" : String(d.zone_id);
+      if (!byZone.has(k)) byZone.set(k, []);
+      byZone.get(k).push(d);
+    });
+    const out = zoneList.map((z) => ({ id: z.id, name: z.name, items: [...(byZone.get(String(z.id)) || [])].sort(byStrength) }));
+    const known = new Set(zoneList.map((z) => String(z.id)));
+    // Districts whose Zone id is not in the list (not a current Zone): one clearly labelled group, last.
+    const orphans = [...byZone.entries()].filter(([k]) => !known.has(k)).flatMap(([, items]) => items);
+    if (orphans.length) out.push({ id: "none", name: "Not under a current Zone", items: orphans.sort(byStrength) });
+    return out;
+  }, [districts, zoneList]);
 
   const hovered = hoveredId ? districts.find((d) => d.id === hoveredId) : null;
 
@@ -106,17 +121,19 @@ export default function TerritoryMap() {
                     { header: "Band", flex: 1 },
                   ],
                   // Same order as the screen: Division by Division, highest Strength % first.
-                  rows: zones.flatMap(([, items]) => items).map((d) => {
+                  rows: zones.flatMap((z) => z.items).map((d) => {
                     const t = targetInfo(d);
                     return [
-                      d.zone_name || "—",
+                      d.zone_name || "Not under a current Zone",
                       d.name || "—",
                       t.workers,
                       t.hasTarget ? t.target : "—",
                       t.hasTarget ? `${t.label}%` : "—",
                       t.hasTarget ? t.band : "no target",
                     ];
-                  }),
+                  }).concat(unmapped && unmapped.worker_count > 0
+                    ? [["—", unmapped.label || "Not mapped to a current District", unmapped.worker_count, "—", "—", "—"]]
+                    : []),
                 },
               })}
             />
@@ -126,9 +143,12 @@ export default function TerritoryMap() {
 
       {overall && (
         <p className="-mt-2 mb-4 text-xs text-gray-600" data-testid="map-worker-reconciliation">
-          Total workers <strong className="text-gray-900">{overall.total.toLocaleString("en-IN")}</strong> = in a district{" "}
-          <strong className="text-gray-900">{overall.sum_of_districts.toLocaleString("en-IN")}</strong> + not mapped to a district{" "}
-          <strong className="text-gray-900">{overall.unmapped.toLocaleString("en-IN")}</strong>
+          Total workers <strong className="text-gray-900" data-testid="orgmap-total">{overall.total.toLocaleString("en-IN")}</strong> = in a current district{" "}
+          <strong className="text-gray-900" data-testid="orgmap-sum-districts">{overall.sum_of_districts.toLocaleString("en-IN")}</strong>
+          {" "}+ on an older District no longer in the master{" "}
+          <strong className="text-gray-900" data-testid="orgmap-unmapped-total">{(overall.on_hidden_district || 0).toLocaleString("en-IN")}</strong>
+          {" "}+ no District recorded{" "}
+          <strong className="text-gray-900" data-testid="orgmap-no-district">{overall.unmapped.toLocaleString("en-IN")}</strong>
           {overall.unmapped > 0 ? ` (${overall.no_district.toLocaleString("en-IN")} with no district/assembly, ${overall.invalid_district.toLocaleString("en-IN")} with an invalid one)` : ""}.
           {overall.duplicates_excluded > 0 ? ` Counted once per person: ${overall.duplicates_excluded.toLocaleString("en-IN")} repeat contact record${overall.duplicates_excluded === 1 ? "" : "s"} of the same number not counted.` : ""}
         </p>
@@ -136,20 +156,22 @@ export default function TerritoryMap() {
 
       {loading ? (
         <div className="flex h-48 items-center justify-center"><Loader2 className="animate-spin text-[#164FA3]" /></div>
-      ) : districts.length === 0 ? (
+      ) : districts.length === 0 && zones.length === 0 ? (
         <div className="text-center py-12 text-gray-400"><MapIcon size={36} className="mx-auto text-gray-300 mb-3" />No territory data available.</div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
-            {zones.map(([zone, items]) => (
-              <div key={zone}>
-                <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wide mb-3">{zone} Division</h3>
+            {zones.map(({ id: zoneId, name: zone, items }) => (
+              <div key={zoneId} data-testid={`orgmap-zone-${zoneId}`}>
+                <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wide mb-3">{zone}</h3>
+                {items.length === 0 && <p className="text-xs text-gray-400" data-testid={`orgmap-zone-${zoneId}-empty`}>No District under this Zone in the Master Data.</p>}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {items.map((d) => {
                     const t = targetInfo(d);
                     return (
                     <button
                       key={d.id}
+                      data-testid={`orgmap-district-${d.id}`}
                       ref={(el) => { tileRefs.current[d.id] = el; }}
                       onClick={() => setSelected(d)}
                       onMouseEnter={() => setHoveredId(d.id)}
@@ -165,6 +187,18 @@ export default function TerritoryMap() {
                 </div>
               </div>
             ))}
+            {/* Workers still saved on a hidden older (legacy / removed) District — one labelled tile, never a tile per hidden
+                District, so nothing silently drops out of the totals. */}
+            {unmapped && (unmapped.worker_count > 0 || unmapped.call_count > 0) && (
+              <div data-testid="orgmap-unmapped" className="rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 p-4 text-sm text-gray-700">
+                <div className="font-bold">{unmapped.label || "Not mapped to a current District"}</div>
+                <div className="text-xs text-gray-500 mt-0.5">Saved on an older District that is no longer in the District master.</div>
+                <div className="mt-2 text-xs">
+                  Workers <strong className="text-gray-900" data-testid="orgmap-unmapped-workers">{Number(unmapped.worker_count || 0).toLocaleString("en-IN")}</strong>
+                  {" · "}Calls <strong className="text-gray-900">{Number(unmapped.call_count || 0).toLocaleString("en-IN")}</strong>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Detail panel */}
@@ -182,7 +216,7 @@ export default function TerritoryMap() {
                   <div className="flex items-start justify-between">
                     <div>
                       <h3 className="text-xl font-bold text-gray-900">{selected.name}</h3>
-                      <p className="text-sm text-gray-500">{selected.zone_name} Division</p>
+                      <p className="text-sm text-gray-500">{selected.zone_name || "Not under a current Zone"}</p>
                     </div>
                     <button onClick={() => setSelected(null)} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
                   </div>
@@ -234,7 +268,7 @@ export default function TerritoryMap() {
           return (
           <div className="p-3 text-sm space-y-1">
             <div className="font-bold text-gray-900">{hovered.name}</div>
-            <div className="text-xs text-gray-400 mb-1.5">{hovered.zone_name} Division{ht.hasTarget ? ` · ${ht.label}% of target` : ""}</div>
+            <div className="text-xs text-gray-400 mb-1.5">{hovered.zone_name || "Not under a current Zone"}{ht.hasTarget ? ` · ${ht.label}% of target` : ""}</div>
             <div className="flex justify-between"><span className="text-gray-500">Workers</span><strong className="text-gray-800">{ht.workers.toLocaleString("en-IN")} / {ht.hasTarget ? ht.target.toLocaleString("en-IN") : "—"}</strong></div>
             <div className="flex justify-between"><span className="text-gray-500">Target Completion</span><strong className="text-gray-800">{ht.hasTarget ? `${ht.label}%` : "—"}</strong></div>
             <div className="flex justify-between"><span className="text-gray-500">Contacts</span><strong className="text-gray-800">{hovered.contact_count}</strong></div>

@@ -6,7 +6,7 @@ import { pageAllowed } from "@/lib/pageAccess";
 import { MAIN_WING_FILTER } from "@/lib/vacancyDashboard";
 import { buildVacancyTree } from "@/lib/vacancyTree";
 
-// GET /api/vacancies/tree — the Designation Vacancies Tree Map (State -> Lok Sabha -> District -> Assembly),
+// GET /api/vacancies/tree — the Designation Vacancies Tree Map (State -> District -> Assembly; Lok Sabha level retired),
 // built from the same live dataset as /api/vacancies. Same gate (the "vacancies" page key) and the same
 // territory scope, so a user only ever sees the posts — and proposed people — of the areas they may see.
 export const dynamic = "force-dynamic";

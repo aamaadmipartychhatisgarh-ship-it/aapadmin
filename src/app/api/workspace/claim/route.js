@@ -15,6 +15,7 @@ import { buildAssignedFilters } from "@/lib/workspaceFilters";
 import { parseContactId } from "@/lib/contactId";
 import { isMemberContact } from "@/lib/memberWorkflow";
 import { isTemporaryCaller } from "@/lib/callerType";
+import { userZoneIds } from "@/lib/userTerritory";
 
 // Body: { contact_id?: number }
 // If contact_id given: claim that specific contact (must be assigned to user OR in pool with same district).
@@ -88,7 +89,8 @@ export async function POST(req) {
         // An UNASSIGNED contact may be opened directly only from this caller's own territory (their Zone, else their home
         // district) — the same pool Start Next Call uses. Their own assignments are always openable.
         const [[meT]] = await conn.execute(`SELECT home_district_id, scope_zone_id FROM users WHERE id = ?`, [userId]);
-        const poolTerr = meT?.scope_zone_id ? zoneMatch(meT.scope_zone_id, "")
+        const zonesT = await userZoneIds(userId);   // every Zone of the caller — any of them is their pool
+        const poolTerr = zonesT.length ? zoneMatch(zonesT, "")
           : meT?.home_district_id ? { where: " AND district_id = ?", params: [meT.home_district_id] } : { where: " AND 1 = 0", params: [] };
         // A caller can re-open a contact assigned to them at any time — including
         // one with a future-dated follow-up reminder (so a same-day call-back
@@ -108,13 +110,14 @@ export async function POST(req) {
         row = rows[0];
       } else {
         const [[me]] = await conn.execute(`SELECT home_district_id, scope_zone_id FROM users WHERE id = ?`, [userId]);
-        if (!temporary && !me?.home_district_id && !me?.scope_zone_id) {
+        const myZones = await userZoneIds(userId);   // every Zone of the caller (primary first)
+        if (!temporary && !me?.home_district_id && !myZones.length) {
           await conn.rollback();
           return NextResponse.json({ message: "No territory set. Ask an admin to assign a zone." }, { status: 400 });
         }
-        // Territory: the caller's zone if set, otherwise their home district.
-        const terr = !me?.scope_zone_id && !me?.home_district_id ? { where: " AND 1 = 0", params: [] } : me.scope_zone_id
-          ? zoneMatch(me.scope_zone_id, "")
+        // Territory: the caller's zone(s) if set (the union), otherwise their home district.
+        const terr = !myZones.length && !me?.home_district_id ? { where: " AND 1 = 0", params: [] } : myZones.length
+          ? zoneMatch(myZones, "")
           : { where: " AND district_id = ?", params: [me.home_district_id] };
         // Explicit assignments are NOT zone-restricted: a contact assigned to
         // this caller is always claimable by them (mirrors the Assigned-to-You

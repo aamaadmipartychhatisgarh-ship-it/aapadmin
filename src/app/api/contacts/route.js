@@ -206,10 +206,11 @@ export async function GET(req) {
          ORDER BY cx.called_at DESC, cx.id DESC LIMIT 1
       ) = c.phone_number`;
     }
-    // Geographic scope: the role's scope, or — for a caller — EXACTLY their current Zone (the same Zone rule as the Admin
+    // Geographic scope: the role's scope, or — for a caller — EXACTLY their current Zone(s) — the union of every assigned
+    // Zone; a zone_id filter is ANDed on top, so asking for another Zone returns nothing (the same Zone rule as the Admin
     // list's Zone filter), so Zone Contacts and the Admin Contact List always show the same contacts for the same filters.
     // (A caller's own added contacts filed in another Zone are no longer listed here; they belong to that Zone.)
-    const scope = callerZone ? zoneContactClause(callerZone.zoneId, "c", callerZone.userId) : scopeFilterSync(session.user, "c");
+    const scope = callerZone ? zoneContactClause(callerZone.zoneIds, "c", callerZone.userId) : scopeFilterSync(session.user, "c");
     where += " " + scope.where;
     params.push(...scope.params);
 
@@ -365,8 +366,12 @@ export async function GET(req) {
     // can show it and offer only that Zone's District / Assembly options.
     let caller_zone;
     if (callerZone) {
-      const [z] = callerZone.zoneId ? await query("SELECT id, name FROM locations WHERE id = ?", [callerZone.zoneId]) : [];
-      caller_zone = { zone_id: callerZone.zoneId, zone_name: z?.name || null };
+      // zone_id / zone_name = the primary Zone (older clients); zone_ids / zones = every assigned Zone.
+      const ids = callerZone.zoneIds || [];
+      const zr = ids.length ? await query(`SELECT id, name FROM locations WHERE id IN (${ids.map(() => "?").join(",")})`, ids) : [];
+      const byId = new Map(zr.map((r) => [Number(r.id), r.name]));
+      const zones = ids.map((id) => ({ id, name: byId.get(Number(id)) || null }));
+      caller_zone = { zone_id: callerZone.zoneId, zone_name: zones[0]?.name || null, zone_ids: ids, zones };
     }
     return NextResponse.json(
       { contacts, total, page, page_size: pageSize,

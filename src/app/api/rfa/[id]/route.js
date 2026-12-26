@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
-import { ensureRfaSchema, rfaAccess, rfaScope, alreadyEnteredMap } from "@/lib/rfa";
+import { ensureRfaSchema, rfaAccess, rfaReviewVisible as reviewVisible, alreadyEnteredMap } from "@/lib/rfa";
 
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
@@ -45,13 +45,6 @@ export async function PATCH(req, { params }) {
     console.error("[rfa] decide:", err?.sqlMessage || err?.message || err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });
   }
-}
-
-async function reviewVisible(rid, access) {
-  if (!Number.isInteger(rid) || rid <= 0) return false;
-  const sc = rfaScope(access, "c");
-  const rows = await query(`SELECT r.id FROM contact_rfa_reviews r LEFT JOIN contacts c ON c.id = r.contact_id WHERE r.id = ?${sc.where}`, [rid, ...sc.params]);
-  return rows.length > 0;
 }
 
 // DELETE /api/rfa/[id] — REMOVE an "Already Entered" entry from the RfA Review / Correct list. Only the review row is marked

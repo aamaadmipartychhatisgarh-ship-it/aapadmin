@@ -1,4 +1,5 @@
 import { districtZoneSql } from "@/lib/politicalHierarchy";
+import { zoneIdsOf } from "@/lib/permissions";
 
 // Dedicated scoping for the Supervisor Contacts Distribution module ONLY.
 // scopeFilterSync (permissions.js) intentionally treats `supervisor` as
@@ -28,9 +29,10 @@ function assignedDistricts(user) {
   return [...new Set([...(user.home_district_id ? [Number(user.home_district_id)] : []), ...(t.all || []).map(Number)])].filter((n) => n > 0);
 }
 const ph = (ids) => ids.map(() => "?").join(",");
-// Districts of a Zone (bound twice): directly under it, or under one of its older Lok Sabhas.
-const ZONE_DISTRICTS_SQL = `SELECT d.id FROM locations d LEFT JOIN locations p ON p.id = d.parent_id
-   WHERE d.type = 'district' AND (d.parent_id = ? OR (p.type = 'lok_sabha' AND p.parent_id = ?))`;
+// Districts of a list of Zones (`n` ids, bound twice: [...zones, ...zones]): directly under one of them, or under one of
+// their older Lok Sabhas. A supervisor with several Zones reaches the UNION of them (zoneIdsOf, primary first).
+const zoneDistrictsSql = (n) => `SELECT d.id FROM locations d LEFT JOIN locations p ON p.id = d.parent_id
+   WHERE d.type = 'district' AND (d.parent_id IN (${Array(n).fill("?").join(",")}) OR (p.type = 'lok_sabha' AND p.parent_id IN (${Array(n).fill("?").join(",")})))`;
 
 export function supervisorScopeFilter(user, alias = "") {
   const tag = alias ? `${alias}.` : "";
@@ -48,12 +50,13 @@ export function supervisorScopeFilter(user, alias = "") {
   if (user?.home_district_id) {
     return { where: `AND ${tag}district_id = ?`, params: [user.home_district_id] };
   }
-  if (user?.scope_zone_id) {
+  const zones = zoneIdsOf(user);
+  if (zones.length) {
     return {
       where: `AND ${tag}district_id IN (
-        ${ZONE_DISTRICTS_SQL}
+        ${zoneDistrictsSql(zones.length)}
       )`,
-      params: [user.scope_zone_id, user.scope_zone_id],
+      params: [...zones, ...zones],
     };
   }
   // No territory configured → full oversight, consistent with scopeFilterSync's
@@ -83,12 +86,13 @@ export function supervisorCallerScopeFilter(user, alias = "") {
   if (user?.home_district_id) {
     return { where: `AND ${tag}home_district_id = ?`, params: [user.home_district_id] };
   }
-  if (user?.scope_zone_id) {
+  const zones = zoneIdsOf(user);
+  if (zones.length) {
     return {
       where: `AND ${tag}home_district_id IN (
-        ${ZONE_DISTRICTS_SQL}
+        ${zoneDistrictsSql(zones.length)}
       )`,
-      params: [user.scope_zone_id, user.scope_zone_id],
+      params: [...zones, ...zones],
     };
   }
   // No territory configured → all callers (full oversight), mirroring
@@ -157,8 +161,19 @@ export async function supervisorTerritory(user, query) {
     };
   }
 
-  if (user.scope_zone_id) {
-    const rows = await query("SELECT id, name FROM locations WHERE id = ?", [user.scope_zone_id]);
+  const zones = zoneIdsOf(user);
+  if (zones.length > 1) {
+    // Several Zones → nothing is pre-locked (the supervisor picks among them); the server filter keeps them inside.
+    // Same "multi" shape as several assigned Districts (the Contacts module already offers exactly `districts`), plus
+    // the Zones themselves for display.
+    const rows = await query(`SELECT id, name FROM locations WHERE id IN (${ph(zones)})`, zones);
+    const byId = new Map(rows.map((r) => [Number(r.id), r]));
+    const list = zones.map((z) => byId.get(z)).filter(Boolean).map((r) => ({ id: r.id, name: r.name }));
+    const ds = await query(`SELECT id, name FROM locations WHERE id IN (${zoneDistrictsSql(zones.length)}) ORDER BY name`, [...zones, ...zones]);
+    return { level: "multi", zone: null, district: null, assembly: null, zones: list, districts: ds.map((r) => ({ id: r.id, name: r.name })) };
+  }
+  if (zones.length) {
+    const rows = await query("SELECT id, name FROM locations WHERE id = ?", [zones[0]]);
     const r = rows[0];
     if (!r) return null;
     return { level: "zone", zone: { id: r.id, name: r.name }, district: null, assembly: null };

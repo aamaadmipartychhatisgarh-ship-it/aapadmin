@@ -5,7 +5,7 @@ import { isTopAdmin } from "@/lib/permissions";
 import { query, getPool } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import bcrypt from "bcryptjs";
-import { saveTerritory } from "@/lib/userTerritory";
+import { saveTerritory, userZoneIds, validateZoneIds, saveZones } from "@/lib/userTerritory";
 import { ensureCallerTypeColumn, normalizeCallerType } from "@/lib/callerType";
 
 export async function PUT(req, { params }) {
@@ -30,7 +30,8 @@ export async function PUT(req, { params }) {
     const vals = [];
 
     // Plain column updates.
-    const allowed = ["role", "home_district_id", "is_active", "scope_zone_id", "scope_assembly_id"];
+    // (Zones are saved separately below — zone_ids / scope_zone_id.)
+    const allowed = ["role", "home_district_id", "is_active", "scope_assembly_id"];
     for (const f of allowed) {
       if (f in data) {
         sets.push(`${f} = ?`);
@@ -62,16 +63,31 @@ export async function PUT(req, { params }) {
     if ("caller_type" in data && (await ensureCallerTypeColumn())) {
       sets.push("caller_type = ?"); vals.push(normalizeCallerType(data.caller_type));
     }
+    // One or more Zones: `zone_ids` (the full list), or the older single `scope_zone_id` (= exactly that one Zone, or none).
+    // Validated BEFORE anything is written: every id must be a live Zone, or a Zone the user already holds (an older Zone
+    // stays until removed); duplicates are dropped.
+    let zoneSave = null;
+    if ("zone_ids" in data || "scope_zone_id" in data) {
+      const requested = "zone_ids" in data ? data.zone_ids : (data.scope_zone_id ? [data.scope_zone_id] : []);
+      const chk = await validateZoneIds(requested, await userZoneIds(Number(id)));
+      if (chk.error) return NextResponse.json({ message: chk.error }, { status: 400 });
+      zoneSave = chk.ids;
+    }
     // Lok Sabha is no longer assignable: a lok_sabha_ids value in the body is ignored (older stored values stay).
     const terr = "district_ids" in data;
-    if (sets.length === 0 && !terr) return NextResponse.json({ message: "No fields to update" }, { status: 400 });
+    if (sets.length === 0 && !terr && !zoneSave) return NextResponse.json({ message: "No fields to update" }, { status: 400 });
     if (sets.length) {
       vals.push(id);
       await query(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, vals);
     }
     // One or more Districts — saved after the plain columns so the District list decides the user's District.
     if (terr) await saveTerritory(Number(id), { district_ids: data.district_ids });
-    return NextResponse.json({ ok: true });
+    let zoneIds;
+    if (zoneSave) {
+      zoneIds = await saveZones(Number(id), zoneSave);
+      await logAudit(session, { action: "user.zones", entityType: "user", entityId: String(id), details: { zone_ids: zoneIds } }).catch(() => {});
+    }
+    return NextResponse.json({ ok: true, ...(zoneIds ? { zone_ids: zoneIds } : {}) });
   } catch (err) {
     console.error("users PUT error:", err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

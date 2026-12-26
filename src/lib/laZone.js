@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { normalizeRole, ROLES } from "@/lib/permissions";
+import { userZoneIds } from "@/lib/userTerritory";
 import { isTemporaryCaller } from "@/lib/callerType";
 
 // LEADER ASSESSMENT + POLLING STATION AREA — ZONE-WISE ACCESS FOR CALLERS.
@@ -19,11 +20,13 @@ export async function laCallerZone(session) {
   if (await isTemporaryCaller(session.user.id)) return null;
   const [u] = await query("SELECT u.scope_zone_id AS z, l.name FROM users u LEFT JOIN locations l ON l.id = u.scope_zone_id WHERE u.id = ?", [session.user.id]);
   if (!u?.z) return null;
+  const zs = await userZoneIds(session.user.id);
+  if (!zs.length) zs.push(Number(u.z));
   const rows = await query(
     `SELECT a.id FROM la_assemblies a
        JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
        JOIN locations dl ON dl.id = ml.parent_id AND dl.type = 'district'
-      WHERE ${districtZoneSql("dl.id")} = ?`, [u.z]).catch(() => []);
+      WHERE ${districtZoneSql("dl.id")} IN (${zs.map(() => "?").join(",")})`, zs).catch(() => []);
   return { zoneId: u.z, zoneName: u.name || null, laIds: new Set(rows.map((r) => Number(r.id))) };
 }
 

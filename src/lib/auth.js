@@ -2,7 +2,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { query } from "@/lib/db";
 import bcrypt from "bcryptjs";
 import { ensureWorkerDefaultPasswords } from "@/lib/workerCredentials";
-import { isOversight, isAdmin as isAdminRole, OVERSIGHT_ROLES } from "@/lib/permissions";
+import { isOversight, isAdmin as isAdminRole, OVERSIGHT_ROLES, zoneIdsOf } from "@/lib/permissions";
 import { loadScopeRow } from "@/lib/userTerritory";
 
 // A user's assigned area (Zone / Districts / Assembly) is re-read from the database at most this often, so a
@@ -55,6 +55,7 @@ export const authOptions = {
             photo_url: user.photo_url ?? null,
             home_district_id: user.home_district_id ?? null,
             scope_zone_id: user.scope_zone_id ?? null,
+            scope_zone_ids: zoneIdsOf(user),   // every assigned Zone, primary first
             scope_lok_sabha_id: user.scope_lok_sabha_id ?? null,
             scope_assembly_id: user.scope_assembly_id ?? null,
           };
@@ -73,6 +74,7 @@ export const authOptions = {
         token.photo_url = user.photo_url ?? null;
         token.home_district_id = user.home_district_id ?? null;
         token.scope_zone_id = user.scope_zone_id ?? null;
+        token.scope_zone_ids = user.scope_zone_ids ?? zoneIdsOf(user);
         token.scope_lok_sabha_id = user.scope_lok_sabha_id ?? null;
         token.scope_assembly_id = user.scope_assembly_id ?? null;
       }
@@ -88,6 +90,7 @@ export const authOptions = {
           if (sc) {
             token.home_district_id = sc.home_district_id;
             token.scope_zone_id = sc.scope_zone_id;
+            token.scope_zone_ids = sc.scope_zone_ids;
             token.scope_lok_sabha_id = sc.scope_lok_sabha_id;
             token.scope_assembly_id = sc.scope_assembly_id;
             token.territory = sc.territory;
@@ -107,6 +110,8 @@ export const authOptions = {
         session.user.photo_url = token.photo_url ?? null;
         session.user.home_district_id = token.home_district_id ?? null;
         session.user.scope_zone_id = token.scope_zone_id ?? null;
+        // Every assigned Zone (primary first). An older token without the list → just its single Zone.
+        session.user.scope_zone_ids = Array.isArray(token.scope_zone_ids) ? token.scope_zone_ids : zoneIdsOf(token);
         session.user.scope_lok_sabha_id = token.scope_lok_sabha_id ?? null;
         session.user.scope_assembly_id = token.scope_assembly_id ?? null;
         session.user.territory = token.territory ?? null;   // { ls, d, all } — assigned Districts (+ older Lok Sabha list), or null

@@ -6,7 +6,7 @@ import { pageAllowed, setUserPages } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import bcrypt from "bcryptjs";
-import { ensureTerritoryColumns, saveTerritory, parseIds, namesFor } from "@/lib/userTerritory";
+import { ensureTerritoryColumns, saveTerritory, parseIds, namesFor, zoneIdsOf, validateZoneIds, saveZones } from "@/lib/userTerritory";
 import { ensureCallerTypeColumn, normalizeCallerType } from "@/lib/callerType";
 
 export async function POST(req) {
@@ -18,7 +18,7 @@ export async function POST(req) {
       return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    const { username, password, role, home_district_id, scope_zone_id, scope_assembly_id, page_keys, district_ids, caller_type } = await req.json();
+    const { username, password, role, home_district_id, scope_zone_id, zone_ids, scope_assembly_id, page_keys, district_ids, caller_type } = await req.json();
 
     if (!username || !password) {
       return Response.json({ message: "Username and password are required" }, { status: 400 });
@@ -40,12 +40,18 @@ export async function POST(req) {
       return Response.json({ message: "Worker accounts are created from Member Accounts, not the User Page." }, { status: 400 });
     }
     const userRole = ASSIGNABLE_ROLES.includes(role) ? role : "caller";
+    // One or more Zones: `zone_ids` (list, first = primary), or the older single `scope_zone_id`. Every id must be a live
+    // Zone; duplicates are dropped.
+    const zoneCheck = await validateZoneIds(zone_ids !== undefined ? zone_ids : (scope_zone_id ? [scope_zone_id] : []));
+    if (zoneCheck.error) return Response.json({ message: zoneCheck.error }, { status: 400 });
 
     const ins = await query(
       `INSERT INTO users (username, password, role, home_district_id, scope_zone_id, scope_assembly_id)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [username, hashedPassword, userRole, home_district_id || null, scope_zone_id || null, scope_assembly_id || null]
+      [username, hashedPassword, userRole, home_district_id || null, zoneCheck.ids[0] || null, scope_assembly_id || null]
     );
+    await ensureTerritoryColumns();
+    if (zoneCheck.ids.length) await saveZones(ins.insertId, zoneCheck.ids);
     // CRITICAL (exact-assignment model): every new user is Page-Access MANAGED
     // from creation with EXACTLY the pages the admin selected (empty by default).
     // Being managed means their access is precisely their grants — they do NOT
@@ -63,7 +69,7 @@ export async function POST(req) {
       await saveTerritory(ins.insertId, { district_ids });
     }
 
-    await logAudit(session, { action: "user.create", entityType: "user", entityId: ins.insertId, details: { username, role: userRole, pages: initialPages } });
+    await logAudit(session, { action: "user.create", entityType: "user", entityId: ins.insertId, details: { username, role: userRole, pages: initialPages, zone_ids: zoneCheck.ids } });
 
     return Response.json({ message: "User created successfully", id: ins.insertId }, { status: 201 });
   } catch (error) {
@@ -90,7 +96,7 @@ export async function GET() {
       `SELECT u.id, u.username, u.role, u.created_at, u.last_seen_at, u.is_active,
               u.home_district_id, l.name AS home_district_name,
               u.scope_zone_id, z.name AS zone_name, u.scope_assembly_id, u.photo_url,
-              u.scope_lok_sabha_id, u.scope_lok_sabha_ids, u.scope_district_ids${hasCt ? ", u.caller_type" : ""}
+              u.scope_zone_ids, u.scope_lok_sabha_id, u.scope_lok_sabha_ids, u.scope_district_ids${hasCt ? ", u.caller_type" : ""}
          FROM users u
          LEFT JOIN locations l ON l.id = u.home_district_id
          LEFT JOIN locations z ON z.id = u.scope_zone_id
@@ -100,8 +106,13 @@ export async function GET() {
     // Lok Sabha is no longer a political location: an older user who still carries a stored Lok Sabha territory gets
     // only `legacy_lok_sabha_names` (read-only, so the Users page can ask an Admin to assign Districts instead). The
     // stored values are never changed here.
-    const names = await namesFor(users.flatMap((u) => [...parseIds(u.scope_lok_sabha_ids), ...parseIds(u.scope_district_ids), u.scope_lok_sabha_id, u.home_district_id]));
+    const names = await namesFor(users.flatMap((u) => [...parseIds(u.scope_lok_sabha_ids), ...parseIds(u.scope_district_ids), u.scope_lok_sabha_id, u.home_district_id, ...zoneIdsOf(u)]));
     for (const u of users) {
+      // Every assigned Zone (primary first = scope_zone_id; zone_name stays the primary's name for older readers).
+      u.zone_ids = zoneIdsOf(u);
+      u.zones = u.zone_ids.map((id) => ({ id, name: names.get(id) || `#${id}` }));
+      u.zone_names = u.zones.map((z) => z.name);
+      delete u.scope_zone_ids;
       const ls = parseIds(u.scope_lok_sabha_ids);
       const d = parseIds(u.scope_district_ids);
       const oldLs = ls.length ? ls : parseIds(u.scope_lok_sabha_id);

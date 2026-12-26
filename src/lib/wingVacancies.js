@@ -49,7 +49,8 @@ import { OTHER_WINGS, otherWingOf, owAllowed, owRoleOfBase, OW_ROLES, OW_STRUCTU
 // (designations.wing + wing_base_id → wing_designations.base_name): identified by ids, never by matching names, and never
 // through another Wing's or a shared designation. The text above describing President / Prabhari / General Secretary and
 // "same role one level up" is superseded by that rule set.
-export const WING_VACANCY_LEVELS = ["state", "lok_sabha", "district", "assembly"];
+// Lok Sabha-level designations are RETIRED (lib/designationRetired): no Lok Sabha Wing posts, level, counts or responsibility.
+export const WING_VACANCY_LEVELS = ["state", "district", "assembly"];
 const LEVEL_LABEL = { state: "State", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly" };
 export const WING_ROLES = OW_ROLES.map((r) => ({ key: r.key, label: r.label }));
 const ROLE_LABEL = Object.fromEntries(WING_ROLES.map((r) => [r.key, r.label]));

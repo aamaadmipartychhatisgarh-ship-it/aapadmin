@@ -15,6 +15,7 @@ import { hasWrongNumberColumn, hasFollowUpTimeColumn, ensureNotInterestedColumns
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { dueClause, laterClause } from "@/lib/followup";
 import { buildAssignedFilters } from "@/lib/workspaceFilters";
+import { userZoneIds, namesFor } from "@/lib/userTerritory";
 
 // Returns:
 //   assigned: contacts explicitly assigned to this caller, not yet completed
@@ -58,6 +59,10 @@ export async function GET(req) {
         WHERE u.id = ?`,
       [userId]
     );
+    // EVERY Zone of the caller (primary first) — the pool is the union of them.
+    const myZones = await userZoneIds(userId);
+    const zoneNames = await namesFor(myZones);
+    const myZoneList = myZones.map((id) => ({ id, name: zoneNames.get(id) || null }));
 
     // NOTE: contacts EXPLICITLY assigned to this caller always appear regardless
     // of zone — an admin/supervisor deliberately assigned them. The zone
@@ -229,10 +234,10 @@ export async function GET(req) {
       [userId]
     );
 
-    // Territory pool: the caller's zone if set, else their home district.
+    // Territory pool: the caller's zone(s) if set (any of them), else their home district.
     let poolCount = 0;
-    const terr = me?.scope_zone_id
-      ? zoneMatch(me.scope_zone_id, "")
+    const terr = myZones.length
+      ? zoneMatch(myZones, "")
       : me?.home_district_id
       ? { where: " AND district_id = ?", params: [me.home_district_id] }
       : null;
@@ -295,15 +300,18 @@ export async function GET(req) {
       scheduled_total,
       pool_count: poolCount,
       // territory label the workspace header shows — zone takes precedence.
-      territory: me?.scope_zone_id
-        ? { type: "zone", name: me.scope_zone_name }
+      territory: myZones.length
+        ? { type: "zone", name: myZoneList.map((z) => z.name).filter(Boolean).join(", ") || me?.scope_zone_name }
         : me?.home_district_id
         ? { type: "district", name: me.home_district_name }
         : null,
       home_district: me?.home_district_id ? { id: me.home_district_id, name: me.home_district_name } : null,
-      // The caller's zone — used to scope the District filter on the client (District → Zone).
-      zone_id: me?.scope_zone_id ?? null,
-      zone_name: me?.scope_zone_name ?? null,
+      // The caller's zone(s) — used to scope the District filter on the client (District → Zone). zone_id / zone_name =
+      // the primary Zone (older clients); zone_ids / zones = every assigned Zone.
+      zone_id: myZones[0] ?? null,
+      zone_name: myZoneList[0]?.name ?? null,
+      zone_ids: myZones,
+      zones: myZoneList,
       active_lock: lockedRows[0] ? { ...noLS(lockedRows)[0], is_member: await isMemberContact(lockedRows[0].id).catch(() => null) } : null,
     });
   } catch (err) {

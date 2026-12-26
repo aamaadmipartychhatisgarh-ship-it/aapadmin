@@ -6,7 +6,7 @@ import Avatar from "@/components/Avatar";
 import ResponsibleWhatsApp from "@/components/vacancies/ResponsibleWhatsApp";
 import { wingShortLabel } from "@/lib/wingLabel";
 
-// Designation Vacancies — TREE MAP. State -> Lok Sabha -> District -> Assembly (every level the server sends), built
+// Designation Vacancies — TREE MAP. State -> District -> Assembly (every level the server sends; no Lok Sabha level), built
 // from the live vacancy dataset (/api/vacancies/tree). Opens with State, Lok Sabha and District visible; a District
 // (and anything below it) opens only when its own branch is expanded. Collapsed branches render nothing below their
 // header, so a large organisation stays fast. Expansion state survives a refresh / Wing change (keyed by unit).

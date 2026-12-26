@@ -25,6 +25,9 @@ export function parseActiveWorkerFilters(searchParams) {
     assembly_id: posInt(searchParams.get("assembly_id")),
     block_id: posInt(searchParams.get("block_id")),
     designation_id: posInt(searchParams.get("designation_id")),
+    // The picked Designation entry's every designation id (its Wing copies / spelling variants — the Contact Page's
+    // grouped filter, lib/designationFilterGroups), sent alongside designation_id (the entry's representative, used for labels).
+    designation_ids: [...new Set(String(searchParams.get("designation_ids") || "").split(",").map(posInt).filter(Boolean))].slice(0, 500),
     // The caller's own status (users.active_status) — exact canonical code.
     status: normalizeActiveStatus(searchParams.get("status")),
     // Worker Status card (contacts.active_status) — exact canonical code.
@@ -54,8 +57,9 @@ export async function activeWorkerWhere(session, f, { withWorkerStatus = true } 
   if (f.block_id) { where += " AND c.ward_id = ?"; params.push(f.block_id); }
   // Designation: the same person-aware rule as the Contacts list (the contact's own
   // designation set, else the linked worker's position), matching what is displayed.
-  if (f.designation_id) {
-    const person = buildContactPersonFilter({ designation_ids: [f.designation_id] });
+  if (f.designation_id || f.designation_ids?.length) {
+    const ids = [...new Set([...(f.designation_id ? [f.designation_id] : []), ...(f.designation_ids || [])])];
+    const person = buildContactPersonFilter({ designation_ids: ids });
     where += person.where; params.push(...person.params);
   }
   if (f.search) {

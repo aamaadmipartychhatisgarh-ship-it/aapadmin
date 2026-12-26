@@ -2,6 +2,8 @@ import { query } from "@/lib/db";
 import { canReviewRfa, normalizeRole, ROLES } from "@/lib/permissions";
 import { callerZoneAccess } from "@/lib/callerZoneScope";
 import { effectiveZoneSql } from "@/lib/assignmentRules";
+import { activeDesignationSql } from "@/lib/designationRetired";
+import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
 
 // Review for Announce (RfA): a Supervisor-2 submits a Contact; the Super Admin
 // reviews it. One table, one row per submission:
@@ -75,20 +77,100 @@ export async function rfaStatusFilterClause(value, alias = "c") {
 
 // WHO may use the RfA Review List, and on which contacts:
 //   { all: true }            Super Admin / Supervisor-2 — every review
-//   { zoneId }               a Permanent Caller with Zone Contacts — only reviews of contacts in their CURRENT Zone
+//   { zoneId, zoneIds }      a Permanent Caller with Zone Contacts — only reviews of contacts in their assigned Zone(s)
+//                            (every Zone assigned to them; zoneIds falls back to [zoneId] while only one is stored)
 //   null                     nobody else
 export async function rfaAccess(session) {
   if (!session?.user) return null;
   if (canReviewRfa(session)) return { all: true };
   if (normalizeRole(session.user.role) !== ROLES.CALLER) return null;
   const z = await callerZoneAccess(session);
-  return z?.zoneId ? { zoneId: Number(z.zoneId), userId: z.userId } : null;
+  const zoneIds = [...new Set((Array.isArray(z?.zoneIds) && z.zoneIds.length ? z.zoneIds : [z?.zoneId]).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  return zoneIds.length ? { zoneId: zoneIds[0], zoneIds, userId: z.userId } : null;
 }
 // " AND …" limiting a query over contacts `c` to what `access` may see.
 export function rfaScope(access, alias = "c") {
   if (!access) return { where: " AND 1=0", params: [] };
   if (access.all) return { where: "", params: [] };
-  return { where: ` AND ${effectiveZoneSql(alias)} = ?`, params: [access.zoneId] };
+  const ids = access.zoneIds?.length ? access.zoneIds : [access.zoneId];
+  return ids.length === 1
+    ? { where: ` AND ${effectiveZoneSql(alias)} = ?`, params: [ids[0]] }
+    : { where: ` AND ${effectiveZoneSql(alias)} IN (${ids.map(() => "?").join(",")})`, params: ids };
+}
+// Is review `rid` inside what `access` may see? (A Zone Caller may act only on their own Zone's contacts — checked on the
+// server, not just hidden in the UI.)
+export async function rfaReviewVisible(rid, access) {
+  if (!Number.isInteger(rid) || rid <= 0) return false;
+  const sc = rfaScope(access, "c");
+  const rows = await query(`SELECT r.id FROM contact_rfa_reviews r LEFT JOIN contacts c ON c.id = r.contact_id WHERE r.id = ?${sc.where}`, [rid, ...sc.params]);
+  return rows.length > 0;
+}
+
+// LIST FILTERS of the RfA Review List (GET /api/rfa, the same for the list, its counts and the Excel / PDF exports).
+// All read-only and combined with AND:
+//   start_date, end_date  YYYY-MM-DD, by the RfA submission date (submitted_at), both days INCLUSIVE, India time.
+//                         end_date before start_date → error (400).
+//   zone_id               the linked contact's effective Zone
+//   district_id, assembly_id, block_id (alias ward_id)   the linked contact's District / Assembly / Block
+//   designation_id        the linked contact holds that designation (contact_designations, or its legacy designation_id)
+//   q                     name or phone contains
+// Returns { where: " AND …", params, applied: [[label, value]…] } or { error }. Nothing is guessed: a malformed value is an error.
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const IST_OFFSET_S = 5.5 * 3600;
+function istDayStart(s) {
+  const m = DATE_RE.exec(String(s || ""));
+  if (!m) return null;
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const d = new Date(t);
+  if (d.getUTCFullYear() !== Number(m[1]) || d.getUTCMonth() !== Number(m[2]) - 1 || d.getUTCDate() !== Number(m[3])) return null;
+  return t / 1000 - IST_OFFSET_S; // unix seconds of 00:00 IST that day
+}
+export async function rfaListFilters(sp, alias = "c") {
+  const get = (k) => String(sp.get(k) ?? "").trim();
+  const where = [], params = [], applied = [];
+  const sd = get("start_date"), ed = get("end_date");
+  const s0 = sd ? istDayStart(sd) : null, e0 = ed ? istDayStart(ed) : null;
+  if (sd && s0 == null) return { error: "Start Date is not a valid date (YYYY-MM-DD)." };
+  if (ed && e0 == null) return { error: "End Date is not a valid date (YYYY-MM-DD)." };
+  if (s0 != null && e0 != null && e0 < s0) return { error: "End Date must be the same as or after Start Date." };
+  // submitted_at is a TIMESTAMP: FROM_UNIXTIME gives the same instant in the session time zone, so the comparison is exact.
+  // Clamped to the TIMESTAMP range (FROM_UNIXTIME gives NULL past 2038-01-19, which would match nothing).
+  const TS_MAX = 2147483647;
+  if (s0 != null) { where.push("r.submitted_at >= FROM_UNIXTIME(?)"); params.push(Math.min(Math.max(s0, 0), TS_MAX)); applied.push(["Start Date", sd]); }
+  if (e0 != null) { where.push("r.submitted_at < FROM_UNIXTIME(?)"); params.push(Math.min(Math.max(e0 + 86400, 1), TS_MAX)); applied.push(["End Date", ed]); }
+  const ids = {};
+  for (const [k, alt] of [["zone_id"], ["district_id"], ["assembly_id"], ["block_id", "ward_id"], ["designation_id"]]) {
+    const raw = get(k) || (alt ? get(alt) : "");
+    if (!raw) continue;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n <= 0) return { error: `Invalid ${k.replace("_id", "")}.` };
+    ids[k] = n;
+  }
+  const locName = async (id) => (await query("SELECT name FROM locations WHERE id = ?", [id]))[0]?.name || `#${id}`;
+  if (ids.zone_id) { where.push(`${effectiveZoneSql(alias)} = ?`); params.push(ids.zone_id); applied.push(["Zone", await locName(ids.zone_id)]); }
+  if (ids.district_id) { where.push(`${alias}.district_id = ?`); params.push(ids.district_id); applied.push(["District", await locName(ids.district_id)]); }
+  if (ids.assembly_id) { where.push(`${alias}.assembly_id = ?`); params.push(ids.assembly_id); applied.push(["Assembly", await locName(ids.assembly_id)]); }
+  if (ids.block_id) { where.push(`${alias}.ward_id = ?`); params.push(ids.block_id); applied.push(["Block", await locName(ids.block_id)]); }
+  if (ids.designation_id) {
+    // Only an ACTIVE designation of the master may be filtered on (retired ones are not offered anywhere).
+    await ensureDesignationLevelColumn(query);
+    const [d] = await query(`SELECT d.id, d.name FROM designations d WHERE d.id = ? AND ${activeDesignationSql("d")}`, [ids.designation_id]);
+    if (!d) return { error: "Unknown designation." };
+    const hasCd = (await query("SHOW TABLES LIKE 'contact_designations'")).length > 0;
+    where.push(hasCd
+      ? `(EXISTS (SELECT 1 FROM contact_designations cdf WHERE cdf.contact_id = ${alias}.id AND cdf.designation_id = ?) OR ${alias}.designation_id = ?)`
+      : `${alias}.designation_id = ?`);
+    params.push(...(hasCd ? [d.id, d.id] : [d.id]));
+    applied.push(["Designation", d.name]);
+  }
+  const q = get("q").slice(0, 100);
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+    where.push(`(${alias}.person_name LIKE ? OR ${alias}.phone_number LIKE ?)`);
+    params.push(like, like);
+    applied.push(["Search", q]);
+  }
+  return { where: where.map((w) => ` AND ${w}`).join(""), params, applied };
 }
 
 // ALREADY ENTERED: the reviewed contact matches ANOTHER Contact List record on all seven fields — Name, Phone Number

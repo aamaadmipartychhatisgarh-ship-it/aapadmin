@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -11,6 +11,8 @@ import { isAdmin, normalizeRole, ROLES } from "@/lib/permissions";
 import { usePageGuard } from "@/components/usePageGuard";
 import { formatDate } from "@/lib/dateFormat";
 import { formatDurationHrMinSec } from "@/lib/callDuration";
+import FilterMultiSelect from "@/components/FilterMultiSelect";
+import { groupDesignationsForFilter, expandDesignationFilterIds } from "@/lib/designationFilterGroups";
 
 // Local YYYY-MM-DD (for <input type="date">) from a Date, in the browser's own
 // timezone — the same wall-clock day the app shows everywhere else.
@@ -77,7 +79,9 @@ export default function AdminCallRecords() {
   const [districtFilter, setDistrictFilter] = useState("");
   const [assemblyFilter, setAssemblyFilter] = useState("");
   const [agentFilter, setAgentFilter] = useState("");
-  const [designationFilter, setDesignationFilter] = useState("");
+  // Designation filter: picked entries of the Contact Page / Zone Contact grouping (lib/designationFilterGroups over
+  // /api/designations — Level-wise then Rank-wise, each post once, no retired / Lok Sabha-level designation).
+  const [designationFilter, setDesignationFilter] = useState([]);
   const [sentimentFilter, setSentimentFilter] = useState("");
   // Default the Call Records view to the most recent 3 days (spec §6) — computed
   // from today's real date, never hardcoded. Every summary/table/per-day query
@@ -91,6 +95,8 @@ export default function AdminCallRecords() {
   const [districts, setDistricts] = useState([]);
   const [assembliesList, setAssembliesList] = useState([]);
   const [designations, setDesignations] = useState([]);
+  const designationGroups = useMemo(() => groupDesignationsForFilter(designations), [designations]);
+  const designationQueryIds = useMemo(() => expandDesignationFilterIds(designationFilter, designationGroups), [designationFilter, designationGroups]);
   const [users, setUsers] = useState([]);
 
   useEffect(() => {
@@ -140,7 +146,7 @@ export default function AdminCallRecords() {
     if (districtFilter) params.set("district_id", districtFilter);
     if (assemblyFilter) params.set("assembly_id", assemblyFilter);
     if (agentFilter) params.set("user_id", agentFilter);
-    if (designationFilter) params.set("designation_id", designationFilter);
+    if (designationFilter.length) params.set("designation_ids", designationQueryIds.join(","));
     if (sentimentFilter) params.set("sentiment", sentimentFilter);
     if (dateFrom) params.set("date_from", dateFrom);
     if (dateTo) params.set("date_to", dateTo);
@@ -170,12 +176,12 @@ export default function AdminCallRecords() {
     const t = setTimeout(fetchCalls, search ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, statusFilter, zoneFilter, districtFilter, assemblyFilter, agentFilter, designationFilter, sentimentFilter, dateFrom, dateTo]);
+  }, [search, statusFilter, zoneFilter, districtFilter, assemblyFilter, agentFilter, designationFilter, designationQueryIds, sentimentFilter, dateFrom, dateTo]);
 
   const resetFilters = () => {
     setSearch(""); setStatusFilter(""); setZoneFilter("");
     setDistrictFilter(""); setAssemblyFilter("");
-    setAgentFilter(""); setDesignationFilter(""); setSentimentFilter("");
+    setAgentFilter(""); setDesignationFilter([]); setSentimentFilter("");
     // Reset returns to the page's DEFAULT view — the last 3 days (spec §6) — not
     // an all-time load; "All dates" beside the per-day table clears the range.
     const r = last3DaysRange();
@@ -340,10 +346,9 @@ export default function AdminCallRecords() {
           </div>
           <div>
             <Label>Designation</Label>
-            <select value={designationFilter} onChange={(e) => setDesignationFilter(e.target.value)} className="w-full h-10 px-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]">
-              <option value="">All designations</option>
-              {designations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
+            <div data-testid="admin-calls-designation-filter">
+              <FilterMultiSelect label="designations" items={designationGroups} selected={designationFilter} onChange={setDesignationFilter} searchable />
+            </div>
           </div>
           <div>
             <Label>Sentiment</Label>

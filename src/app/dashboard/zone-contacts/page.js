@@ -145,27 +145,30 @@ export default function ZoneContactsPage() {
     return () => window.removeEventListener("focus", onFocus);
   }, [allowed, load]);
 
-  // Filter options, limited to the caller's Zone.
+  // Filter options, limited to the caller's Zone(s) — every assigned Zone (zone_ids), else the single older zone_id.
   const zoneId = zone?.zone_id || null;
+  const zoneKey = (zone?.zone_ids?.length ? zone.zone_ids : zoneId ? [zoneId] : []).join(",");
   useEffect(() => {
     if (!allowed) return;
     fetch("/api/designations").then((r) => (r.ok ? r.json() : { designations: [] })).then((d) => setDesignations(d.designations || [])).catch(() => {});
     fetch("/api/wings", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { wings: [] })).then((d) => setWingList(d.wings || [])).catch(() => {});
   }, [allowed]);
   useEffect(() => {
-    if (!zoneId) { setDistricts([]); return; }
+    if (!zoneKey) { setDistricts([]); return; }
     Promise.all([
-      // Zone → District: only this Zone's Districts (include_legacy: a caller still on an older Zone keeps its Districts).
-      fetch(`/api/locations?type=district&zone_id=${zoneId}&include_legacy=1`).then((r) => (r.ok ? r.json() : { locations: [] })),
+      // Zone → District: only the Districts of the caller's Zones (include_legacy: a caller still on an older Zone keeps its Districts).
+      Promise.all(zoneKey.split(",").map((z) => fetch(`/api/locations?type=district&zone_id=${z}&include_legacy=1`).then((r) => (r.ok ? r.json() : { locations: [] }))))
+        .then((all) => ({ locations: all.flatMap((d) => d.locations || []) })),
       fetch("/api/locations?type=assembly").then((r) => (r.ok ? r.json() : { locations: [] })),
     ]).then(([dist, asm]) => {
-      const ds = (dist.locations || []).filter((d) => d.type === "district");
+      const seen = new Set();
+      const ds = (dist.locations || []).filter((d) => d.type === "district" && !seen.has(d.id) && seen.add(d.id));
       const dIds = new Set(ds.map((d) => d.id));
       setDistricts(ds);
       setAssemblies((asm.locations || []).filter((a) => dIds.has(a.parent_id)));   // every Assembly of the Zone
     }).catch(() => {});
     setDistrictIds([]); setAssemblyIds([]);
-  }, [zoneId]);
+  }, [zoneKey]);
   // Each list narrows to what is ticked above it (the Zone's Districts → their Assemblies).
   const districtOptions = districts;
   const assemblyOptions = (() => {
@@ -336,7 +339,7 @@ export default function ZoneContactsPage() {
 
       <div className="flex flex-wrap items-center gap-3">
         <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#164FA3] bg-blue-50 border border-blue-100 rounded-lg px-3 py-1.5" data-testid="zc-zone">
-          <MapPin size={14} /> {zone?.zone_name ? `Zone: ${zone.zone_name}` : "No Zone assigned"}
+          <MapPin size={14} /> {zone?.zones?.length > 1 ? `Zones: ${zone.zones.map((z) => z.name).filter(Boolean).join(", ")}` : zone?.zone_name ? `Zone: ${zone.zone_name}` : "No Zone assigned"}
         </span>
         <span className="text-sm text-gray-500" data-testid="zc-total">{loading ? "…" : `${Number(total).toLocaleString("en-IN")} contact${total === 1 ? "" : "s"}`}</span>
         {/* Go to Page — at the top with the page controls (moved up from the pager under the table). */}
