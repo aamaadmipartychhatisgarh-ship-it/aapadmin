@@ -122,6 +122,7 @@ export async function ensureWingSchema() {
     // leave `ensured` false (which would re-run everything on the next read).
     try { await seedWings(); } catch (e) { console.error("[wing] seedWings:", e?.message || e); }
     try { await seedMainStateDesignations(); } catch (e) { console.error("[wing] seedMainState:", e?.message || e); }
+    try { await seedZoneStateDesignations(); } catch (e) { console.error("[wing] seedZoneState:", e?.message || e); }
     ensured = true;
     lastEnsureFailAt = 0;
     // ensured is set BEFORE this so the syncWing calls below (which call
@@ -280,6 +281,36 @@ async function seedMainStateDesignations() {
   } catch (e) {
     console.error("[wing] seedMainStateDesignations:", e?.message || e);
   }
+}
+
+// State-level ZONE posts added to the Designation Master (Main Organisation, level = state). Placed in the global Rank
+// order next to "Zone Secretary" (same rank → Zone Prabhari, Zone President, Zone Secretary by name), else at the end.
+// Idempotent and assignment-safe: a designation that already exists by name at the State level is left exactly as it
+// is; one saved earlier with NO level is given level = state (its id and every assignment kept). Never added at any
+// other level. Runs once (app_migrations), so an admin's later edit / re-rank / disable is never overwritten.
+export const ZONE_STATE_DESIGNATIONS = ["Zone Prabhari", "Zone President"];
+async function seedZoneStateDesignations() {
+  const LEDGER = "seed_zone_state_designations_v1";
+  if ((await query(`SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1`, [LEDGER]).catch(() => [])).length) return;
+  const [anchor] = await query("SELECT `rank` AS r, sort_order AS s FROM designations WHERE LOWER(TRIM(name)) = 'zone secretary' ORDER BY (level = 'state') DESC LIMIT 1").catch(() => []);
+  const [{ mr } = {}] = await query("SELECT COALESCE(MAX(`rank`), MAX(sort_order), 0) AS mr FROM designations").catch(() => [{}]);
+  let next = Number(mr) || 0;
+  for (const name of ZONE_STATE_DESIGNATIONS) {
+    // eslint-disable-next-line no-await-in-loop
+    const rows = await query("SELECT id, level FROM designations WHERE LOWER(TRIM(name)) = LOWER(?)", [name]);
+    if (rows.some((r) => r.level === "state")) continue;
+    const unlevelled = rows.find((r) => r.level == null || r.level === "");
+    if (unlevelled) {
+      // eslint-disable-next-line no-await-in-loop
+      await query("UPDATE designations SET level = 'state', wing = COALESCE(NULLIF(wing, ''), ?) WHERE id = ?", [MAIN_WING, unlevelled.id]);
+      continue;
+    }
+    const rank = anchor?.r != null ? Number(anchor.r) : (next += 1);
+    const sort = anchor?.s != null ? Number(anchor.s) : rank;
+    // eslint-disable-next-line no-await-in-loop
+    await query("INSERT IGNORE INTO designations (name, level, wing, enabled, sort_order, `rank`, manual_order) VALUES (?, 'state', ?, 1, ?, ?, 1)", [name, MAIN_WING, sort, rank]);
+  }
+  await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, [LEDGER]).catch(() => {});
 }
 
 // List every wing (ordered: Main first, then by sort_order/name).

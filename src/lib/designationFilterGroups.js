@@ -36,9 +36,14 @@ const hasWingSuffix = (name) => WING_SUFFIX.test(String(name || ""));
 export const baseDesignationName = (name) => String(name || "").replace(WING_SUFFIX, "").replace(/\s+/g, " ").trim();
 
 // The post a designation name stands for, within its level (level word, Wing suffix, spacing and known spelling variants removed).
-export function designationPostKey(name) {
+// With `level`, the leading level word is removed only when it IS that level ("State Prabhari" at State → "prabhari"), so a
+// State-level post named after another level ("Zone Prabhari", "Zone President", "Zone Secretary") stays its own entry and
+// is never merged into "State Prabhari" / "State President" / "State Secretary".
+export function designationPostKey(name, level) {
   const base = baseDesignationName(name).toLowerCase();
-  const role = base.replace(LEVEL_PREFIX, "").trim() || base;
+  const m = LEVEL_PREFIX.exec(base);
+  const own = !m || level == null || (LEVEL_FROM_NAME.find(([re]) => re.test(m[1])) || [null, null])[1] === level;
+  const role = (own ? base.replace(LEVEL_PREFIX, "").trim() : base) || base;
   return role.replace(/sang?h?a?than/g, "sangathan").replace(/[^a-z0-9ऀ-ॿ]+/g, "");
 }
 
@@ -52,7 +57,7 @@ export function groupDesignationsForFilter(designations = []) {
   for (const d of designations) {
     if (isRetiredDesignation(d)) continue;
     const level = levelOf(d);
-    const key = `${level}|${designationPostKey(d.name) || `#${d.id}`}`;
+    const key = `${level}|${designationPostKey(d.name, level) || `#${d.id}`}`;
     let g = groups.get(key);
     if (!g) { g = { level, members: [] }; groups.set(key, g); }
     g.members.push(d);

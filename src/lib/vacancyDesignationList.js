@@ -1,6 +1,6 @@
 import { query } from "@/lib/db";
 import { wingsMapFor } from "@/lib/designationWings";
-import { ensureWingSchema } from "@/lib/wingDesignations";
+import { ensureWingSchema, ZONE_STATE_DESIGNATIONS } from "@/lib/wingDesignations";
 import { isRetiredDesignation } from "@/lib/designationRetired";
 
 // DESIGNATION VACANCIES — the FIXED designation list.
@@ -68,9 +68,34 @@ async function capture() {
   await query("INSERT IGNORE INTO app_migrations (name) VALUES (?)", [LEDGER]);
 }
 
+// Posts added to Designation Vacancies AFTER the list was captured (each once, by its own ledger; nothing existing changes):
+//   • Zone Prabhari, Zone President (State level, lib/wingDesignations ZONE_STATE_DESIGNATIONS) — placed next to Zone Secretary.
+async function addPosts() {
+  const LEDGER2 = "vacancy_designation_list_zone_posts_v1";
+  if ((await query("SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1", [LEDGER2])).length) return;
+  const ds = await query(
+    `SELECT id, name, level, wing FROM designations WHERE level = 'state' AND LOWER(TRIM(name)) IN (${ZONE_STATE_DESIGNATIONS.map(() => "LOWER(?)").join(",")})`,
+    ZONE_STATE_DESIGNATIONS
+  );
+  if (ds.length < ZONE_STATE_DESIGNATIONS.length) return; // not in Master Data yet — try again on the next load
+  const [anchor] = await query("SELECT position FROM vacancy_designation_list WHERE LOWER(TRIM(name)) = 'zone secretary' LIMIT 1");
+  const [{ mp } = {}] = await query("SELECT COALESCE(MAX(position), 0) AS mp FROM vacancy_designation_list");
+  const pos = anchor ? Number(anchor.position) : Number(mp) + 1;
+  const wmap = await wingsMapFor(ds);
+  for (const d of ds) {
+    // eslint-disable-next-line no-await-in-loop
+    await query(
+      "INSERT IGNORE INTO vacancy_designation_list (designation_id, level, name, wing, wings, base_name, position) VALUES (?, 'state', ?, ?, ?, NULL, ?)",
+      [d.id, d.name, d.wing || null, JSON.stringify(wmap.get(d.id) || (d.wing ? [d.wing] : [])), pos]
+    );
+  }
+  await query("INSERT IGNORE INTO app_migrations (name) VALUES (?)", [LEDGER2]);
+}
+
 async function load() {
   await capture();
-  const rows = await query("SELECT designation_id, level, name, wing, wings, base_name, position FROM vacancy_designation_list ORDER BY position");
+  await addPosts();
+  const rows = await query("SELECT designation_id, level, name, wing, wings, base_name, position FROM vacancy_designation_list ORDER BY position, name");
   const list = rows.filter((r) => !isRetiredDesignation({ name: r.name, level: r.level })).map((r) => {
     let wings = [];
     try { wings = JSON.parse(r.wings || "[]"); } catch { wings = []; }
