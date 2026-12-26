@@ -2,6 +2,7 @@ import { query } from "@/lib/db";
 import { ensureContactDesignationsSchema, effectiveWingSql, WING_COLLATE } from "@/lib/contactDesignations";
 import { ensureContactWingsSchema } from "@/lib/contactWings";
 import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
+import { effectiveZoneSql } from "@/lib/assignmentRules";
 import { ensureLocationSortOrder } from "@/lib/locationOrder";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
 import { vacancyDesignationList } from "@/lib/vacancyDesignationList";
@@ -44,8 +45,8 @@ import { ensureHierarchySchema } from "@/lib/politicalHierarchy";
 // role nobody holds is reported as missing — never filled in with someone else.
 
 // The location-master `type` for each vacancy team level (block = ward).
-const LEVEL_TYPE = { lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "ward" };
-const LEVEL_LABEL = { state: "State", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly", block: "Block" };
+const LEVEL_TYPE = { zone: "zone", lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "ward" };
+const LEVEL_LABEL = { state: "State", zone: "Zone", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly", block: "Block" };
 const KIND_LABEL = { prabhari: "Prabhari", president: "President", working_president: "Working President" };
 
 // ---- Role of a designation -------------------------------------------------------
@@ -53,7 +54,7 @@ const KIND_LABEL = { prabhari: "Prabhari", president: "President", working_presi
 // name only says which leadership role it is. The level words and honorifics are
 // stripped, and what remains must be EXACTLY the role — so "Vice President",
 // "Sah Prabhari", "Mahila Wing President" or "Secretary" are Team posts.
-const LEVEL_WORDS = /\b(state|pradesh|lok ?sabha|district|zila|jila|assembly|vidhan ?sabha|vidhansbha|vidhansbaha|block|ji)\b|प्रदेश|लोकसभा|लोक सभा|जिला|ज़िला|विधानसभा|विधान सभा|ब्लॉक|जी/g;
+const LEVEL_WORDS = /\b(state|pradesh|zone|lok ?sabha|district|zila|jila|assembly|vidhan ?sabha|vidhansbha|vidhansbaha|block|ji)\b|ज़ोन|जोन|प्रदेश|लोकसभा|लोक सभा|जिला|ज़िला|विधानसभा|विधान सभा|ब्लॉक|जी/g;
 const ROLE_NAMES = {
   prabhari: ["prabhari", "प्रभारी"],
   president: ["president", "adhyaksh", "adhyaksha", "president adhyaksh", "अध्यक्ष"],
@@ -78,6 +79,7 @@ const BOTH = (lvl) => [[lvl, "prabhari"], [lvl, "president"]];
 const STATE_PRESIDENTS = [["state", "president"], ["state", "working_president"]];
 const RULES = {
   state: { prabhari: [["state", "prabhari"]], president: [["state", "prabhari"]], team: [["state", "prabhari"]] },
+  zone: { prabhari: STATE_PRESIDENTS, president: STATE_PRESIDENTS, team: BOTH("zone") },
   lok_sabha: { prabhari: STATE_PRESIDENTS, president: STATE_PRESIDENTS, team: BOTH("lok_sabha") },
   // Lok Sabha-level designations are retired (lib/designationRetired): District leadership answers to the State Presidents.
   district: { prabhari: STATE_PRESIDENTS, president: STATE_PRESIDENTS, team: BOTH("district") },
@@ -122,11 +124,12 @@ export function responsibilityRule(level, designationName) {
 }
 
 // The levels scanned for vacancies that have a responsibility rule.
-export const TEAM_LEVELS = ["lok_sabha", "district", "assembly", "block"];
+export const TEAM_LEVELS = ["zone", "lok_sabha", "district", "assembly", "block"];
 
 // The person's location id AT a responsible level, derived up the district chain
 // for lok_sabha (mirrors incompleteDesignations' LEVEL_ID_EXPR).
 const RESP_LOC_EXPR = {
+  zone: effectiveZoneSql("c"),
   lok_sabha: "COALESCE(c.lok_sabha_id, lls.id)",
   district: "c.district_id",
   assembly: "c.assembly_id",
@@ -161,6 +164,7 @@ function ancestorOfType(index, locId, type) {
 export function ancestryOf(index, level, locId) {
   const selfType = LEVEL_TYPE[level];
   const out = {
+    zone_id: null, zone_name: null,
     lok_sabha_id: null, lok_sabha_name: null,
     district_id: null, district_name: null,
     assembly_id: null, assembly_name: null,
@@ -173,6 +177,7 @@ export function ancestryOf(index, level, locId) {
     const n = t === selfType ? self : ancestorOfType(index, locId, t);
     return n ? { id: n.id, name: n.name } : { id: null, name: null };
   };
+  const zn = put("zone"); out.zone_id = zn.id; out.zone_name = zn.name;
   const ls = put("lok_sabha"); out.lok_sabha_id = ls.id; out.lok_sabha_name = ls.name;
   const di = put("district"); out.district_id = di.id; out.district_name = di.name;
   const as = put("assembly"); out.assembly_id = as.id; out.assembly_name = as.name;
@@ -203,7 +208,7 @@ export async function loadResponsibleHolders() {
   await ensureHierarchySchema();
   const holders = new Map();
   // (No Lok Sabha level: Lok Sabha-level designations are retired — lib/designationRetired — and no rule refers to them.)
-  for (const level of ["state", "district", "assembly"]) {
+  for (const level of ["state", "zone", "district", "assembly"]) {
     // eslint-disable-next-line no-await-in-loop
     const rows = await query(
       `SELECT ${level === "state" ? "0" : RESP_LOC_EXPR[level]} AS loc_id, c.id AS contact_id, c.person_name, c.phone_number, vdl.name AS dname,

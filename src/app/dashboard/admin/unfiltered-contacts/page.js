@@ -392,9 +392,9 @@ export default function UnfilteredContactsPage() {
           filename, orientation: "landscape", title: `Unfiltered Contacts — ${userName}`,
           subtitle: `${filters.join(" · ")} · ${list.length} contact${list.length === 1 ? "" : "s"}${d.truncated ? ` (first ${list.length} of ${d.total})` : ""}`,
           table: {
-            columns: [{ header: "#", flex: 0.4 }, { header: "Name", flex: 1.3 }, { header: "Phone Number", flex: 0.9 }, { header: "District", flex: 1 }, { header: "Assembly", flex: 1 },
+            columns: [{ header: "#", flex: 0.4 }, { header: "Name", flex: 1.3 }, { header: "Phone Number", flex: 0.9 }, { header: "Zone", flex: 0.9 }, { header: "District", flex: 1 }, { header: "Assembly", flex: 1 },
               { header: "Designation", flex: 1 }, { header: "Address", flex: 1.8 }, { header: "Status", flex: 1.2 }, { header: "Imported", flex: 0.7 }, { header: "Assigned to", flex: 0.8 }],
-            rows: list.map((x, i) => [String(i + 1), x.person_name || "—", x.phone_key, x.district || "—", x.assembly || "—", x.designation || "—", x.address || "—", stat(x), fmtDate(x.created_at), x.assigned_to || "Unassigned"]),
+            rows: list.map((x, i) => [String(i + 1), x.person_name || "—", x.phone_key, x.zone || "—", x.district || "—", x.assembly || "—", x.designation || "—", x.address || "—", stat(x), fmtDate(x.created_at), x.assigned_to || "Unassigned"]),
           },
         }),
       });
@@ -421,7 +421,7 @@ export default function UnfilteredContactsPage() {
       const statusLabel = statusF ? (UNFILTERED_STATUS_FILTERS.find((o) => o.value === statusF)?.label || statusF) : "All statuses";
       const filters = [`User: ${userName}`, `Date: ${dateF ? dateF.split("-").reverse().join("/") : "All dates"}`, `Status: ${statusLabel}`, `Search: ${search ? search : "—"}`];
       const stat = (r) => `${r.call_status_name ? (r.call_status_name === "Phone Picked" && r.call_sentiment ? phonePickedLabel(r.call_sentiment) : r.call_status_name) : "—"}${r.follow_up_date ? ` (Follow-up ${String(r.follow_up_date).slice(0, 10)})` : ""}`;
-      const rowsHtml = (d.contacts || []).map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.person_name || "—")}</td><td class="m">${esc(r.phone_key)}</td><td>${esc(r.district || "—")}</td><td>${esc(r.assembly || "—")}</td><td>${esc(r.designation || "—")}</td><td>${esc(r.address || "—")}</td><td>${esc(stat(r))}</td><td>${esc(fmtDate(r.created_at))}</td><td>${esc(r.assigned_to || "Unassigned")}</td></tr>`).join("");
+      const rowsHtml = (d.contacts || []).map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.person_name || "—")}</td><td class="m">${esc(r.phone_key)}</td><td>${esc(r.zone || "—")}</td><td>${esc(r.district || "—")}</td><td>${esc(r.assembly || "—")}</td><td>${esc(r.designation || "—")}</td><td>${esc(r.address || "—")}</td><td>${esc(stat(r))}</td><td>${esc(fmtDate(r.created_at))}</td><td>${esc(r.assigned_to || "Unassigned")}</td></tr>`).join("");
       w.document.open();
       w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Unfiltered Contacts - ${esc(userName)}</title>
 <style>
@@ -438,7 +438,7 @@ th { background: #e8eef8; color: #0b2e66; text-align: left; font-size: 9.5px; pa
 td { border-bottom: 1px solid #d9dee7; padding: 3px 5px; vertical-align: top; word-wrap: break-word; overflow-wrap: anywhere; }
 tbody tr:nth-child(even) td { background: #f5f7fb; }
 td.m { font-family: "Courier New", monospace; white-space: nowrap; }
-col.n { width: 4%; } col.nm { width: 13%; } col.ph { width: 9%; } col.d { width: 10%; } col.a { width: 10%; } col.ds { width: 10%; } col.ad { width: 18%; } col.st { width: 12%; } col.im { width: 7%; } col.as { width: 7%; }
+col.n { width: 4%; } col.nm { width: 12%; } col.ph { width: 9%; } col.z { width: 8%; } col.d { width: 9%; } col.a { width: 9%; } col.ds { width: 9%; } col.ad { width: 15%; } col.st { width: 12%; } col.im { width: 7%; } col.as { width: 7%; }
 .warn { color: #b45309; font-weight: bold; margin-bottom: 6px; }
 @media print { .noprint { display: none; } }
 .noprint { margin: 0 0 8px; } .noprint button { padding: 6px 14px; font-size: 12px; }
@@ -448,9 +448,9 @@ col.n { width: 4%; } col.nm { width: 13%; } col.ph { width: 9%; } col.d { width:
 <p class="sub">${filters.map(esc).join(" &nbsp;·&nbsp; ")}</p>
 <p class="meta">${(d.contacts || []).length} contact${(d.contacts || []).length === 1 ? "" : "s"} · printed ${esc(new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata" }))}</p>
 ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of ${d.total} matching contacts are shown - narrow the filters to print the rest.</p>` : ""}
-<table><colgroup><col class="n"><col class="nm"><col class="ph"><col class="d"><col class="a"><col class="ds"><col class="ad"><col class="st"><col class="im"><col class="as"></colgroup>
-<thead><tr><th>#</th><th>Name</th><th>Phone Number</th><th>District</th><th>Assembly</th><th>Designation</th><th>Address</th><th>Status</th><th>Imported</th><th>Assigned to</th></tr></thead>
-<tbody>${rowsHtml || '<tr><td colspan="10" style="text-align:center;padding:12px">No contacts match these filters.</td></tr>'}</tbody></table>
+<table><colgroup><col class="n"><col class="nm"><col class="ph"><col class="z"><col class="d"><col class="a"><col class="ds"><col class="ad"><col class="st"><col class="im"><col class="as"></colgroup>
+<thead><tr><th>#</th><th>Name</th><th>Phone Number</th><th>Zone</th><th>District</th><th>Assembly</th><th>Designation</th><th>Address</th><th>Status</th><th>Imported</th><th>Assigned to</th></tr></thead>
+<tbody>${rowsHtml || '<tr><td colspan="11" style="text-align:center;padding:12px">No contacts match these filters.</td></tr>'}</tbody></table>
 <script>window.onload = function () { setTimeout(function () { window.focus(); window.print(); }, 300); };</script>
 </body></html>`);
       w.document.close();
@@ -776,6 +776,7 @@ ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of 
                 <th className="px-3 py-2.5 w-8"><input type="checkbox" checked={pageAllSelected} onChange={togglePage} disabled={!rows.length} aria-label="Select all calls" data-testid="bulk-select-page" /></th>
                 <th className="px-4 py-2.5 font-semibold">Name</th>
                 <th className="px-4 py-2.5 font-semibold">Phone Number</th>
+                <th className="px-4 py-2.5 font-semibold">Zone</th>
                 <th className="px-4 py-2.5 font-semibold">District</th>
                 <th className="px-4 py-2.5 font-semibold">Assembly</th>
                 <th className="px-4 py-2.5 font-semibold">Designation</th>
@@ -788,15 +789,16 @@ ${d.truncated ? `<p class="warn">Only the first ${(d.contacts || []).length} of 
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading && !data ? (
-                <tr><td colSpan={11} className="px-4 py-8 text-center text-gray-400"><Loader2 className="animate-spin inline" size={18} /></td></tr>
+                <tr><td colSpan={12} className="px-4 py-8 text-center text-gray-400"><Loader2 className="animate-spin inline" size={18} /></td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={11} className="px-4 py-8 text-center text-gray-400">{search || statusF ? "No unfiltered contacts match these filters." : "No unfiltered contacts yet — use Bulk Import to add some."}</td></tr>
+                <tr><td colSpan={12} className="px-4 py-8 text-center text-gray-400">{search || statusF ? "No unfiltered contacts match these filters." : "No unfiltered contacts yet — use Bulk Import to add some."}</td></tr>
               ) : rows.map((r) => (
                 <tr key={r.id} data-testid="unfiltered-row" data-id={r.id} className="hover:bg-gray-50 cursor-pointer" title="Open details / Change Call Status"
                   onClick={(e) => { if (e.target.closest("input,select,button,a,label")) return; setOpenId(r.id); }}>
                   <td className="px-3 py-2"><input type="checkbox" checked={allMatching || sel.has(r.id)} disabled={allMatching} onChange={() => toggleRow(r)} aria-label={`Select ${r.person_name || r.phone_key}`} data-testid="bulk-select-row" /></td>
                   <td className="px-4 py-2 font-medium text-gray-900">{r.person_name || <span className="text-gray-300">—</span>}</td>
                   <td className="px-4 py-2 font-mono text-gray-700" data-testid="unfiltered-phone">{r.phone_key}</td>
+                  <td className="px-4 py-2 text-gray-600">{r.zone || "—"}</td>
                   <td className="px-4 py-2 text-gray-600">{r.district || "—"}</td>
                   <td className="px-4 py-2 text-gray-600">{r.assembly || "—"}</td>
                   <td className="px-4 py-2 text-gray-600">{r.designation || "—"}</td>

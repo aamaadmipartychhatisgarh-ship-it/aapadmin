@@ -27,7 +27,8 @@ import { prepareDesignationRows, applyRowWings } from "@/lib/contactDesignationR
 import { buildContactOrderBy, CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { zoneNameSql } from "@/lib/assignmentRules";
-import { districtZoneSql } from "@/lib/politicalHierarchy";
+import { checkLocationSave, districtZoneSql } from "@/lib/politicalHierarchy";
+import { checkDesignationLocation } from "@/lib/designationLocation";
 
 // Never cache the (territory-scoped) supervisor contacts list — a cached copy is
 // what made counts differ between users / shrink over time.
@@ -364,6 +365,13 @@ export async function POST(req) {
       const rows = await query("SELECT id FROM locations WHERE id = ? AND parent_id = ?", [data.ward_id, geo.assembly_id]);
       if (!rows[0]) return NextResponse.json({ message: "Selected block is not in your assembly." }, { status: 400 });
       geo.ward_id = rows[0].id;
+    }
+
+    // District → Assembly → Block must belong together, and the designation's level must have its location.
+    {
+      const chainErr = await checkLocationSave({ district_id: geo.district_id ?? null, assembly_id: geo.assembly_id ?? null, ward_id: geo.ward_id ?? null });
+      const needErr = chainErr || await checkDesignationLocation(designationIds, geo);
+      if (needErr) return NextResponse.json({ message: needErr }, { status: 400 });
     }
 
     const qual = normalizeQualification(data);

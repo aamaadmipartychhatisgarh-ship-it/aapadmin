@@ -85,6 +85,7 @@ export default function ComplaintDetailModal({ id, onClose }) {
               <Field label="Designation">{c.designation_name}</Field>
               <Field label="Category / Type">{c.type ? String(c.type).replace(/^./, (m) => m.toUpperCase()) : ""}</Field>
               <Field label="Assembly">{c.assembly_name}</Field>
+              <Field label="Zone">{c.zone_name}</Field>
               <Field label="District">{c.district_name}</Field>
               <Field label="Department / Assigned team">{c.team_name}</Field>
               <Field label="Assigned to">{c.assigned_user_name}</Field>

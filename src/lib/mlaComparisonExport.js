@@ -12,7 +12,7 @@ import { ASSEMBLY_CATEGORY_LABEL } from "@/lib/assemblyCategoryOptions";
 // Excel and PDF always match and honour the same filters / selection.
 //
 // Screen columns → exported fields:
-//   Assembly            → Assembly, Category, Election Year, District
+//   Assembly            → Assembly, Category, Election Year, Zone, District
 //   Current MLA         → Name, Party, Votes
 //   Competitor 1/2/3    → Name, Party, Votes (each person's OWN stored party/votes)
 //   Vote Lead / Margin  → Winning Margin (or "Tie"), AAP vs BJP, BJP vs Cong
@@ -42,6 +42,7 @@ const diffText = (v) => (v == null ? "N/A" : fmt(v));
 const XLSX_COLUMNS = [
   { header: "Assembly", width: 24, get: (r) => r.assembly_name || "" },
   { header: "Category", width: 10, get: (r) => categoryText(r) || "" },
+  { header: "Zone", width: 18, get: (r) => r.zone_name || "" },
   { header: "District", width: 18, get: (r) => r.district_name || "" },
   { header: "Election Year", width: 12, raw: (r) => r.election_year, get: () => "—" },
   ...PEOPLE.flatMap((p) => [
@@ -156,7 +157,7 @@ function ComparisonPdfDoc({ rows, subtitle, criteria, summary, headerPhoto }) {
                 content = React.createElement(View, null,
                   T([styles.strong, u], cleanPdfText(r.assembly_name || "—")),
                   meta ? T([styles.muted, u], meta) : null,
-                  T([styles.muted, u], cleanPdfText(r.district_name || "—")));
+                  T([styles.muted, u], cleanPdfText([r.zone_name, r.district_name].filter(Boolean).join(" · ") || "—")));
               } else {
                 const m = marginText(r);
                 content = React.createElement(View, null,

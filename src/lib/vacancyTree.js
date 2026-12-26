@@ -12,7 +12,7 @@ import { fixedDesignationNames } from "@/lib/vacancyDesignationList";
 // own designation assignments (contact_designations) and the Designation Master (designations.level, order,
 // Wings) — so the list and the tree can never disagree, and the caller's territory scope is already applied.
 //
-// Hierarchy: State -> Lok Sabha -> District -> Assembly (Vidhan Sabha) [-> any further level the dataset
+// Hierarchy: State -> Zone -> District -> Assembly (Vidhan Sabha) [-> any further level the dataset
 // carries], following the location master's parent chain (locations.parent_id, resolved by ancestryOf). A post
 // hangs under the node of ITS level and unit; a unit's parent is the nearest ancestor unit of a higher level that
 // the location chain actually records (so a unit with a broken chain is not dropped - it attaches higher up).
@@ -22,10 +22,10 @@ import { fixedDesignationNames } from "@/lib/vacancyDesignationList";
 // records who has been put forward for a post. Nobody else is ever shown as the proposed person.
 
 // Ancestry field of each level (on a dataset row) and its Hindi name for the WhatsApp message.
-const LEVEL_FIELD = { lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "block" };
-const LEVEL_HI = { state: "प्रदेश", lok_sabha: "लोकसभा", district: "ज़िला", assembly: "विधानसभा", block: "ब्लॉक" };
+const LEVEL_FIELD = { zone: "zone", lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "block" };
+const LEVEL_HI = { state: "प्रदेश", zone: "ज़ोन", lok_sabha: "लोकसभा", district: "ज़िला", assembly: "विधानसभा", block: "ब्लॉक" };
 // Which designation_assignments location column identifies the unit of a post at each level (State = any).
-const PROPOSAL_COL = { lok_sabha: "lok_sabha_id", district: "district_id", assembly: "assembly_id", block: "block_id" };
+const PROPOSAL_COL = { zone: "zone_id", lok_sabha: "lok_sabha_id", district: "district_id", assembly: "assembly_id", block: "block_id" };
 const MAX_TREE_POSTS = 60000;
 
 async function tableExists(name) {
@@ -59,7 +59,7 @@ async function loadProposals(designationIds) {
   const hasBlock = await columnExists("designation_assignments", "block_id");
   const rows = await query(
     `SELECT a.id, a.member_id, a.designation_id, a.status, a.current_level,
-            a.lok_sabha_id, a.district_id, a.assembly_id, ${hasBlock ? "a.block_id" : "NULL AS block_id"},
+            a.zone_id, a.lok_sabha_id, a.district_id, a.assembly_id, ${hasBlock ? "a.block_id" : "NULL AS block_id"},
             COALESCE(NULLIF(TRIM(c.person_name), ''), a.member_name) AS name,
             COALESCE(NULLIF(TRIM(c.phone_number), ''), a.member_phone) AS phone,
             COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(a.member_photo_url), '')) AS photo_url
@@ -74,7 +74,7 @@ async function loadProposals(designationIds) {
       assignment_id: r.id, contact_id: r.member_id || null, name: String(r.name || "").trim(), phone: r.phone || null, photo_url: r.photo_url || null,
       status: r.status, stage: r.current_level, stage_total: TOTAL_LEVELS,
       stage_label: r.status === "returned" ? "Returned for correction" : `Approval stage ${r.current_level}/${TOTAL_LEVELS}${levelConfig(r.current_level) ? ` · ${levelConfig(r.current_level).label}` : ""}`,
-      loc: { lok_sabha: r.lok_sabha_id, district: r.district_id, assembly: r.assembly_id, block: r.block_id },
+      loc: { zone: r.zone_id, lok_sabha: r.lok_sabha_id, district: r.district_id, assembly: r.assembly_id, block: r.block_id },
     };
     if (!p.name) continue;
     const k = String(r.designation_id);
@@ -146,7 +146,7 @@ export async function buildVacancyTree(session, { wing } = {}) {
 
   // Child order: the location master's order (Lok Sabha by its sequence, the rest by name) as served for the filters.
   const orderOf = new Map();
-  const TYPE_KEY = { lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "block" };
+  const TYPE_KEY = { zone: "zone", lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "block" };
   for (const [lvl, key] of Object.entries(TYPE_KEY)) (data.filters?.locations?.[key] || []).forEach((l, i) => orderOf.set(`${lvl}:${l.id}`, i));
 
   const photo = await contactPhotoMap(posts.flatMap((p) => (p.holders || []).map((h) => Number(h.contact_id))));

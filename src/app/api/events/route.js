@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isOversight, scopeFilterSync } from "@/lib/permissions";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 
 // Events & Mobilization. GET lists events (oversight sees all within their
 // geographic scope; everyone else sees upcoming events too — read-only).
@@ -38,6 +39,8 @@ export async function GET(req) {
     try {
       events = await query(
         `SELECT e.*, ld.name AS district_name, u.username AS created_by_name,
+                ${districtZoneSql("e.district_id")} AS district_zone_id,
+                (SELECT lz.name FROM locations lz WHERE lz.id = COALESCE(${districtZoneSql("e.district_id")}, e.zone_id)) AS zone_name,
                 (SELECT COUNT(*) FROM event_attendees a WHERE a.event_id = e.id) AS invited,
                 (SELECT COUNT(*) FROM event_attendees a WHERE a.event_id = e.id AND a.attended = 1) AS attended
            FROM events e

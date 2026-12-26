@@ -8,6 +8,7 @@
 export const MLA_COLUMNS = [
   { key: "name", header: "Name", width: 24, flex: 2, get: (m) => m.name || "" },
   { key: "assembly", header: "Assembly", width: 20, flex: 1.8, get: (m) => m.assembly_name || "" },
+  { key: "zone", header: "Zone", width: 16, flex: 1.3, get: (m) => m.zone || "" },
   { key: "district", header: "District", width: 16, flex: 1.4, get: (m) => m.district || "" },
   { key: "party", header: "Party", width: 16, flex: 1.6, get: (m) => m.party || "" },
   { key: "phone", header: "Phone", width: 15, flex: 1.4, text: true, get: (m) => m.phone || "" },
@@ -18,6 +19,7 @@ export const MLA_COLUMNS = [
 export const CANDIDATE_COLUMNS = [
   { key: "name", header: "Name", width: 24, flex: 2, get: (c) => c.name || "" },
   { key: "assembly", header: "Assembly", width: 20, flex: 1.8, get: (c) => c.assembly_name || "" },
+  { key: "zone", header: "Zone", width: 16, flex: 1.3, get: (c) => c.zone || "" },
   { key: "district", header: "District", width: 16, flex: 1.4, get: (c) => c.district || "" },
   { key: "party", header: "Party", width: 16, flex: 1.6, get: (c) => c.party || "" },
   { key: "type", header: "Current Designation", width: 18, flex: 1.6, get: (c) => c.current_position || "" },

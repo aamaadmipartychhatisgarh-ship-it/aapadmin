@@ -7,6 +7,7 @@ import { query } from "@/lib/db";
 import { ensureComplaintColumns } from "../route";
 import { resolveComplaintLocation, assembliesForPhones } from "@/lib/complaintWorker";
 import { phoneKey } from "@/lib/phone";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { complaintScope, complaintVisible, assignableComplaintUsers, logComplaintAssignment } from "@/lib/complaintAccess";
 
 // GET /api/complaints/[id] — ONE complaint with every detail, looked up by its
@@ -29,6 +30,7 @@ export async function GET(_req, { params }) {
     const [c] = await query(
       `SELECT c.*, ld.name AS district_name, la.name AS assembly_name, t.name AS team_name, dg.name AS designation_name,
               au.username AS assigned_user_name, cu.username AS created_by_name,
+              (SELECT lz.name FROM locations lz WHERE lz.id = ${districtZoneSql("c.district_id")}) AS zone_name,
               TIMESTAMPDIFF(HOUR, c.created_at, NOW()) AS age_hours
          FROM complaints c
          LEFT JOIN users au ON au.id = c.assigned_user_id

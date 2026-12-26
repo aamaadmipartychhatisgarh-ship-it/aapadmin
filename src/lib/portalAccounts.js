@@ -11,7 +11,7 @@ import { syncContactDesignations, parseDesignationIds } from "@/lib/contactDesig
 // Eligibility is driven by the Designation Master LEVEL — everyone holding a
 // designation up to Vidhansabha (Assembly). Block, Zone and anything literally
 // named "member" are excluded. Nothing is hard-coded by designation name.
-export const PORTAL_LEVELS = ["state", "lok_sabha", "district", "assembly"];
+export const PORTAL_LEVELS = ["state", "zone", "lok_sabha", "district", "assembly"];
 // Generic rank-and-file "member" designations are excluded, but ONLY when the
 // name IS "member" (case-insensitive, trimmed) — a substring `LIKE '%member%'`
 // wrongly dropped leadership roles like "Executive Member" / "Member President".
@@ -174,8 +174,8 @@ async function insertPortalUser(base, person, session) {
 // One-person creation form ("User Creation / Access Form").
 // ---------------------------------------------------------------------------
 
-// Designations an admin may pick in the form: eligible LEVELS only (State, Lok
-// Sabha, District, Assembly). Block/Zone-level rows, rows with no level, disabled
+// Designations an admin may pick in the form: eligible LEVELS only (State, Zone,
+// District, Assembly). Block/member-level rows, rows with no level, disabled
 // rows and anything named "member" never appear — the same rule listEligiblePeople
 // uses, so the form and the bulk provisioning can never disagree.
 export async function listEligibleDesignations() {
@@ -230,7 +230,7 @@ export async function createPortalAccount(input, session) {
   const eligible = await listEligibleDesignations();
   const eligibleIds = new Set(eligible.map((d) => d.id));
   const bad = designationIds.filter((id) => !eligibleIds.has(id));
-  if (bad.length) throw new PortalAccountError("Only State, Lok Sabha, District and Assembly level designations are allowed for member accounts.");
+  if (bad.length) throw new PortalAccountError("Only State, Zone, District and Assembly level designations are allowed for member accounts.");
 
   const base = portalUserId(name, phoneRaw);
   if (!base) throw new PortalAccountError("Could not generate a User ID from this name and phone.");

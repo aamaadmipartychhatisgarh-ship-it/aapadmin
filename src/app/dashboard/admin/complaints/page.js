@@ -12,6 +12,7 @@ import ComplaintWorkerAssembly from "@/components/ComplaintWorkerAssembly";
 import ComplaintDetailModal from "@/components/ComplaintDetailModal";
 import CommonPrintButton from "@/components/common/CommonPrintButton";
 import CommonPDFExportButton from "@/components/common/CommonPDFExportButton";
+import PoliticalLocationFields from "@/components/PoliticalLocationFields";
 
 const TYPE_META = {
   water: { label: "Water", icon: Droplet, color: "text-sky-600 bg-sky-50" },
@@ -48,15 +49,23 @@ function Body() {
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [zoneId, setZoneId] = useState("");
+  const [zones, setZones] = useState([]);
   const [districtId, setDistrictId] = useState("");
   const [districts, setDistricts] = useState([]);
   const [editing, setEditing] = useState(null);
   const [detailId, setDetailId] = useState(null); // complaint opened from the name
 
   useEffect(() => {
-    fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
+    fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
     fetch("/api/complaints/assignees", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { users: [] })).then((d) => setAssignees(d.users || [])).catch(() => {});
   }, []);
+  // District options follow the chosen Zone (all Districts when no Zone).
+  useEffect(() => {
+    let alive = true;
+    fetch(zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district").then((r) => r.json()).then((d) => { if (alive) setDistricts(d.locations || []); });
+    return () => { alive = false; };
+  }, [zoneId]);
   // Assign / reassign / unassign a complaint to a Caller (they then see it in their own Complaint List; the previous Caller no
   // longer does). The server checks the target is an active Caller and records the change in the assignment history.
   async function assignTo(id, userId) {
@@ -69,13 +78,14 @@ function Body() {
     const t = setTimeout(load, search ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, search, typeFilter, districtId]);
+  }, [filter, search, typeFilter, zoneId, districtId]);
   async function load() {
     setLoading(true);
     const p = new URLSearchParams();
     if (filter) p.set("status", filter);
     if (search) p.set("search", search);
     if (typeFilter) p.set("type", typeFilter);
+    if (zoneId) p.set("zone_id", zoneId);
     if (districtId) p.set("district_id", districtId);
     const r = await fetch(`/api/complaints?${p}`);
     if (r.ok) setData(await r.json());
@@ -116,6 +126,7 @@ function Body() {
               if (filter) p.set("status", filter);
               if (search) p.set("search", search);
               if (typeFilter) p.set("type", typeFilter);
+              if (zoneId) p.set("zone_id", zoneId);
               if (districtId) p.set("district_id", districtId);
               return `/api/complaints/export?${p}`;
             }}
@@ -140,7 +151,11 @@ function Body() {
           <option value="">All types</option>
           {Object.entries(TYPE_META).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>
-        <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
+        <select value={zoneId} onChange={(e) => { setZoneId(e.target.value); setDistrictId(""); }} aria-label="Zone" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
+          <option value="">All zones</option>
+          {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+        </select>
+        <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} aria-label="District" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
           <option value="">All districts</option>
           {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
@@ -167,6 +182,7 @@ function Body() {
                 <th className="px-4 py-3 font-semibold text-gray-600">Citizen</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Designation</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Description</th>
+                <th className="px-4 py-3 font-semibold text-gray-600">Zone</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">District</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Assembly</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Status</th>
@@ -187,6 +203,7 @@ function Body() {
                     {/* Full description is available in the edit modal; the cell clamps
                         long text so the row layout never breaks. */}
                     <td className="px-4 py-3 text-gray-600 max-w-xs"><div className="line-clamp-2 whitespace-pre-wrap">{cm.description || <span className="text-gray-300">—</span>}</div></td>
+                    <td className="px-4 py-3 text-gray-600">{cm.zone_name || "—"}</td>
                     <td className="px-4 py-3 text-gray-600">{cm.district_name || "—"}</td>
                     <td className="px-4 py-3 text-gray-600">{cm.assembly_name || "—"}</td>
                     <td className="px-4 py-3">
@@ -253,16 +270,15 @@ function AddModal({ onClose, onSaved, editing }) {
     citizen_address: editing.citizen_address || "",
     designation_id: editing.designation_id ? String(editing.designation_id) : "",
     description: editing.description || "",
+    zone_id: editing.zone_id || "",
     district_id: editing.district_id || "",
     resolution_notes: editing.resolution_notes || "",
-  } : { citizen_name: "", citizen_phone: "", citizen_address: "", designation_id: "", description: "", district_id: "", resolution_notes: "" });
-  const [districts, setDistricts] = useState([]);
+  } : { citizen_name: "", citizen_phone: "", citizen_address: "", designation_id: "", description: "", zone_id: "", district_id: "", resolution_notes: "" });
   const [designations, setDesignations] = useState([]);
   const [saving, setSaving] = useState(false);
   const [workerId, setWorkerId] = useState(null); // the worker the phone number resolved to
   const key10 = (v) => String(v || "").replace(/\D/g, "").slice(-10);
   const phoneChanged = !editing || key10(form.citizen_phone) !== key10(editing.citizen_phone);
-  useEffect(() => { fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || [])); }, []);
   useEffect(() => { fetch("/api/designations").then((r) => r.json()).then((d) => setDesignations(d.designations || [])).catch(() => {}); }, []);
   async function save() {
     setSaving(true);
@@ -290,10 +306,8 @@ function AddModal({ onClose, onSaved, editing }) {
           <option value="">Designation (optional)</option>
           {designations.map((dg) => <option key={dg.id} value={dg.id}>{dg.name}</option>)}
         </select>
-        <select className={inp} value={form.district_id} onChange={(e) => setForm({ ...form, district_id: e.target.value })}>
-          <option value="">District</option>
-          {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
+        <PoliticalLocationFields testIdPrefix="complaint" showAssembly={false} showBlock={false}
+          value={form} names={{ district: editing?.district_name }} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         <textarea className={inp} rows={3} placeholder="Description — enter complaint details…" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         {editing && (
           <textarea className={inp} rows={2} placeholder="Resolution notes" value={form.resolution_notes} onChange={(e) => setForm({ ...form, resolution_notes: e.target.value })} />

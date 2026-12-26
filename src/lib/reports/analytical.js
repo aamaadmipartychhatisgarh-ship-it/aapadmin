@@ -22,6 +22,7 @@ const BREAKDOWN_ORDER = [
   ["channel", "By Channel"],
   ["venue", "By Venue"],
   ["assembly", "By Assembly"],
+  ["zone", "By Zone"],
   ["district", "By District"],
   ["caller", "By Caller"],
   ["assigned_to", "By Assigned Caller"],

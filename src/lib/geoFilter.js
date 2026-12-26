@@ -63,7 +63,7 @@ export function geoFilter(alias, { zone_id, district_id, assembly_id, ward_id, b
         OR (${a}district_id IS NULL AND ${districtZoneSql(`(SELECT a2.parent_id FROM locations a2 WHERE a2.id = ${a}assembly_id AND a2.type='assembly')`)} IN (${p}))
       ))
     )`);
-    params.push(...zones, ...zones);
+    params.push(...zones, ...zones, ...zones);   // one set for each of the three IN (…) above
   }
 
   if (ds.length) {

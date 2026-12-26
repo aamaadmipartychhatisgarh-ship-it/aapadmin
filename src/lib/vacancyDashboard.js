@@ -11,17 +11,17 @@ import { wingPositionDesignationIds, buildWingVacancyDataset } from "@/lib/wingV
 import { listWings } from "@/lib/wingDesignations";
 import { contactPhotoMap } from "@/lib/contactPhotos";
 
-const LEVEL_LABEL = { state: "State", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly (Vidhan Sabha)", block: "Block" };
-// The Designation Vacancy page covers four organisational levels: State, Lok Sabha, District and Assembly (Vidhan Sabha). Every
+const LEVEL_LABEL = { state: "State", zone: "Zone", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly (Vidhan Sabha)", block: "Block" };
+// The Designation Vacancy page covers four organisational levels: State, Zone, District and Assembly (Vidhan Sabha). Every
 // designation is placed by its own Master Data level (designations.level), never by its name, and every position is one
 // (level x organisational unit x designation): a member counts only against the designation they hold AT THAT LEVEL, in the unit they
 // belong to, so a holder at one level never fills (or empties) a post at another. Block-level designations are not part of this page.
 // Lok Sabha-level designations are RETIRED (lib/designationRetired): the Lok Sabha level is no longer part of this page — no
 // level tab / filter, no posts, options or counts; totals come from the remaining levels only.
-const VACANCY_LEVELS = ["state", "district", "assembly"];
+const VACANCY_LEVELS = ["state", "zone", "district", "assembly"];
 // Every organisational level the Master Data can carry (State, Lok Sabha, District, Assembly, Block): used only to tell a
 // designation that simply belongs to another level from one with no usable level at all.
-const ORG_LEVELS = ["state", ...TEAM_LEVELS];
+const ORG_LEVELS = ["state", ...TEAM_LEVELS, "member"];
 const MAX_ROWS = 5000;
 
 const asId = (v) => { const n = parseInt(v, 10); return Number.isInteger(n) && n > 0 ? n : null; };
@@ -51,6 +51,7 @@ function fromWingPosition(p) {
     holders: (p.holders || []).map((h) => ({ contact_id: h.contact_id, name: h.name, mobile: h.mobile || null })),
     hierarchy_incomplete: false,
     lok_sabha_id: p.lok_sabha_id ?? null, lok_sabha_name: p.lok_sabha_name ?? null,
+    zone_id: p.zone_id ?? null, zone_name: p.zone_name ?? null,
     district_id: p.district_id ?? null, district_name: p.district_name ?? null,
     assembly_id: p.assembly_id ?? null, assembly_name: p.assembly_name ?? null,
     block_id: p.block_id ?? null, block_name: p.block_name ?? null,
@@ -71,6 +72,7 @@ export function groupKeyFor(contactId) {
 export async function buildVacancyDataset(session, filters = {}) {
   const f = {
     level: VACANCY_LEVELS.includes(filters.level) ? filters.level : null,
+    zoneId: asId(filters.zoneId),
     lokSabhaId: asId(filters.lokSabhaId),
     districtId: asId(filters.districtId),
     assemblyId: asId(filters.assemblyId),
@@ -180,13 +182,23 @@ export async function buildVacancyDataset(session, filters = {}) {
 
   if (includeWingEngine) {
     const wd = await buildWingVacancyDataset(session, { wing: wingRecord?.name, level: f.level || undefined, status: "any" });
-    for (const p of wd.vacancies) if (levels.includes(p.level)) allRows.push(fromWingPosition(p));
+    for (const p of wd.vacancies) {
+      if (!levels.includes(p.level)) continue;
+      const row = fromWingPosition(p);
+      // The Wing engine carries District / Assembly; the Zone above them comes from the location master.
+      if (row.zone_id == null && row.district_id != null) {
+        const a = ancestryOf(index, "district", row.district_id);
+        row.zone_id = a.zone_id; row.zone_name = a.zone_name;
+      }
+      allRows.push(row);
+    }
   }
 
   // 2) Structural scope — Wing, Level (already applied above) and area. The
   //    Designation options are exactly the designations present in this scope, so
   //    the dropdown and the list always follow the same rules.
   const inScope = (r) => {
+    if (f.zoneId && r.zone_id !== f.zoneId) return false;
     if (f.lokSabhaId && r.lok_sabha_id !== f.lokSabhaId) return false;
     if (f.districtId && r.district_id !== f.districtId) return false;
     if (f.assemblyId && r.assembly_id !== f.assemblyId) return false;
@@ -366,7 +378,7 @@ export async function buildVacancyDataset(session, filters = {}) {
     if (!hierMap.has(key)) {
       hierMap.set(key, {
         level: r.level, level_label: r.level_label, location_id: r.location_id, location_name: r.location_name,
-        lok_sabha_name: r.lok_sabha_name, district_name: r.district_name, assembly_name: r.assembly_name, block_name: r.block_name,
+        zone_name: r.zone_name, lok_sabha_name: r.lok_sabha_name, district_name: r.district_name, assembly_name: r.assembly_name, block_name: r.block_name,
         total: 0, filled: 0, vacant: 0, review: 0,
       });
     }
@@ -389,7 +401,7 @@ export async function buildVacancyDataset(session, filters = {}) {
   //    shown as a vacant position: holders with a missing/invalid location at
   //    their level, master designations with no valid level (no positions can be
   //    derived for them), and positions whose location chain is broken.
-  const validLevels = ["state", "zone", ...TEAM_LEVELS];
+  const validLevels = ORG_LEVELS;
   const hasEnabled = (await query("SHOW COLUMNS FROM designations LIKE 'enabled'")).length > 0;
   const noLevel = await query(
     `SELECT id, name, level FROM designations
@@ -398,7 +410,7 @@ export async function buildVacancyDataset(session, filters = {}) {
       ORDER BY name`,
     validLevels
   );
-  // Enabled Master Data designations with no usable organisational Level (none, or Zone): they have no position to be filled or
+  // Enabled Master Data designations with no usable organisational Level: they have no position to be filled or
   // vacant, so they are reported rather than silently missing. Designations of the District / Assembly / Block levels are simply
   // outside this State-level page and are not reported here.
   const notListed = await query(
@@ -411,8 +423,8 @@ export async function buildVacancyDataset(session, filters = {}) {
   const scopedUnmapped = unmappedHolders.filter((u) => !f.designationId || u.designation_id === f.designationId);
 
   // Cascading location options (by type) for the filter dropdowns.
-  const locByType = { lok_sabha: [], district: [], assembly: [], block: [] };
-  const TYPE_TO_KEY = { lok_sabha: "lok_sabha", district: "district", assembly: "assembly", ward: "block" };
+  const locByType = { zone: [], lok_sabha: [], district: [], assembly: [], block: [] };
+  const TYPE_TO_KEY = { zone: "zone", lok_sabha: "lok_sabha", district: "district", assembly: "assembly", ward: "block" };
   for (const loc of index.values()) {
     const key = TYPE_TO_KEY[loc.type];
     if (key) locByType[key].push({ id: loc.id, name: loc.name, parent_id: loc.parent_id, sort_order: loc.sort_order });

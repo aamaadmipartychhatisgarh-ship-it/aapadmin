@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkLocationSave } from "@/lib/politicalHierarchy";
+import { checkDesignationLocation } from "@/lib/designationLocation";
 import { ensureBusColumn, normalizeBus, busFilterSql } from "@/lib/contactBus";
 import { parseContactId } from "@/lib/contactId";
 import { getServerSession } from "next-auth/next";
@@ -192,6 +193,21 @@ export async function PUT(req, { params }) {
       designationConflict = designationConflict || !!dres.conflict;
       if (dres.skip) { delete data.designation_ids; delete data.designation_id; }
       else if (dres.ids) { designationIds = dres.ids; data.designation_id = dres.ids[0] || null; } // primary mirrors first
+    }
+    // The location needed by the contact's designation level (before anything is written).
+    {
+      const [cur] = await query("SELECT zone_id, district_id, assembly_id, ward_id FROM contacts WHERE id = ?", [id]);
+      const held = (await query("SELECT designation_id FROM contact_designations WHERE contact_id = ?", [id])).map((r) => r.designation_id);
+      if (cur) {
+        const blank = (v) => v == null || String(v).trim() === "";
+        const prevForm = data.location_prev && typeof data.location_prev === "object" ? data.location_prev : {};
+        const next = { ...cur };
+        // Same rule as below: a blank only clears a field the form was opened with a value for.
+        for (const f of ["zone_id", "district_id", "assembly_id", "ward_id"]) if (f in data && !(blank(data[f]) && blank(prevForm[f]))) next[f] = data[f];
+        if (String(data.ward_name ?? "").trim()) next.ward_id = next.ward_id || -1; // a typed Block name is resolved below
+        const needErr = await checkDesignationLocation(designationIds ?? held, next, { current: held, previous: cur });
+        if (needErr) return NextResponse.json({ message: needErr }, { status: 400 });
+      }
     }
 
     // Editing may keep the contact's OWN mobile (same row) but must not collide

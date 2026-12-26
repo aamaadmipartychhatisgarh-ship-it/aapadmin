@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkLocationSave } from "@/lib/politicalHierarchy";
+import { checkDesignationLocation } from "@/lib/designationLocation";
 import { zoneNameSql } from "@/lib/assignmentRules";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -55,6 +56,10 @@ export async function POST(req) {
     if (rowsRes.error) return NextResponse.json({ message: rowsRes.error }, { status: 400 });
     const designationIds = parseDesignationIds(data.designation_ids ?? (designation_id ? [designation_id] : []));
     const primaryDesignation = designationIds[0] || null;
+    {
+      const needErr = await checkDesignationLocation(designationIds, { zone_id: zone_id || session.user.scope_zone_id || null, district_id, assembly_id, ward_id });
+      if (needErr) return NextResponse.json({ message: needErr }, { status: 400, headers: NO_STORE });
+    }
 
     const qual = normalizeQualification(data);
     if (qual.error) return NextResponse.json({ message: qual.error }, { status: 400, headers: NO_STORE });

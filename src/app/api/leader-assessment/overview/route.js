@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { laSql } from "@/lib/laZone";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, assessmentTotal, assemblyComplete, syncAssemblies } from "@/lib/leaderAssessment";
 
@@ -149,7 +150,8 @@ export async function GET() {
     // Authoritative assembly meta (Master Data name + parent district) + sitting MLA.
     const asmMeta = await query(
       `SELECT a.id AS assembly_id, ml.name AS assembly_name,
-              dl.name AS district, mp.name AS mla_name
+              dl.name AS district, mp.name AS mla_name,
+              (SELECT zl.name FROM locations zl WHERE zl.id = ${districtZoneSql("dl.id")}) AS zone
          FROM la_assemblies a
          JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
          LEFT JOIN locations dl ON dl.id = ml.parent_id AND dl.type = 'district'
@@ -162,6 +164,7 @@ export async function GET() {
         return {
           assembly_id: m.assembly_id,
           assembly_name: m.assembly_name,
+          zone: m.zone || null,
           district: m.district || null,
           mla_name: m.mla_name || null,
           mla_score: mlaScoreByAsm.has(m.assembly_id) ? mlaScoreByAsm.get(m.assembly_id) : null,

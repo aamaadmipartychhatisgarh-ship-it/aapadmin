@@ -5,6 +5,7 @@ import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { logAudit } from "@/lib/audit";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { ensureUnfilteredCallLogSchema, logUnfilteredCall } from "@/lib/unfilteredContacts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -23,6 +24,7 @@ export async function GET(_req, { params }) {
     await ensureUnfilteredCallLogSchema();
     const [rec] = await query(
       `SELECT u.id, u.person_name, u.phone_number, u.phone_key, u.address, u.designation, u.created_at,
+              (SELECT lz.name FROM locations lz WHERE lz.id = COALESCE(u.zone_id, ${districtZoneSql("u.district_id")})) AS zone,
               COALESCE(ld.name, u.district_name) AS district, COALESCE(la.name, u.assembly_name) AS assembly,
               b.file_name, au.username AS assigned_to, u.assigned_to_user_id, u.assigned_at, u.completed_at, u.call_status_id, u.call_status_name,
               u.call_sentiment, u.wrong_number_reason, u.follow_up_date, u.follow_up_time, u.call_notes

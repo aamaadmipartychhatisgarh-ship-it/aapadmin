@@ -25,6 +25,7 @@ export async function GET(req) {
     // Top Agents card can drive its own independent date filter.
     const dateFrom = searchParams.get("from") || searchParams.get("date_from");
     const dateTo = searchParams.get("to") || searchParams.get("date_to");
+    const zoneId = searchParams.get("zone_id");
     const districtId = searchParams.get("district_id");
     // When set (e.g. "top_agents") the route returns ONLY that section's data —
     // used by the Top Agents card so its date filter never disturbs the other
@@ -35,6 +36,8 @@ export async function GET(req) {
     let callWhere = "";
     if (dateFrom)   { callWhere += " AND DATE(c.called_at) >= ?"; callParams.push(dateFrom); }
     if (dateTo)     { callWhere += " AND DATE(c.called_at) <= ?"; callParams.push(dateTo); }
+    // Zone = the call's District's Zone (AND-ed with the role scope below, so it only narrows).
+    if (zoneId)     { callWhere += ` AND ${districtZoneSql("c.district_id")} = ?`; callParams.push(zoneId); }
     if (districtId) { callWhere += " AND c.district_id = ?";       callParams.push(districtId); }
 
     // Geographic scope: zone/district/assembly admins are restricted to their territory.
@@ -202,6 +205,7 @@ export async function GET(req) {
     // near midnight lands on its correct IST day.
     let heatCallWhere = "";
     const heatCallParams = [];
+    if (zoneId) { heatCallWhere += ` AND ${districtZoneSql("c.district_id")} = ?`; heatCallParams.push(zoneId); }
     if (districtId) { heatCallWhere += " AND c.district_id = ?"; heatCallParams.push(districtId); }
     heatCallWhere += " " + scope.where; heatCallParams.push(...scope.params);
     heatCallWhere += ` AND c.called_at >= CONVERT_TZ(CONCAT(?,' 00:00:00'),'${IST}','+00:00')`

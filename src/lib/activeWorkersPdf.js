@@ -19,6 +19,7 @@ const COLS = [
   { key: "name", label: "Worker Name", flex: 1.6, get: (r) => dash(r.person_name), bold: true },
   { key: "mobile", label: "Mobile", flex: 1.0, get: (r) => dash(r.phone_number) },
   { key: "des", label: "Designation", flex: 2.0, get: (r) => dash(r.designation_name) },
+  { key: "zone", label: "Zone", flex: 0.95, get: (r) => dash(r.zone_name) },
   { key: "district", label: "District", flex: 1.0, get: (r) => dash(r.district_name) },
   { key: "assembly", label: "Assembly", flex: 1.15, get: (r) => dash(r.assembly_name) },
   { key: "block", label: "Block", flex: 1.05, get: (r) => dash(r.block_name) },

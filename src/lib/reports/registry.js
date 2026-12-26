@@ -5,6 +5,11 @@ import { zoneNameSql } from "@/lib/assignmentRules";
 // A contact's designations as the Contact List shows them (its own rows, else the legacy single designation).
 const CONTACT_DESIGNATIONS_SQL = `COALESCE((SELECT GROUP_CONCAT(dd.name ORDER BY (dd.sort_order IS NULL), dd.sort_order, dd.name SEPARATOR ', ') FROM contact_designations cdn JOIN designations dd ON dd.id = cdn.designation_id WHERE cdn.contact_id = c.id), dg.name)`;
 
+// Name of the District's Zone, for tables with no (or an empty) zone_id of their own.
+const districtZoneNameSql = (distExpr) => `(SELECT zx.name FROM locations zx WHERE zx.id = ${districtZoneSql(distExpr)})`;
+const CALL_ZONE_SQL = `COALESCE(zn.name, ${districtZoneNameSql("c.district_id")})`;
+const WORKER_ZONE_SQL = `COALESCE((SELECT zw.name FROM locations zw WHERE zw.id = w.zone_id), ${districtZoneNameSql("w.district_id")})`;
+
 // Universal Reports Engine — module registry (the "plugin" layer).
 //
 // Every module the engine can report on is described here as a pure-data
@@ -103,7 +108,7 @@ export const MODULES = [
       { key: "caller", label: "Caller", sql: "u.username", type: "string" },
       { key: "designation", label: "Designation", sql: "dg.name", sortSql: "COALESCE(dg.sort_order, 999999)", type: "string" },
       // Own Zone, else the Zone of the call's District (Zone → District → Assembly → Block).
-      { key: "zone", label: "Zone", sql: `COALESCE(zn.name, (SELECT zx.name FROM locations zx WHERE zx.id = ${districtZoneSql("c.district_id")}))`, type: "string" },
+      { key: "zone", label: "Zone", sql: CALL_ZONE_SQL, type: "string" },
       { key: "district", label: "District", sql: "dist.name", type: "string" },
       { key: "assembly", label: "Assembly", sql: "asm.name", type: "string" },
       { key: "duration_seconds", label: "Duration (s)", sql: "c.duration_seconds", type: "number" },
@@ -131,11 +136,12 @@ export const MODULES = [
       { key: "sentiment", label: "Sentiment", sql: "c.sentiment" },
       { key: "caller", label: "Caller", sql: "u.username" },
       { key: "designation", label: "Designation", sql: "dg.name" },
+      { key: "zone", label: "Zone", sql: CALL_ZONE_SQL },
       { key: "district", label: "District", sql: "dist.name" },
       { key: "assembly", label: "Assembly", sql: "asm.name" },
       ...timeGroupBys("c.called_at"),
     ],
-    defaultColumns: ["person_name", "phone_number", "call_type", "status", "sentiment", "caller", "designation", "district", "assembly", "called_at"],
+    defaultColumns: ["person_name", "phone_number", "call_type", "status", "sentiment", "caller", "designation", "zone", "district", "assembly", "called_at"],
   },
 
   // ------------------------------------------------------------- CONTACTS ---
@@ -193,6 +199,7 @@ export const MODULES = [
     ],
     searchCols: ["c.person_name", "c.phone_number", "c.address"],
     groupBy: [
+      { key: "zone", label: "Zone", sql: zoneNameSql("c") },
       { key: "district", label: "District", sql: "dist.name" },
       { key: "assembly", label: "Assembly", sql: "asm.name" },
       { key: "designation", label: "Designation", sql: CONTACT_DESIGNATIONS_SQL },
@@ -200,7 +207,7 @@ export const MODULES = [
       { key: "is_completed", label: "Completed", sql: "c.is_completed" },
       ...timeGroupBys("c.created_at"),
     ],
-    defaultColumns: ["person_name", "phone_number", "designation", "assigned_to", "district", "assembly", "is_completed", "created_at"],
+    defaultColumns: ["person_name", "phone_number", "designation", "assigned_to", "zone", "district", "assembly", "is_completed", "created_at"],
   },
 
   // -------------------------------------------------------- WRONG NUMBERS ---
@@ -232,6 +239,7 @@ export const MODULES = [
       { key: "person_name", label: "Person", sql: "c.person_name", type: "string" },
       { key: "phone_number", label: "Phone", sql: "c.phone_number", type: "string" },
       { key: "designation", label: "Designation", sql: "dg.name", sortSql: "COALESCE(dg.sort_order, 999999)", type: "string" },
+      { key: "zone", label: "Zone", sql: zoneNameSql("c"), type: "string" },
       { key: "district", label: "District", sql: "dist.name", type: "string" },
       { key: "assembly", label: "Assembly", sql: "asm.name", type: "string" },
       { key: "block", label: "Block", sql: "wd.name", type: "string" },
@@ -257,6 +265,7 @@ export const MODULES = [
     ],
     searchCols: ["c.person_name", "c.phone_number"],
     groupBy: [
+      { key: "zone", label: "Zone", sql: zoneNameSql("c") },
       { key: "district", label: "District", sql: "dist.name" },
       { key: "assembly", label: "Assembly", sql: "asm.name" },
       { key: "designation", label: "Designation", sql: "dg.name" },
@@ -264,7 +273,7 @@ export const MODULES = [
       { key: "marked_by", label: "Marked by", sql: "mb.username" },
       ...timeGroupBys("(SELECT MAX(cx.called_at) FROM calls cx JOIN call_statuses csx ON csx.id = cx.status_id WHERE cx.contact_id = c.id AND csx.name = 'Wrong Number')"),
     ],
-    defaultColumns: ["person_name", "phone_number", "designation", "district", "assigned_to", "marked_by", "reason", "marked_at"],
+    defaultColumns: ["person_name", "phone_number", "designation", "zone", "district", "assigned_to", "marked_by", "reason", "marked_at"],
   },
 
   // -------------------------------------------------------------- WORKERS ---
@@ -290,6 +299,7 @@ export const MODULES = [
       { key: "membership_status", label: "Membership", sql: "w.membership_status", type: "string" },
       { key: "status", label: "Status", sql: "w.status", type: "string" },
       { key: "activity_score", label: "Activity", sql: "w.activity_score", type: "number" },
+      { key: "zone", label: "Zone", sql: WORKER_ZONE_SQL, type: "string" },
       { key: "district", label: "District", sql: "dist.name", type: "string" },
       { key: "assembly", label: "Assembly", sql: "asm.name", type: "string" },
       { key: "member_since", label: "Member since", sql: "w.member_since", type: "date" },
@@ -315,6 +325,7 @@ export const MODULES = [
     ],
     searchCols: ["w.name", "w.mobile", "w.membership_no", "w.position"],
     groupBy: [
+      { key: "zone", label: "Zone", sql: WORKER_ZONE_SQL },
       { key: "district", label: "District", sql: "dist.name" },
       { key: "assembly", label: "Assembly", sql: "asm.name" },
       { key: "status", label: "Status", sql: "w.status" },
@@ -323,7 +334,7 @@ export const MODULES = [
       { key: "worker_type", label: "Worker Type", sql: "w.worker_type" },
       ...timeGroupBys("w.created_at"),
     ],
-    defaultColumns: ["name", "mobile", "position", "membership_status", "status", "district", "assembly"],
+    defaultColumns: ["name", "mobile", "position", "membership_status", "status", "zone", "district", "assembly"],
   },
 
   // ---------------------------------------------------------------- TASKS ---
@@ -348,6 +359,7 @@ export const MODULES = [
       { key: "status", label: "Status", sql: "t.status", type: "string" },
       { key: "assigned_to", label: "Assigned to", sql: "u.username", type: "string" },
       { key: "team", label: "Team", sql: "tm.name", type: "string" },
+      { key: "zone", label: "Zone", sql: districtZoneNameSql("t.district_id"), type: "string" },
       { key: "district", label: "District", sql: "dist.name", type: "string" },
       { key: "created_by", label: "Created by", sql: "cb.username", type: "string" },
       { key: "deadline", label: "Deadline", sql: "t.deadline", type: "date" },
@@ -370,6 +382,7 @@ export const MODULES = [
     groupBy: [
       { key: "status", label: "Status", sql: "t.status" },
       { key: "priority", label: "Priority", sql: "t.priority" },
+      { key: "zone", label: "Zone", sql: districtZoneNameSql("t.district_id") },
       { key: "district", label: "District", sql: "dist.name" },
       { key: "assigned_to", label: "Assigned to", sql: "u.username" },
       ...timeGroupBys("t.created_at"),
@@ -397,6 +410,7 @@ export const MODULES = [
       { key: "citizen_phone", label: "Phone", sql: "cp.citizen_phone", type: "string" },
       { key: "type", label: "Type", sql: "cp.type", type: "string" },
       { key: "status", label: "Status", sql: "cp.status", type: "string" },
+      { key: "zone", label: "Zone", sql: districtZoneNameSql("cp.district_id"), type: "string" },
       { key: "district", label: "District", sql: "dist.name", type: "string" },
       { key: "assembly", label: "Assembly", sql: "asm.name", type: "string" },
       { key: "assigned_team", label: "Team", sql: "tm.name", type: "string" },
@@ -418,11 +432,12 @@ export const MODULES = [
     groupBy: [
       { key: "type", label: "Type", sql: "cp.type" },
       { key: "status", label: "Status", sql: "cp.status" },
+      { key: "zone", label: "Zone", sql: districtZoneNameSql("cp.district_id") },
       { key: "district", label: "District", sql: "dist.name" },
       { key: "assembly", label: "Assembly", sql: "asm.name" },
       ...timeGroupBys("cp.created_at"),
     ],
-    defaultColumns: ["citizen_name", "type", "status", "district", "assigned_team", "created_at"],
+    defaultColumns: ["citizen_name", "type", "status", "zone", "district", "assigned_team", "created_at"],
   },
 
   // ----------------------------------------------------------- ATTENDANCE ---
@@ -470,6 +485,7 @@ export const MODULES = [
       { key: "username", label: "Username", sql: "u.username", type: "string" },
       { key: "role", label: "Role", sql: "u.role", type: "string" },
       { key: "is_active", label: "Active?", sql: "u.is_active", type: "bool" },
+      { key: "home_zone", label: "Home zone", sql: districtZoneNameSql("u.home_district_id"), type: "string" },
       { key: "home_district", label: "Home district", sql: "dist.name", type: "string" },
       { key: "last_seen_at", label: "Last seen", sql: "u.last_seen_at", type: "datetime" },
       { key: "created_at", label: "Created", sql: "u.created_at", type: "datetime" },
@@ -482,10 +498,11 @@ export const MODULES = [
     groupBy: [
       { key: "role", label: "Role", sql: "u.role" },
       { key: "is_active", label: "Active", sql: "u.is_active" },
+      { key: "home_zone", label: "Home zone", sql: districtZoneNameSql("u.home_district_id") },
       { key: "home_district", label: "Home district", sql: "dist.name" },
       ...timeGroupBys("u.created_at"),
     ],
-    defaultColumns: ["username", "role", "is_active", "home_district", "last_seen_at"],
+    defaultColumns: ["username", "role", "is_active", "home_zone", "home_district", "last_seen_at"],
   },
 
   // ---------------------------------------------------------------- TEAMS ---

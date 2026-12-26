@@ -5,7 +5,7 @@ import { PdfHeader, loadPdfHeaderPhoto, PDF_HEADER_HEIGHT } from "@/lib/pdf/comm
 import { ensureFonts, FONT_FAMILY, cleanPdfText, breakLongTokens } from "@/lib/pdf/generatePdf";
 
 // PDF of the State Overview's "Worker by Assembly" / "Influencer by Assembly" cards, for the filters applied on the card.
-//   Page 1 (summary): the totals, the Assembly-wise count table (Rank · Assembly · District · Count — what the chart shows, for the
+//   Page 1 (summary): the totals, the Assembly-wise count table (Rank · Assembly · Zone · District · Count — what the chart shows, for the
 //                     same filters) with its total, and the "not mapped to an assembly" line when those records are included.
 //   Then:             every worker / influencer behind those counts, in ONE table whose column headings repeat on every page, grouped
 //                     by Assembly (a heading row per Assembly with its count, never left alone at the foot of a page).
@@ -23,6 +23,7 @@ export const KINDS = {
       { key: "name", label: "Name", flex: 2, bold: true, get: (r) => dash(r.name) },
       { key: "mobile", label: "Mobile", flex: 1.2, get: (r) => dash(r.mobile) },
       { key: "des", label: "Designation", flex: 2.6, get: (r) => dash(r.designations) },
+      { key: "zone", label: "Zone", flex: 1.2, get: (r) => dash(r.zone_name) },
       { key: "dist", label: "District", flex: 1.3, get: (r) => dash(r.district_name) },
     ],
   },
@@ -35,6 +36,7 @@ export const KINDS = {
       { key: "type", label: "Influence Type", flex: 1.3, get: (r) => dash(r.influence_type) },
       { key: "pos", label: "Influence / Position", flex: 2.2, get: (r) => dash(r.influence_position) },
       { key: "pot", label: "Potential", flex: 0.85, get: (r) => dash(POTENTIAL[r.potential_rating] || r.potential_rating) },
+      { key: "zone", label: "Zone", flex: 1.1, get: (r) => dash(r.zone_name) },
       { key: "dist", label: "District", flex: 1.2, get: (r) => dash(r.district_name) },
     ],
   },
@@ -86,6 +88,7 @@ function AssemblyPeopleDoc({ kind, rows, summary, criteria, headerPhoto, stamp }
   const sumCols = [
     { key: "rank", label: "Rank", flex: 0.6, get: (a, i) => String(i + 1) },
     { key: "asm", label: "Assembly", flex: 3, bold: true, get: (a) => dash(a.assembly) },
+    { key: "zone", label: "Zone", flex: 1.6, get: (a) => dash(a.zone) },
     { key: "dist", label: "District", flex: 2, get: (a) => dash(a.district) },
     { key: "cnt", label: K.unitTitle, flex: 1.1, align: "right", get: (a) => n(a.count) },
   ];
@@ -105,10 +108,10 @@ function AssemblyPeopleDoc({ kind, rows, summary, criteria, headerPhoto, stamp }
       : summary.assemblies.map((a, i) => React.createElement(View, { key: a.id, wrap: false, style: i % 2 ? [styles.row, styles.rowAlt] : styles.row },
           sumCols.map((c) => T([styles.cell, { flex: c.flex }, al(c), c.bold ? styles.bold : null].filter(Boolean), fit(c, c.get(a, i)), { key: c.key })))),
     summary.showUnmapped ? React.createElement(View, { style: [styles.row, { backgroundColor: "#FFF7E6" }], wrap: false },
-      T([styles.cell, { flex: 0.6 }], "—"), T([styles.cell, { flex: 3 }, styles.bold], "Not mapped to an Assembly"), T([styles.cell, { flex: 2 }], "—"),
+      T([styles.cell, { flex: 0.6 }], "—"), T([styles.cell, { flex: 3 }, styles.bold], "Not mapped to an Assembly"), T([styles.cell, { flex: 1.6 }], "—"), T([styles.cell, { flex: 2 }], "—"),
       T([styles.cell, { flex: 1.1, textAlign: "right" }], n(summary.unmapped))) : null,
     React.createElement(View, { style: styles.totalRow, wrap: false },
-      T([styles.cell, { flex: 0.6 }], ""), T([styles.cell, { flex: 3 }, styles.bold], "Total"), T([styles.cell, { flex: 2 }], ""),
+      T([styles.cell, { flex: 0.6 }], ""), T([styles.cell, { flex: 3 }, styles.bold], "Total"), T([styles.cell, { flex: 1.6 }], ""), T([styles.cell, { flex: 2 }], ""),
       T([styles.cell, { flex: 1.1, textAlign: "right" }, styles.bold], n(summary.total))),
     summary.reconciliation ? T(styles.note, summary.reconciliation) : null,
     T(styles.note, `The ${K.units} counted above are listed one by one on the following pages, grouped by Assembly.`),
@@ -126,7 +129,7 @@ function AssemblyPeopleDoc({ kind, rows, summary, criteria, headerPhoto, stamp }
       curKey = k; idx = 0;
       const c = groupCount.get(k);
       body.push(React.createElement(View, { key: `g${k}`, style: styles.groupRow, wrap: false, minPresenceAhead: 40 },
-        T(styles.groupText, r.assembly_name ? `${cleanPdfText(r.assembly_name)}${r.district_name ? `  ·  ${cleanPdfText(r.district_name)}` : ""}` : "Not mapped to an Assembly"),
+        T(styles.groupText, r.assembly_name ? `${cleanPdfText(r.assembly_name)}${[r.zone_name, r.district_name].filter(Boolean).map((v) => `  ·  ${cleanPdfText(v)}`).join("")}` : "Not mapped to an Assembly"),
         T(styles.groupText, `${n(c)} ${c === 1 ? K.unit : K.units}`)));
     }
     idx += 1;

@@ -10,6 +10,7 @@ import PageHeader from "@/components/PageHeader";
 import ActionBar from "@/components/ActionBar";
 import CommonPrintButton from "@/components/common/CommonPrintButton";
 import CommonPDFExportButton from "@/components/common/CommonPDFExportButton";
+import PoliticalLocationFields from "@/components/PoliticalLocationFields";
 
 const TYPES = { meeting: "Meeting", rally: "Rally", booth: "Booth Event", training: "Training", other: "Other" };
 const STATUS = {
@@ -120,6 +121,7 @@ function Body() {
                   { header: "Type", flex: 1 },
                   { header: "When", flex: 1.4 },
                   { header: "Venue", flex: 1.8 },
+                  { header: "Zone", flex: 1.1 },
                   { header: "District", flex: 1.2 },
                   { header: "Attendance", flex: 1 },
                   { header: "Status", flex: 1 },
@@ -130,6 +132,7 @@ function Body() {
                   TYPES[e.type] || e.type || "—",
                   `${fmtDate(e.event_date)}${e.event_time ? ` • ${fmtTime(e.event_time)}` : ""}`,
                   e.venue || "—",
+                  e.zone_name || "—",
                   e.district_name || "—",
                   e.invited > 0 ? `${e.attended || 0}/${e.invited}` : "—",
                   e.status || "—",
@@ -170,7 +173,7 @@ function Body() {
                     </td>
                     <td className="px-4 py-3 text-gray-600">{TYPES[e.type] || e.type}</td>
                     <td className="px-4 py-3 text-gray-700 whitespace-nowrap">{fmtDate(e.event_date)}{e.event_time ? ` • ${fmtTime(e.event_time)}` : ""}</td>
-                    <td className="px-4 py-3 text-gray-600 text-xs">{e.venue ? <span className="inline-flex items-center gap-1"><MapPin size={12} className="text-gray-400" />{e.venue}</span> : "—"}{e.district_name ? <div className="text-gray-400">{e.district_name}</div> : null}</td>
+                    <td className="px-4 py-3 text-gray-600 text-xs">{e.venue ? <span className="inline-flex items-center gap-1"><MapPin size={12} className="text-gray-400" />{e.venue}</span> : "—"}{e.zone_name || e.district_name ? <div className="text-gray-400">{[e.zone_name, e.district_name].filter(Boolean).join(" · ")}</div> : null}</td>
                     <td className="px-4 py-3">
                       <select value={e.status} onChange={(ev) => setStatus(e.id, ev.target.value)} className={`text-[11px] font-semibold px-2 py-1 rounded-full border-0 outline-none cursor-pointer ${STATUS[e.status]}`}>
                         <option value="scheduled">scheduled</option>
@@ -210,12 +213,9 @@ function EventModal({ onClose, onSaved, editing }) {
   const [form, setForm] = useState(editing ? {
     title: editing.title || "", type: editing.type || "meeting", description: editing.description || "",
     event_date: editing.event_date ? editing.event_date.slice(0, 10) : "", event_time: editing.event_time ? editing.event_time.slice(0, 5) : "",
-    venue: editing.venue || "", district_id: editing.district_id || "", status: editing.status || "scheduled",
-  } : { title: "", type: "meeting", description: "", event_date: "", event_time: "", venue: "", district_id: "", status: "scheduled" });
-  const [districts, setDistricts] = useState([]);
+    venue: editing.venue || "", zone_id: editing.district_zone_id || editing.zone_id || "", district_id: editing.district_id || "", status: editing.status || "scheduled",
+  } : { title: "", type: "meeting", description: "", event_date: "", event_time: "", venue: "", zone_id: "", district_id: "", status: "scheduled" });
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => { fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || [])).catch(() => {}); }, []);
 
   async function save() {
     setSaving(true);
@@ -244,10 +244,8 @@ function EventModal({ onClose, onSaved, editing }) {
           <input type="date" className={inp} value={form.event_date} onChange={(e) => setForm({ ...form, event_date: e.target.value })} />
           <input type="time" className={inp} value={form.event_time} onChange={(e) => setForm({ ...form, event_time: e.target.value })} />
           <input className={inp} placeholder="Venue" value={form.venue} onChange={(e) => setForm({ ...form, venue: e.target.value })} />
-          <select className={inp} value={form.district_id} onChange={(e) => setForm({ ...form, district_id: e.target.value })}>
-            <option value="">District…</option>
-            {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
+          <PoliticalLocationFields className="col-span-2" testIdPrefix="event" showAssembly={false} showBlock={false}
+            value={form} names={{ district: editing?.district_name }} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>

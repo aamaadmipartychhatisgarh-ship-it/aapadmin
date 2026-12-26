@@ -904,6 +904,9 @@ function InfluencerForm({ meta, assemblies, record, onCancel, onSaved, onOpenExi
               </select>
             </Field>
             {/* Auto-resolved from the selected Assembly (read-only). */}
+            <Field label="Zone (auto)">
+              <ReadOnly loading={f.assembly_id && loc === null} value={loc?.zone_name} empty={f.assembly_id ? "Not mapped" : "Select an assembly"} />
+            </Field>
             <Field label="District (auto)">
               <ReadOnly loading={f.assembly_id && loc === null} value={loc?.district_name} empty={f.assembly_id ? "Not mapped" : "Select an assembly"} />
             </Field>
@@ -1081,8 +1084,8 @@ function JoinedByPreview({ status, contact }) {
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1 mt-2 text-xs">
           <div><span className="text-gray-400">Assembly: </span><span className="text-gray-800">{contact.assembly_name || "—"}</span></div>
-          <div><span className="text-gray-400">District: </span><span className="text-gray-800">{contact.district_name || "—"}</span></div>
           <div><span className="text-gray-400">Zone: </span><span className="text-gray-800">{contact.zone_name || "—"}</span></div>
+          <div><span className="text-gray-400">District: </span><span className="text-gray-800">{contact.district_name || "—"}</span></div>
         </div>
         <p className="text-[11px] text-gray-400 mt-2">These details are read live from the linked Contact and are not duplicated onto the influencer.</p>
       </div>
@@ -1151,8 +1154,8 @@ function ViewModal({ row, meta, onClose, onEdit }) {
 
           {/* Location (auto-resolved from Assembly) */}
           <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-            <ViewInline label="District" value={row.district_name} />
             <ViewInline label="Zone" value={row.zone_name} />
+            <ViewInline label="District" value={row.district_name} />
           </div>
           <ViewBlock label="Address" value={row.address} />
 

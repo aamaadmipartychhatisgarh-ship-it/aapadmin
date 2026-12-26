@@ -163,6 +163,7 @@ export default function CallsPage() {
                   <th className="px-4 py-3 font-semibold text-gray-600">Person</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">Phone</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">Designation</th>
+                  <th className="px-4 py-3 font-semibold text-gray-600">Zone</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">District</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">Status</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">Sentiment</th>
@@ -183,6 +184,7 @@ export default function CallsPage() {
                     </td>
                     <td className="px-4 py-3 text-gray-700 font-mono text-xs">{c.phone_number}</td>
                     <td className="px-4 py-3 text-gray-600 text-xs">{c.designation_name || "—"}</td>
+                    <td className="px-4 py-3 text-gray-600 text-xs">{c.zone_name || "—"}</td>
                     <td className="px-4 py-3 text-gray-600 text-xs">{c.district_name || "—"}</td>
                     <td className="px-4 py-3">
                       <span className={`inline-block text-[11px] font-semibold px-2 py-1 rounded-full border ${STATUS_PILL[c.status_name] || "bg-gray-100 text-gray-600 border-gray-200"}`}>
@@ -278,7 +280,7 @@ function CallDetailModal({ call, statuses, onClose, onSaved }) {
             <Detail label="Name" value={call.person_name} />
             <Detail label="Phone" value={call.phone_number} mono />
             <Detail label="Designation" value={call.designation_name} />
-            <Detail label="Location" value={[call.district_name, call.assembly_name, call.zone_name].filter(Boolean).join(" / ")} icon={MapPin} />
+            <Detail label="Location" value={[call.zone_name, call.district_name, call.assembly_name].filter(Boolean).join(" / ")} icon={MapPin} />
             <Detail label="Address" value={call.address} />
             <Detail label="Status" value={call.status_name} />
             <Detail label="Sentiment" value={call.sentiment ? SENTIMENT_LABEL[call.sentiment] || call.sentiment : ""} />

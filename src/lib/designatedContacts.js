@@ -1,13 +1,13 @@
 import { query } from "@/lib/db";
 
-// A contact is DESIGNATED when it holds a designation at any of these five
+// A contact is DESIGNATED when it holds a designation at any of these
 // organisational levels (the Designation Master's `level`). Such people stay in the
 // main contact list when a call SENTIMENT is recorded: a Negative / Opponent /
 // Not-a-Supporter sentiment never moves them to Not Interested, and a Wrong Number
-// sentiment never moves them to Wrong Number. (Zone is not part of this rule.)
+// sentiment never moves them to Wrong Number.
 // The sentiment itself is still saved on the call — only the automatic MOVE is
 // suppressed — and normal, non-designated contacts behave exactly as before.
-export const DISPOSITION_PROTECTED_LEVELS = ["state", "lok_sabha", "district", "assembly", "block"];
+export const DISPOSITION_PROTECTED_LEVELS = ["state", "zone", "lok_sabha", "district", "assembly", "block"];
 const LV = DISPOSITION_PROTECTED_LEVELS.map((l) => `'${l}'`).join(",");
 
 // SQL boolean expression (no leading AND) that is true when contact `alias` holds a

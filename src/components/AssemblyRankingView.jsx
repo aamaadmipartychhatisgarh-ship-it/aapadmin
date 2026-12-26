@@ -60,20 +60,21 @@ export default function AssemblyRankingView() {
           ) : null}
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[860px]">
+          <table className="w-full text-sm min-w-[960px]">
             <thead className="bg-gray-50 text-left text-[11px] uppercase tracking-wide text-gray-400">
               <tr>
                 <th className="px-4 py-2.5 w-16">Rank</th>
                 <th className="px-4 py-2.5">Assembly</th>
                 <th className="px-4 py-2.5">Vidhansabha Prabhari</th>
                 <th className="px-4 py-2.5">Vidhansabha Sangathan Mantri</th>
+                <th className="px-4 py-2.5">Zone</th>
                 <th className="px-4 py-2.5">District</th>
                 <th className="px-4 py-2.5 text-right">Workers</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {rows.length === 0 ? (
-                <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-400">No assemblies found.</td></tr>
+                <tr><td colSpan={7} className="px-4 py-10 text-center text-gray-400">No assemblies found.</td></tr>
               ) : rows.map((a) => (
                 <tr key={a.id} className="hover:bg-gray-50/60">
                   <td className="px-4 py-2.5">
@@ -112,6 +113,7 @@ export default function AssemblyRankingView() {
                       <span className="text-gray-400 italic">Not Assigned</span>
                     )}
                   </td>
+                  <td className="px-4 py-2.5 text-gray-600">{a.zone_name || "—"}</td>
                   <td className="px-4 py-2.5 text-gray-600">{a.district_name || "—"}</td>
                   <td className="px-4 py-2.5 text-right font-bold text-gray-900">{Number(a.workers).toLocaleString("en-IN")}</td>
                 </tr>

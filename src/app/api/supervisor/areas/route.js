@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions, isSupervisor } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { callsUnion, CALL_TYPE_SPLIT } from "@/lib/allCalls";
-import { liveSql } from "@/lib/politicalHierarchy";
+import { liveSql, districtZoneSql } from "@/lib/politicalHierarchy";
 
 // Political levels: Zone → District → Assembly → Block (Lok Sabha is no longer a political location).
 const LEVEL_COLUMN = {
@@ -33,6 +33,7 @@ export async function GET(req) {
       `SELECT
          l.id AS area_id,
          l.name AS area_name,
+         ${level === "district" ? `(SELECT z.name FROM locations z WHERE z.id = ${districtZoneSql("l.id")})` : "NULL"} AS zone_name,
          COUNT(c.id) AS total_calls,
          ${CALL_TYPE_SPLIT},
          SUM(CASE WHEN cs.name = 'Phone Picked' THEN 1 ELSE 0 END) AS connected,

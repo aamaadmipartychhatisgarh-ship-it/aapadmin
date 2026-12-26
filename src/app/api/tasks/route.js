@@ -5,6 +5,7 @@ import { isAdmin, isOversight, scopeFilterSync } from "@/lib/permissions";
 import { isPageRestricted, userCanAccessPageKey } from "@/lib/pageAccess";
 import { resolveActingUserId } from "@/lib/actAs";
 import { query, getPool } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { ensureUserTeamMembers } from "@/lib/teamSchema";
 import { ensureTaskContactColumn } from "@/lib/taskSchema";
 import { notifyTaskCreated } from "@/lib/notify";
@@ -22,7 +23,7 @@ export const fetchCache = "force-no-store";
 export const revalidate = 0;
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
 
-// GET /api/tasks?view=mine|all|pending&status=&priority=&district_id=&assigned_to=&search=
+// GET /api/tasks?view=mine|all|pending&status=&priority=&zone_id=&district_id=&assigned_to=&search=
 export async function GET(req) {
   try {
     const session = await getServerSession(authOptions);
@@ -38,6 +39,7 @@ export async function GET(req) {
     const view = searchParams.get("view") || "all";
     const statusF = searchParams.get("status");
     const priority = searchParams.get("priority");
+    const zoneId = searchParams.get("zone_id");
     const districtId = searchParams.get("district_id");
     const assignedTo = searchParams.get("assigned_to");
     const search = searchParams.get("search");
@@ -91,6 +93,8 @@ export async function GET(req) {
     if (searchParams.get("due") === "today") where.push("t.deadline = CURDATE()");
     if (statusF) { where.push("t.status = ?"); params.push(statusF); }
     if (priority) { where.push("t.priority = ?"); params.push(priority); }
+    // tasks has no zone_id column: the Zone is the District's Zone (AND-ed, so it only narrows).
+    if (zoneId) { where.push(`${districtZoneSql("t.district_id")} = ?`); params.push(zoneId); }
     if (districtId) { where.push("t.district_id = ?"); params.push(districtId); }
     if (assignedTo) { where.push("t.assigned_to_user_id = ?"); params.push(assignedTo); }
     if (search) { where.push("t.title LIKE ?"); params.push(`%${search}%`); }
@@ -118,6 +122,7 @@ export async function GET(req) {
 
     const tasks = await query(
       `SELECT t.*, u.username AS assignee_name, tm.name AS team_name, ld.name AS district_name,
+              (SELECT lz.name FROM locations lz WHERE lz.id = ${districtZoneSql("t.district_id")}) AS zone_name,
               cu.username AS created_by_name
          FROM tasks t
          LEFT JOIN users u ON u.id = t.assigned_to_user_id

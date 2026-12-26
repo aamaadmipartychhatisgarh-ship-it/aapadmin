@@ -154,6 +154,7 @@ async function buildAreasReport({ user } = {}) {
   const src = await callsUnion(); // Regular + Unfiltered Calls
   const rows = await query(
     `SELECT l.name AS area_name,
+            (SELECT z.name FROM locations z WHERE z.id = ${districtZoneSql("l.id")}) AS zone_name,
             COUNT(c.id) AS total_calls,
             ${CALL_TYPE_SPLIT},
             SUM(CASE WHEN cs.name = 'Phone Picked' THEN 1 ELSE 0 END) AS connected,
@@ -171,6 +172,7 @@ async function buildAreasReport({ user } = {}) {
     title: "District-Wise Calling Report",
     subtitle: new Date().toLocaleString("en-GB"),
     columns: [
+      { key: "zone_name", label: "Zone", flex: 1.5 },
       { key: "area_name", label: "District", flex: 2 },
       { key: "total_calls", label: "Total", flex: 1 },
       { key: "regular_calls", label: "Regular", flex: 1 },

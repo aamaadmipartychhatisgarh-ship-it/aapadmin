@@ -9,6 +9,7 @@ import ProfilePhoto from "@/components/ProfilePhoto";
 import DesignationMultiSelect, { parseDesignationIdList } from "@/components/contacts/DesignationMultiSelect";
 import DesignationWingRows from "@/components/contacts/DesignationWingRows";
 import { deriveRows, normalizeRows, parseDesignationPairs } from "@/lib/designationRows";
+import { locationFieldsFor } from "@/lib/designationLevels";
 import { wingShortLabel } from "@/lib/wingLabel";
 import QualificationField from "@/components/contacts/QualificationField";
 import { qualificationLabel } from "@/lib/qualificationOptions";
@@ -379,6 +380,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
           // Zone → District → Assembly → Block — each list shows only the locations under the one above it.
           <div className="col-span-2">
             <PoliticalLocationFields value={form} testIdPrefix="pd" selectClass={inp}
+              fields={dwRows ? locationFieldsFor(dwRows.map((r) => r.designation_id), designations) : null}
               names={{ zone: contact?.zone_name, district: contact?.district_name, assembly: contact?.assembly_name, block: String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : "" }}
               onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
           </div>

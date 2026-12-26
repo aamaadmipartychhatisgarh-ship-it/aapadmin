@@ -35,6 +35,22 @@ function splitRow(line) {
   return out;
 }
 
+// A Block name can exist under several Assemblies: it is linked only when exactly one matches (within the row's District
+// when one is given) — a parent is never guessed. Returns { district_id, assembly_id, ward_id, warning }.
+async function resolveRowLocation(districtName, wardName) {
+  const districtId = await resolveLocation(districtName, "district");
+  const out = { district_id: districtId, assembly_id: null, ward_id: null, warning: null };
+  if (!wardName) return out;
+  const found = await query(
+    `SELECT w.id, w.parent_id AS assembly_id, a.parent_id AS district_id FROM locations w
+       JOIN locations a ON a.id = w.parent_id AND a.type = 'assembly'
+      WHERE w.type = 'ward' AND w.name = ?${districtId ? " AND a.parent_id = ?" : ""} LIMIT 2`,
+    districtId ? [wardName, districtId] : [wardName]);
+  if (found.length === 1) return { ...out, district_id: found[0].district_id, assembly_id: found[0].assembly_id, ward_id: found[0].id };
+  out.warning = found.length ? `Block "${wardName}" exists in more than one Assembly, so it was not set.` : `Block "${wardName}" was not found${districtName ? ` in ${districtName}` : ""}, so it was not set.`;
+  return out;
+}
+
 async function resolveLocation(name, type) {
   if (!name) return null;
   const rows = await query("SELECT id FROM locations WHERE name = ? AND type = ? LIMIT 1", [name, type]);
@@ -59,17 +75,18 @@ export async function POST(req) {
     let inserted = 0;
     let duplicates = 0;
     const errors = [];
+    const warnings = [];
 
     for (const r of rows) {
       if (!r.person_name || !r.phone_number) continue;
-      const districtId = await resolveLocation(r.district_name, "district");
-      const wardId = await resolveLocation(r.ward_name, "ward");
+      const loc = await resolveRowLocation(r.district_name, r.ward_name);
+      if (loc.warning) warnings.push({ phone_number: r.phone_number, message: loc.warning }); // the row is still imported
       const boothId = await resolveLocation(r.booth_name, "booth");
       try {
         await query(
-          `INSERT INTO contacts (person_name, phone_number, address, district_id, ward_id, booth_id)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [r.person_name, r.phone_number, r.address || null, districtId, wardId, boothId]
+          `INSERT INTO contacts (person_name, phone_number, address, district_id, assembly_id, ward_id, booth_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [r.person_name, r.phone_number, r.address || null, loc.district_id, loc.assembly_id, loc.ward_id, boothId]
         );
         inserted++;
       } catch (e) {
@@ -78,7 +95,7 @@ export async function POST(req) {
       }
     }
 
-    return NextResponse.json({ inserted, duplicates, errors, total_rows: rows.length });
+    return NextResponse.json({ inserted, duplicates, errors, warnings, total_rows: rows.length });
   } catch (err) {
     console.error("contacts upload-csv error:", err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

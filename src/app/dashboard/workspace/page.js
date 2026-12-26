@@ -3,6 +3,7 @@
 import WorkerProfileFields, { workerProfileFrom, workerProfileChanges, workerAgeError } from "@/components/contacts/WorkerProfileFields";
 import BlockSelect from "@/components/BlockSelect";
 import PoliticalLocationFields from "@/components/PoliticalLocationFields";
+import { locationFieldsFor } from "@/lib/designationLevels";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -1176,7 +1177,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                           {c.is_vip ? <Star size={12} className="text-[#FCB712] fill-[#FCB712]" /> : null}
                           {c.attempts > 0 ? <span className="ml-1 text-[10px] font-bold text-gray-400">×{c.attempts}</span> : null}
                         </div>
-                        <div className="text-xs text-gray-500">{c.phone_number} · {c.district_name || "—"}</div>
+                        <div className="text-xs text-gray-500">{c.phone_number} · {[c.zone_name, c.district_name].filter(Boolean).join(" · ") || "—"}</div>
                         {c.attempts > 0 && c.follow_up_date && (
                           <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#164FA3] font-medium">
                             <Calendar size={11} className="shrink-0" /> Follow-up {String(c.follow_up_date).slice(0, 10)}
@@ -1262,7 +1263,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                 <li key={c.id} className="py-2 flex items-center justify-between gap-2" data-testid="ws-done-row" data-id={c.id}>
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-gray-900 truncate">{c.person_name || "—"}</div>
-                    <div className="text-[11px] text-gray-500 truncate">{c.phone_number}{c.district_name ? ` · ${c.district_name}` : ""}{c.last_status ? ` · ${c.last_status}` : ""}</div>
+                    <div className="text-[11px] text-gray-500 truncate">{c.phone_number}{[c.zone_name, c.district_name].filter(Boolean).map((v) => ` · ${v}`).join("")}{c.last_status ? ` · ${c.last_status}` : ""}</div>
                   </div>
                   <button type="button" onClick={() => claim(c.id)} disabled={!!active || claiming} data-testid="ws-done-open"
                     className="shrink-0 text-xs font-semibold text-[#164FA3] border border-blue-200 rounded-lg px-2.5 py-1 hover:bg-blue-50 disabled:opacity-40">Open</button>
@@ -1329,10 +1330,10 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                         dark
                       />
                     </div>
-                    {(active.district_name || active.ward_name) && (
+                    {(active.zone_name || active.district_name || active.ward_name) && (
                       <div className="flex items-center gap-1 mt-3 text-blue-200 text-sm min-w-0">
                         <MapPin size={14} className="shrink-0" />
-                        <span className="truncate">{[active.district_name, active.ward_name].filter(Boolean).join(" / ")}</span>
+                        <span className="truncate">{[active.zone_name, active.district_name, active.ward_name].filter(Boolean).join(" / ")}</span>
                       </div>
                     )}
                     {active.address && <div className="text-sm text-blue-200 mt-1">{active.address}</div>}
@@ -1379,6 +1380,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                     {/* Zone → District → Assembly → Block: each list holds only the locations under the one above it. */}
                     <div className="bg-white rounded-lg p-2 text-gray-900" data-testid="edit-location">
                       <PoliticalLocationFields value={edit} testIdPrefix="edit" blockValueKind="name"
+                        fields={dwRows ? locationFieldsFor(dwRows.map((r) => r.designation_id), designations) : null}
                         names={{ zone: active?.zone_name, district: active?.district_name, assembly: active?.assembly_name }}
                         onChange={({ lok_sabha_id: _ls, ...patch }) => setEdit((e) => ({ ...e, ...patch }))} />
                     </div>
@@ -1799,7 +1801,7 @@ function FollowUpCalls({ scheduled, disabled, onOpen }) {
                   <span className="truncate">{c.person_name}</span>
                   {c.is_vip ? <Star size={12} className="text-[#FCB712] fill-[#FCB712] shrink-0" /> : null}
                 </div>
-                <div className="text-xs text-gray-500">{c.phone_number} · {c.district_name || "—"}</div>
+                <div className="text-xs text-gray-500">{c.phone_number} · {[c.zone_name, c.district_name].filter(Boolean).join(" · ") || "—"}</div>
                 <div className="text-[11px] font-semibold text-[#164FA3] mt-1">Follow up on {c.follow_up_date?.slice(0, 10)}{c.follow_up_time ? ` at ${String(c.follow_up_time).slice(0, 5)}` : ""} · tap to call back</div>
               </button>
             </li>
@@ -2009,6 +2011,7 @@ function ComplaintModal({ contact, districts, designations = [], onClose, onSave
     citizen_name: contact?.person_name || "",
     citizen_phone: contact?.phone_number || "",
     description: "",
+    zone_id: contact?.zone_id || districts.find((d) => String(d.id) === String(contact?.district_id))?.parent_id || "",
     district_id: contact?.district_id || "",
   });
   const [saving, setSaving] = useState(false);
@@ -2055,10 +2058,8 @@ function ComplaintModal({ contact, districts, designations = [], onClose, onSave
           <span className="text-gray-400 text-xs mr-1">Designation:</span>
           {designationName || <span className="text-gray-400">{linked ? "No designation" : "—"}</span>}
         </div>
-        <select className={inp} value={form.district_id} onChange={(e) => setForm({ ...form, district_id: e.target.value })}>
-          <option value="">District</option>
-          {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
+        <PoliticalLocationFields testIdPrefix="complaint" showAssembly={false} showBlock={false}
+          value={form} names={{ district: contact?.district_name }} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         <textarea className={inp} rows={3} placeholder="Description — enter complaint details…" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>

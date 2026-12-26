@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, assessmentTotal, assessmentComplete } from "@/lib/leaderAssessment";
@@ -28,11 +29,12 @@ export async function GET(req) {
               c.political_experience, c.organization_experience, c.previous_elections,
               c.current_position, c.created_at,
               a.name AS assembly_name,
-              COALESCE(dl.name, a.district) AS district,
+              COALESCE(dl.name, a.district) AS district, zl.name AS zone,
               s.id AS assessment_id, ${ASSESSMENT_PARAMS.map((p) => `s.${p.key}`).join(", ")}
          FROM la_aap_candidates c
          JOIN la_assemblies a ON a.id = c.assembly_id
          LEFT JOIN locations dl ON dl.id = a.district_id AND dl.type = 'district'
+         LEFT JOIN locations zl ON zl.id = ${districtZoneSql("dl.id")} AND zl.type = 'zone'
          LEFT JOIN la_candidate_assessments s ON s.candidate_id = c.id
          ${whereSql}
          ORDER BY a.name ASC, c.name ASC`,
@@ -48,6 +50,7 @@ export async function GET(req) {
         id: r.id,
         assembly_id: r.assembly_id,
         assembly_name: r.assembly_name || null,
+        zone: r.zone || null,
         district: r.district || null,
         name: r.name,
         photo_url: r.photo_url,

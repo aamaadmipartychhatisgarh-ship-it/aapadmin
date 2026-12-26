@@ -1,6 +1,6 @@
 import { query } from "@/lib/db";
 import { effectiveZoneSql } from "@/lib/assignmentRules";
-import { ensureHierarchySchema } from "@/lib/politicalHierarchy";
+import { ensureHierarchySchema, liveSql } from "@/lib/politicalHierarchy";
 import { scopeFilterSync } from "@/lib/permissions";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
 import { ensureContactDesignationsSchema, effectiveWingSql } from "@/lib/contactDesignations";
@@ -197,8 +197,10 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   if (level === "state") {
     allLocations = [{ id: 0, name: "State" }];
   } else {
+    // Zones: only live ones (a retired Zone must not show posts; anyone still saved on it is reported as unmapped).
+    if (level === "zone") await ensureHierarchySchema();
     const masterLocs = await query(
-      `SELECT id, name FROM locations WHERE type = ? ORDER BY name LIMIT ${MAX_LOCS}`,
+      `SELECT id, name FROM locations WHERE type = ?${level === "zone" ? ` AND ${liveSql()}` : ""} ORDER BY name LIMIT ${MAX_LOCS}`,
       [LOC_TYPE[level]]
     );
     allLocations = masterLocs.map((l) => ({ id: l.id, name: l.name }));

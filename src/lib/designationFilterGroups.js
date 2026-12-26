@@ -12,9 +12,9 @@
 // "Lok Sabha" group, even if a caller passes the raw master list. Pure functions — safe on the client.
 import { isRetiredDesignation } from "@/lib/designationRetired";
 
-export const FILTER_LEVEL_ORDER = ["state", "zone", "district", "assembly", "block", ""];
+export const FILTER_LEVEL_ORDER = ["state", "zone", "district", "assembly", "block", "member", ""];
 export const FILTER_LEVEL_LABEL = {
-  state: "State", zone: "Zone", district: "District", assembly: "Vidhansabha", block: "Block", "": "Member / Other",
+  state: "State", zone: "Zone", district: "District", assembly: "Vidhansabha", block: "Block", member: "Member", "": "Other",
 };
 
 const WING_SUFFIX = /,\s*[^,]*\bwing\s*$/i;

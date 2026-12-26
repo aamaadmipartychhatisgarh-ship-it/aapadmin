@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { ensureUnfilteredAssignmentSchema, ensureUnfilteredCallLogSchema, unfilteredStatusCondition, parseCountFilters, unfilteredUserDateCondition, listUnfilteredBatches } from "@/lib/unfilteredContacts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -51,6 +52,7 @@ export async function GET(req) {
     const [{ n }] = await query(`SELECT COUNT(*) AS n FROM unfiltered_contacts u ${whereSql}`, params);
     const rows = await query(
       `SELECT u.id, u.person_name, u.phone_number, u.phone_key, u.address, u.designation, u.created_at,
+              (SELECT lz.name FROM locations lz WHERE lz.id = COALESCE(u.zone_id, ${districtZoneSql("u.district_id")})) AS zone,
               COALESCE(ld.name, u.district_name) AS district, COALESCE(la.name, u.assembly_name) AS assembly,
               b.file_name, au.username AS assigned_to, u.assigned_to_user_id, u.completed_at, u.call_status_name, u.call_sentiment, u.wrong_number_reason, u.follow_up_date, u.follow_up_time
          FROM unfiltered_contacts u

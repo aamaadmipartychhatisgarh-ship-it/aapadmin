@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { ASSESSMENT_PARAMS, assessmentTotal, assessmentComplete, assemblyComplete, ageFromDob, rankCandidates, parseList, assemblyElectorate, pollingForAssembly } from "@/lib/leaderAssessment";
@@ -22,7 +23,8 @@ export async function GET(_req, { params }) {
     // relationship shown on every tab (incl. Election History) always reflects
     // Master Data — the stored text is only a fallback.
     const [assembly] = await query(
-      `SELECT a.*, dl.name AS master_district_name
+      `SELECT a.*, dl.name AS master_district_name,
+              (SELECT zl.name FROM locations zl WHERE zl.id = ${districtZoneSql("dl.id")}) AS master_zone_name
          FROM la_assemblies a
          LEFT JOIN locations dl ON dl.id = a.district_id AND dl.type = 'district'
         WHERE a.id = ?`,
@@ -31,6 +33,8 @@ export async function GET(_req, { params }) {
     if (!assembly) return NextResponse.json({ message: "Assembly not found." }, { status: 404 });
     if (assembly.master_district_name) assembly.district = assembly.master_district_name;
     delete assembly.master_district_name;
+    assembly.zone = assembly.master_zone_name || null;
+    delete assembly.master_zone_name;
     // Overwrite the electorate figures with authoritative, live-computed values
     // (voters / polling stations / booths) so the header never shows stale or
     // empty stored columns.

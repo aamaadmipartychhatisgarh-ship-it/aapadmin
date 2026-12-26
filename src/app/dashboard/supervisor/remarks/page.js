@@ -12,19 +12,25 @@ function Body() {
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
   const [agentFilter, setAgentFilter] = useState("");
+  const [zoneFilter, setZoneFilter] = useState("");
+  const [zones, setZones] = useState([]);
   const [districtFilter, setDistrictFilter] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || [])).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const t = setTimeout(() => {
       setLoading(true);
-      fetch(`/api/supervisor/remarks?search=${encodeURIComponent(search)}`)
+      fetch(`/api/supervisor/remarks?search=${encodeURIComponent(search)}${zoneFilter ? `&zone_id=${zoneFilter}` : ""}`)
         .then((r) => r.json())
         .then((d) => setRows(d.remarks || []))
         .finally(() => setLoading(false));
     }, 250);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, zoneFilter]);
 
   // Agent/district filters applied client-side over the fetched rows.
   const agents = [...new Set(rows.map((r) => r.agent_name).filter(Boolean))].sort();
@@ -54,7 +60,11 @@ function Body() {
           <option value="">All agents</option>
           {agents.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
-        <select value={districtFilter} onChange={(e) => setDistrictFilter(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
+        <select value={zoneFilter} onChange={(e) => { setZoneFilter(e.target.value); setDistrictFilter(""); }} aria-label="Zone" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
+          <option value="">All zones</option>
+          {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+        </select>
+        <select value={districtFilter} onChange={(e) => setDistrictFilter(e.target.value)} aria-label="District" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
           <option value="">All districts</option>
           {districtNames.map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
@@ -73,6 +83,7 @@ function Body() {
                 <th className="px-4 py-3 font-semibold text-gray-600">Date</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Person</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Agent</th>
+                <th className="px-4 py-3 font-semibold text-gray-600">Zone</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">District</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Status</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Remarks</th>
@@ -84,6 +95,7 @@ function Body() {
                   <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{new Date(r.called_at).toLocaleString("en-GB")}</td>
                   <td className="px-4 py-3 font-medium text-gray-900">{r.person_name}</td>
                   <td className="px-4 py-3 text-gray-600">{r.agent_name || "—"}</td>
+                  <td className="px-4 py-3 text-gray-600">{r.zone_name || "—"}</td>
                   <td className="px-4 py-3 text-gray-600">{r.district_name || "—"}</td>
                   <td className="px-4 py-3 text-gray-600">{r.status_name}</td>
                   <td className="px-4 py-3 text-gray-700 max-w-md">{r.remarks}</td>

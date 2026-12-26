@@ -15,6 +15,7 @@ const BRAND = "#164FA3";
 const MAIN_WING = "__main__";
 const LEVEL_TONE = {
   state: "bg-[#164FA3] text-white",
+  zone: "bg-purple-50 text-purple-700 border border-purple-200",
   lok_sabha: "bg-indigo-50 text-indigo-700 border border-indigo-200",
   district: "bg-sky-50 text-sky-700 border border-sky-200",
   assembly: "bg-teal-50 text-teal-700 border border-teal-200",

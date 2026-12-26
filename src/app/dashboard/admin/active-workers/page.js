@@ -43,6 +43,8 @@ export default function ActiveWorkersPage() {
   // caller and the PDF export, so the file always matches what is on screen).
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const [zoneId, setZoneId] = useState("");
+  const [zones, setZones] = useState([]);
   const [districtId, setDistrictId] = useState("");
   const [assemblyId, setAssemblyId] = useState("");
   const [blockId, setBlockId] = useState("");
@@ -64,13 +66,14 @@ export default function ActiveWorkersPage() {
     const p = new URLSearchParams();
     if (workerStatus) p.set("worker_status", workerStatus);
     if (search) p.set("search", search);
+    if (zoneId) p.set("zone_id", zoneId);
     if (districtId) p.set("district_id", districtId);
     if (assemblyId) p.set("assembly_id", assemblyId);
     if (blockId) p.set("block_id", blockId);
     if (designationIds.length) p.set("designation_ids", designationQueryIds.join(","));
     return p.toString();
-  }, [workerStatus, search, districtId, assemblyId, blockId, designationIds, designationQueryIds]);
-  const anyFilter = !!(search || districtId || assemblyId || blockId || designationIds.length);
+  }, [workerStatus, search, zoneId, districtId, assemblyId, blockId, designationIds, designationQueryIds]);
+  const anyFilter = !!(search || zoneId || districtId || assemblyId || blockId || designationIds.length);
 
   // Debounced search (applies 400 ms after typing stops).
   useEffect(() => {
@@ -78,17 +81,22 @@ export default function ActiveWorkersPage() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  // Option lists (Master Data). Assemblies follow the District; Blocks the Assembly.
+  // Option lists (Master Data). Districts follow the Zone; Assemblies the District (else the Zone); Blocks the Assembly.
   useEffect(() => {
     if (!allowed) return;
-    fetch("/api/locations?type=district").then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => setDistricts(d.locations || [])).catch(() => {});
+    fetch("/api/locations?type=zone").then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => setZones(d.locations || [])).catch(() => {});
     fetch("/api/designations").then((r) => (r.ok ? r.json() : { designations: [] })).then((d) => setDesignations(d.designations || [])).catch(() => {});
   }, [allowed]);
   useEffect(() => {
     if (!allowed) return;
-    const url = districtId ? `/api/locations?parent_id=${encodeURIComponent(districtId)}` : "/api/locations?type=assembly";
+    const url = zoneId ? `/api/locations?type=district&zone_id=${encodeURIComponent(zoneId)}` : "/api/locations?type=district";
+    fetch(url).then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => setDistricts(d.locations || [])).catch(() => {});
+  }, [allowed, zoneId]);
+  useEffect(() => {
+    if (!allowed) return;
+    const url = districtId ? `/api/locations?parent_id=${encodeURIComponent(districtId)}` : zoneId ? `/api/locations?assemblies_of_zone=${encodeURIComponent(zoneId)}` : "/api/locations?type=assembly";
     fetch(url).then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => setAssemblies((d.locations || []).filter((l) => l.type === "assembly"))).catch(() => {});
-  }, [allowed, districtId]);
+  }, [allowed, zoneId, districtId]);
   useEffect(() => {
     if (!allowed) return;
     const url = assemblyId ? `/api/locations?parent_id=${encodeURIComponent(assemblyId)}` : "/api/locations?type=ward";
@@ -96,7 +104,7 @@ export default function ActiveWorkersPage() {
   }, [allowed, assemblyId]);
 
   const clearFilters = () => {
-    setExpanded(null); setSearchInput(""); setSearch(""); setDistrictId(""); setAssemblyId(""); setBlockId(""); setDesignationIds([]);
+    setExpanded(null); setSearchInput(""); setSearch(""); setZoneId(""); setDistrictId(""); setAssemblyId(""); setBlockId(""); setDesignationIds([]);
   };
 
   // Export every matching worker (all callers, all rows — not just what is
@@ -211,12 +219,16 @@ export default function ActiveWorkersPage() {
 
       {/* Filters + search + export */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4" data-testid="aw-filters">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
           <label className="relative lg:col-span-2">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input value={searchInput} onChange={(e) => { setExpanded(null); setSearchInput(e.target.value); }} placeholder="Search worker name, mobile or caller…" aria-label="Search"
               className="w-full h-10 pl-9 pr-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
           </label>
+          <select aria-label="Zone" value={zoneId} onChange={(e) => { setExpanded(null); setZoneId(e.target.value); setDistrictId(""); setAssemblyId(""); setBlockId(""); }} className="h-10 rounded-lg border border-gray-200 text-sm px-2 bg-white">
+            <option value="">All Zones</option>
+            {zones.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
           <select aria-label="District" value={districtId} onChange={(e) => { setExpanded(null); setDistrictId(e.target.value); setAssemblyId(""); setBlockId(""); }} className="h-10 rounded-lg border border-gray-200 text-sm px-2 bg-white">
             <option value="">All Districts</option>
             {districts.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
@@ -325,7 +337,7 @@ function CallerContacts({ userId, filterQs }) {
                 </td>
                 <td className="px-3 py-2 font-mono text-xs text-gray-600 whitespace-nowrap"><Phone size={11} className="inline mr-1 text-gray-400" />{c.phone_number}</td>
                 <td className="px-3 py-2 text-gray-700">{c.designation_name || "—"}</td>
-                <td className="px-3 py-2 text-gray-500 text-xs">{[c.district_name, c.assembly_name, c.block_name].filter(Boolean).join(" / ") || "—"}</td>
+                <td className="px-3 py-2 text-gray-500 text-xs">{[c.zone_name, c.district_name, c.assembly_name, c.block_name].filter(Boolean).join(" / ") || "—"}</td>
                 <td className="px-3 py-2"><WorkerStatusBadge value={c.active_status} /></td>
                 <td className="px-3 py-2">
                   <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${c.is_completed ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{c.is_completed ? "Done" : "Pending"}</span>

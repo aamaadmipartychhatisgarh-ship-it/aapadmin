@@ -21,6 +21,7 @@ import { usePageAccess } from "@/components/usePageAccess";
 import { contactSourceLabel } from "@/lib/sourceLabel";
 import WingMultiSelect from "@/components/WingMultiSelect";
 import DesignationWingRows from "@/components/contacts/DesignationWingRows";
+import { locationFieldsFor } from "@/lib/designationLevels";
 import { deriveRows, normalizeRows, parseDesignationPairs } from "@/lib/designationRows";
 import { wingShortLabel } from "@/lib/wingLabel";
 import ColumnPicker, { exportColumnsParam, hasNoColumns, NO_COLUMNS_MESSAGE } from "@/components/ColumnPicker";
@@ -792,6 +793,8 @@ export default function ContactsModule({ session, mode }) {
       let msg = `Upload complete: ${data.inserted} added, ${data.duplicates} duplicate${data.duplicates === 1 ? "" : "s"} skipped`;
       if (failed) msg += `, ${failed} failed`;
       msg += ` (of ${data.total_rows} rows).`;
+      const unplaced = Array.isArray(data.warnings) ? data.warnings : [];
+      if (unplaced.length) msg += ` ${unplaced.length} without a Block: ${unplaced.slice(0, 3).map((w) => `${w.phone_number} — ${w.message}`).join(" ")}`;
       setMessage(msg);
       load();
     } catch {
@@ -2020,6 +2023,7 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
             Admins edit it freely; each existing value is pre-selected. */}
         {canEditGeo ? (
           <PoliticalLocationFields value={form} testIdPrefix="cm-edit" selectClass={inp}
+            fields={dwRows ? locationFieldsFor(dwRows.map((r) => r.designation_id), designations) : null}
             names={{ zone: contact.zone_name, district: contact.district_name, assembly: contact.assembly_name, block: String(form.ward_id) === String(contact?.ward_id || "") ? contact?.ward_name : "" }}
             onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         ) : (
@@ -2182,7 +2186,7 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
             Admin picks freely; a supervisor's territory-fixed levels are shown locked and only the levels below their
             anchor are selectable. */}
         {adminGeo ? (
-          <PoliticalLocationFields value={form} testIdPrefix="cm-add" selectClass={sel} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
+          <PoliticalLocationFields value={form} testIdPrefix="cm-add" selectClass={sel} fields={locationFieldsFor(form.designation_rows.map((r) => r.designation_id), designations)} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         ) : (
           <div className="space-y-2">
             {/* Supervisor: upper geography comes from their territory. */}

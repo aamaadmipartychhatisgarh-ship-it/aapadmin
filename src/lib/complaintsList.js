@@ -2,6 +2,7 @@ import { query } from "@/lib/db";
 import { complaintScope } from "@/lib/complaintAccess";
 import { assembliesForPhones } from "@/lib/complaintWorker";
 import { phoneKey } from "@/lib/phone";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 
 // The ONE place the complaints list is queried: the same filters, the same
 // geographic scope and the same Assembly rule for the on-screen list, its counts and
@@ -40,21 +41,25 @@ export async function loadComplaintRows(session, searchParams) {
   const scope = complaintScope(session, "c");
   const statusF = searchParams.get("status");
   const typeF = searchParams.get("type");
+  const zoneId = searchParams.get("zone_id");
   const districtId = searchParams.get("district_id");
   const search = searchParams.get("search");
   const where = [], params = [];
   if (statusF) { where.push("c.status = ?"); params.push(statusF); }
   if (typeF) { where.push("c.type = ?"); params.push(typeF); }
+  // complaints has no zone_id column: the Zone is the District's Zone. Only ever narrows (AND-ed with the scope below).
+  if (zoneId) { where.push(`${districtZoneSql("c.district_id")} = ?`); params.push(zoneId); }
   if (districtId) { where.push("c.district_id = ?"); params.push(districtId); }
   const sc = complaintSearchClause(search);
   if (sc.sql) { where.push(sc.sql); params.push(...sc.params); }
-  // complaints table has district_id + assembly_id (no zone_id)
   if (scope.where) { where.push(scope.where.replace(/^AND /, "")); params.push(...scope.params); }
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
   const rows = await query(
     `SELECT c.*, ld.name AS district_name, la.name AS assembly_name, t.name AS team_name, dg.name AS designation_name,
             au.username AS assigned_user_name, cu.username AS created_by_name,
+            ${districtZoneSql("c.district_id")} AS zone_id,
+            (SELECT lz.name FROM locations lz WHERE lz.id = ${districtZoneSql("c.district_id")}) AS zone_name,
             TIMESTAMPDIFF(HOUR, c.created_at, NOW()) AS age_hours
        FROM complaints c
        LEFT JOIN users au ON au.id = c.assigned_user_id

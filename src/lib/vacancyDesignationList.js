@@ -1,6 +1,6 @@
 import { query } from "@/lib/db";
 import { wingsMapFor } from "@/lib/designationWings";
-import { ensureWingSchema, ZONE_STATE_DESIGNATIONS } from "@/lib/wingDesignations";
+import { ensureWingSchema } from "@/lib/wingDesignations";
 import { isRetiredDesignation } from "@/lib/designationRetired";
 
 // DESIGNATION VACANCIES — the FIXED designation list.
@@ -20,7 +20,7 @@ import { isRetiredDesignation } from "@/lib/designationRetired";
 // list is READ: they are no Designation Vacancies post, option, count or level any more. Their captured rows stay in the
 // table untouched (nothing deleted), and their holders keep the designation on their contact.
 
-export const VACANCY_LIST_LEVELS = ["state", "lok_sabha", "district", "assembly"];
+export const VACANCY_LIST_LEVELS = ["state", "zone", "lok_sabha", "district", "assembly"];
 const LEDGER = "vacancy_designation_list_v1";
 
 let ready = null;   // Promise of the loaded list (process cache — the list never changes after it is captured)
@@ -68,24 +68,24 @@ async function capture() {
   await query("INSERT IGNORE INTO app_migrations (name) VALUES (?)", [LEDGER]);
 }
 
-// Posts added to Designation Vacancies AFTER the list was captured (each once, by its own ledger; nothing existing changes):
-//   • Zone Prabhari, Zone President (State level, lib/wingDesignations ZONE_STATE_DESIGNATIONS) — placed next to Zone Secretary.
-async function addPosts() {
-  const LEDGER2 = "vacancy_designation_list_zone_posts_v1";
+// Zone level (State → Zone → District → …), once: posts already on the list that are now Zone-level in Master Data move to
+// the Zone level (same id, name and holders), and every other enabled Zone-level designation joins the list.
+async function addZoneLevel() {
+  const LEDGER2 = "vacancy_designation_list_zone_level_v1";
   if ((await query("SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1", [LEDGER2])).length) return;
+  await query("UPDATE vacancy_designation_list v JOIN designations d ON d.id = v.designation_id SET v.level = 'zone' WHERE d.level = 'zone' AND v.level <> 'zone'");
+  const hasEnabled = (await query("SHOW COLUMNS FROM designations LIKE 'enabled'")).length > 0;
   const ds = await query(
-    `SELECT id, name, level, wing FROM designations WHERE level = 'state' AND LOWER(TRIM(name)) IN (${ZONE_STATE_DESIGNATIONS.map(() => "LOWER(?)").join(",")})`,
-    ZONE_STATE_DESIGNATIONS
-  );
-  if (ds.length < ZONE_STATE_DESIGNATIONS.length) return; // not in Master Data yet — try again on the next load
-  const [anchor] = await query("SELECT position FROM vacancy_designation_list WHERE LOWER(TRIM(name)) = 'zone secretary' LIMIT 1");
+    `SELECT id, name, wing FROM designations WHERE level = 'zone' ${hasEnabled ? "AND (enabled = 1 OR enabled IS NULL)" : ""}
+        AND id NOT IN (SELECT designation_id FROM vacancy_designation_list) ORDER BY (\`rank\` IS NULL), \`rank\`, name, id`);
   const [{ mp } = {}] = await query("SELECT COALESCE(MAX(position), 0) AS mp FROM vacancy_designation_list");
-  const pos = anchor ? Number(anchor.position) : Number(mp) + 1;
   const wmap = await wingsMapFor(ds);
+  let pos = Number(mp);
   for (const d of ds) {
+    pos += 1;
     // eslint-disable-next-line no-await-in-loop
     await query(
-      "INSERT IGNORE INTO vacancy_designation_list (designation_id, level, name, wing, wings, base_name, position) VALUES (?, 'state', ?, ?, ?, NULL, ?)",
+      "INSERT IGNORE INTO vacancy_designation_list (designation_id, level, name, wing, wings, base_name, position) VALUES (?, 'zone', ?, ?, ?, NULL, ?)",
       [d.id, d.name, d.wing || null, JSON.stringify(wmap.get(d.id) || (d.wing ? [d.wing] : [])), pos]
     );
   }
@@ -94,7 +94,7 @@ async function addPosts() {
 
 async function load() {
   await capture();
-  await addPosts();
+  await addZoneLevel();
   const rows = await query("SELECT designation_id, level, name, wing, wings, base_name, position FROM vacancy_designation_list ORDER BY position, name");
   const list = rows.filter((r) => !isRetiredDesignation({ name: r.name, level: r.level })).map((r) => {
     let wings = [];

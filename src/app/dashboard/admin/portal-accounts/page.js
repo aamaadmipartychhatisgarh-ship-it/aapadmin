@@ -67,7 +67,7 @@ export default function PortalAccountsPage() {
       <PageHeader
         icon={UserCog}
         title="Member Accounts"
-        description="Login accounts for designation-holders up to Vidhansabha (State, Lok Sabha, District, Assembly). Block and member-level designations are excluded."
+        description="Login accounts for designation-holders up to Vidhansabha (State, Zone, District, Assembly). Block and member-level designations are excluded."
         breadcrumb={[{ label: "Dashboard", href: "/dashboard/admin" }, { label: "Administration", href: "/dashboard/admin/administration" }, { label: "Member Accounts" }]}
       />
 
@@ -291,8 +291,8 @@ function CreateMemberAccount({ onCreated }) {
   const canSubmit = form.name.trim().length >= 2 && form.phone.replace(/\D/g, "").length >= 10 && !!form.designation_id && !saving;
 
   // Group the dropdown by level so the admin sees the hierarchy at a glance.
-  const levelLabel = { state: "State", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly / Vidhansabha" };
-  const groups = ["state", "lok_sabha", "district", "assembly"].map((lv) => ({ lv, items: designations.filter((d) => d.level === lv) })).filter((g) => g.items.length);
+  const levelLabel = { state: "State", zone: "Zone", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly / Vidhansabha" };
+  const groups = ["state", "zone", "lok_sabha", "district", "assembly"].map((lv) => ({ lv, items: designations.filter((d) => d.level === lv) })).filter((g) => g.items.length);
 
   async function submit(e) {
     e.preventDefault();
@@ -320,7 +320,7 @@ function CreateMemberAccount({ onCreated }) {
       <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-2 text-[#164FA3]">
         <UserPlus size={18} />
         <h2 className="font-bold text-base">Create Member Account</h2>
-        <span className="ml-auto text-xs text-gray-500 hidden sm:inline">State · Lok Sabha · District · Assembly level only</span>
+        <span className="ml-auto text-xs text-gray-500 hidden sm:inline">State · Zone · District · Assembly level only</span>
       </div>
       <form onSubmit={submit} className="p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

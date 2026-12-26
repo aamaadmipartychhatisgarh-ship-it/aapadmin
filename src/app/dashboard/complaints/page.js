@@ -11,6 +11,7 @@ import ComplaintWorkerAssembly from "@/components/ComplaintWorkerAssembly";
 import ComplaintDetailModal from "@/components/ComplaintDetailModal";
 import CommonPrintButton from "@/components/common/CommonPrintButton";
 import CommonPDFExportButton from "@/components/common/CommonPDFExportButton";
+import PoliticalLocationFields from "@/components/PoliticalLocationFields";
 
 const TYPE_META = {
   water: { label: "Water", icon: Droplet, color: "text-sky-600 bg-sky-50" },
@@ -52,26 +53,35 @@ function Body({ previewingCaller, viewAsCaller }) {
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [zoneId, setZoneId] = useState("");
+  const [zones, setZones] = useState([]);
   const [districtId, setDistrictId] = useState("");
   const [districts, setDistricts] = useState([]);
   const [showAdd, setShowAdd] = useState(false);
   const [detailId, setDetailId] = useState(null); // complaint opened from the name
 
   useEffect(() => {
-    fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
+    fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
   }, []);
 
+  // District options follow the chosen Zone (all Districts when no Zone).
+  useEffect(() => {
+    let alive = true;
+    fetch(zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district").then((r) => r.json()).then((d) => { if (alive) setDistricts(d.locations || []); });
+    return () => { alive = false; };
+  }, [zoneId]);
   useEffect(() => {
     const t = setTimeout(load, search ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, search, typeFilter, districtId]);
+  }, [filter, search, typeFilter, zoneId, districtId]);
   async function load() {
     setLoading(true);
     const p = new URLSearchParams();
     if (filter) p.set("status", filter);
     if (search) p.set("search", search);
     if (typeFilter) p.set("type", typeFilter);
+    if (zoneId) p.set("zone_id", zoneId);
     if (districtId) p.set("district_id", districtId);
     const r = await fetch(`/api/complaints?${p}`);
     if (r.ok) setData(await r.json());
@@ -101,6 +111,7 @@ function Body({ previewingCaller, viewAsCaller }) {
               if (filter) p.set("status", filter);
               if (search) p.set("search", search);
               if (typeFilter) p.set("type", typeFilter);
+              if (zoneId) p.set("zone_id", zoneId);
               if (districtId) p.set("district_id", districtId);
               return `/api/complaints/export?${p}`;
             }}
@@ -126,7 +137,11 @@ function Body({ previewingCaller, viewAsCaller }) {
           <option value="">All types</option>
           {Object.entries(TYPE_META).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>
-        <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
+        <select value={zoneId} onChange={(e) => { setZoneId(e.target.value); setDistrictId(""); }} aria-label="Zone" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
+          <option value="">All zones</option>
+          {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+        </select>
+        <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} aria-label="District" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
           <option value="">All districts</option>
           {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
@@ -143,7 +158,7 @@ function Body({ previewingCaller, viewAsCaller }) {
         {loading ? (
           <div className="p-12 text-center text-gray-400"><Loader2 className="inline animate-spin" /></div>
         ) : data.complaints.length === 0 ? (
-          <div className="p-12 text-center text-gray-400"><MessageSquare size={36} className="mx-auto text-gray-300 mb-3" />{filter || search || typeFilter || districtId ? "No complaints assigned to you match these filters." : "No complaints are assigned to you yet. Complaints you log, or that are assigned to you, appear here."}</div>
+          <div className="p-12 text-center text-gray-400"><MessageSquare size={36} className="mx-auto text-gray-300 mb-3" />{filter || search || typeFilter || zoneId || districtId ? "No complaints assigned to you match these filters." : "No complaints are assigned to you yet. Complaints you log, or that are assigned to you, appear here."}</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -152,6 +167,7 @@ function Body({ previewingCaller, viewAsCaller }) {
                   <th className="px-4 py-3 font-semibold text-gray-600">#</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">Citizen</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">Designation</th>
+                  <th className="px-4 py-3 font-semibold text-gray-600">Zone</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">District</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">Assembly</th>
                   <th className="px-4 py-3 font-semibold text-gray-600">Type</th>
@@ -172,6 +188,7 @@ function Body({ previewingCaller, viewAsCaller }) {
                         {cm.citizen_address && <div className="text-xs text-gray-400 max-w-[16rem] truncate" title={cm.citizen_address}>{cm.citizen_address}</div>}
                       </td>
                       <td className="px-4 py-3 text-gray-600">{cm.designation_name || <span className="text-gray-300">—</span>}</td>
+                      <td className="px-4 py-3 text-gray-600">{cm.zone_name || "—"}</td>
                       <td className="px-4 py-3 text-gray-600">{cm.district_name || "—"}</td>
                       <td className="px-4 py-3 text-gray-600">{cm.assembly_name || "—"}</td>
                       <td className="px-4 py-3 text-gray-600">{cm.type ? (TYPE_META[cm.type] || TYPE_META.other).label : <span className="text-gray-300">—</span>}</td>
@@ -204,13 +221,11 @@ function SumCard({ label, value, accent, danger }) {
 }
 
 function AddModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ citizen_name: "", citizen_phone: "", citizen_address: "", designation_id: "", description: "", district_id: "" });
-  const [districts, setDistricts] = useState([]);
+  const [form, setForm] = useState({ citizen_name: "", citizen_phone: "", citizen_address: "", designation_id: "", description: "", zone_id: "", district_id: "" });
   const [designations, setDesignations] = useState([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [workerId, setWorkerId] = useState(null); // the worker the phone number resolved to
-  useEffect(() => { fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || [])); }, []);
   useEffect(() => { fetch("/api/designations").then((r) => r.json()).then((d) => setDesignations(d.designations || [])).catch(() => {}); }, []);
   async function save() {
     setSaving(true); setError("");
@@ -239,10 +254,8 @@ function AddModal({ onClose, onSaved }) {
           <option value="">Designation (optional)</option>
           {designations.map((dg) => <option key={dg.id} value={dg.id}>{dg.name}</option>)}
         </select>
-        <select className={inp} value={form.district_id} onChange={(e) => setForm({ ...form, district_id: e.target.value })}>
-          <option value="">District</option>
-          {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
+        <PoliticalLocationFields testIdPrefix="complaint" showAssembly={false} showBlock={false}
+          value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         <textarea className={inp} rows={3} placeholder="Description — enter complaint details…" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>

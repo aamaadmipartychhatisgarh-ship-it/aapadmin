@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { userHoldsPageKey } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { logAudit } from "@/lib/audit";
 import {
   listInfluencerManagers, saveInfluencerManager, removeInfluencerManager, ensureInfluencerManagers,
@@ -37,7 +38,7 @@ export async function GET(req) {
     if (q != null) return NextResponse.json({ people: await searchManagerCandidates(q, 30, { assemblyId: sp.get("assembly_id") }) }, { headers: NO_STORE });
     const managers = await listInfluencerManagers();
     const assemblies = await query(
-      `SELECT a.id, a.name, d.name AS district, ima.manager_id, ${MANAGER_DISPLAY_COLS},
+      `SELECT a.id, a.name, d.name AS district, (SELECT z.name FROM locations z WHERE z.id = ${districtZoneSql("d.id")}) AS zone, ima.manager_id, ${MANAGER_DISPLAY_COLS},
               (SELECT COUNT(*) FROM influencers i WHERE i.assembly_id = a.id) AS influencers
          FROM locations a
          LEFT JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
@@ -50,7 +51,7 @@ export async function GET(req) {
     return NextResponse.json({
       managers,
       assemblies: assemblies.map((a) => ({
-        id: Number(a.id), name: a.name, district: a.district || null,
+        id: Number(a.id), name: a.name, zone: a.zone || null, district: a.district || null,
         manager_id: a.manager_id != null ? Number(a.manager_id) : null, manager: a.manager_id != null ? (a.manager_name || "Manager") : null, manager_photo: a.manager_id != null ? (a.manager_photo || null) : null,
         influencers: Number(a.influencers) || 0,
       })),

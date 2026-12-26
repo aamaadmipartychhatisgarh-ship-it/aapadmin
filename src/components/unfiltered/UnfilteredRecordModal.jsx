@@ -82,6 +82,7 @@ export default function UnfilteredRecordModal({ id, onClose, onSaved }) {
               <Field label="Name">{rec.person_name}</Field>
               <Field label="Phone Number"><span className="font-mono">{rec.phone_key}</span></Field>
               <Field label="Designation">{rec.designation}</Field>
+              <Field label="Zone">{rec.zone}</Field>
               <Field label="District">{rec.district}</Field>
               <Field label="Assembly">{rec.assembly}</Field>
               <Field label="Imported">{fmt(rec.created_at)}{rec.file_name ? <div className="text-xs text-gray-500 truncate">{rec.file_name}</div> : null}</Field>

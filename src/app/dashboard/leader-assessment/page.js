@@ -424,7 +424,7 @@ function SaveBtn({ onClick, saving, label = "Save" }) {
 function AssemblyHeader({ a, status }) {
   const items = [
     ["Total Voters", nfmt(a.total_voters)], ["Male Voters", nfmt(a.male_voters)], ["Female Voters", nfmt(a.female_voters)],
-    ["Total Booths", nfmt(a.total_booths)], ["Polling Stations", a.total_polling_stations], ["District", a.district],
+    ["Total Booths", nfmt(a.total_booths)], ["Polling Stations", a.total_polling_stations], ["Zone", a.zone], ["District", a.district],
     ["Last Election", a.election_year],
   ];
   return (
@@ -433,7 +433,7 @@ function AssemblyHeader({ a, status }) {
         <div>
           <div className="text-xs text-white/70 font-medium">विधानसभा</div>
           <h2 className="text-2xl font-bold">{a.name}</h2>
-          <div className="text-sm text-white/85 flex items-center gap-2 mt-0.5"><MapPin size={13} /> {a.district || "—"}{a.number ? ` · Seat #${a.number}` : ""}</div>
+          <div className="text-sm text-white/85 flex items-center gap-2 mt-0.5"><MapPin size={13} /> {[a.zone, a.district].filter(Boolean).join(" · ") || "—"}{a.number ? ` · Seat #${a.number}` : ""}</div>
         </div>
         <span className={`text-xs font-bold px-3 py-1.5 rounded-full ${status.completed ? "bg-emerald-400/25 text-emerald-50" : "bg-white/15 text-white/90"}`}>
           {status.completed ? "● Completed" : "○ Pending"}
@@ -541,8 +541,8 @@ function Overview({ flash, fail }) {
               },
               {
                 title: "Top 10 Ranked Assemblies",
-                columns: [{ header: "Rank", flex: 0.5 }, { header: "Assembly", flex: 2 }, { header: "District", flex: 1.5 }, { header: "MLA", flex: 1.8 }, { header: "Score", flex: 0.8, align: "right" }],
-                rows: (data?.top_assemblies || []).slice(0, 10).map((r) => [r.rank, r.assembly_name || "—", r.district || "—", r.mla_name || "—", `${r.assembly_score}/100`]),
+                columns: [{ header: "Rank", flex: 0.5 }, { header: "Assembly", flex: 2 }, { header: "Zone", flex: 1.4 }, { header: "District", flex: 1.5 }, { header: "MLA", flex: 1.8 }, { header: "Score", flex: 0.8, align: "right" }],
+                rows: (data?.top_assemblies || []).slice(0, 10).map((r) => [r.rank, r.assembly_name || "—", r.zone || "—", r.district || "—", r.mla_name || "—", `${r.assembly_score}/100`]),
               },
               {
                 title: "Top 10 Ranked Candidates",
@@ -614,7 +614,7 @@ function Overview({ flash, fail }) {
               {data.top_assemblies.slice(0, 10).map((r) => (
                 <div key={r.assembly_id} onClick={() => setPickedId(r.assembly_id)} className="flex items-center gap-3 cursor-pointer hover:bg-gray-50 rounded-lg -mx-1 px-1 py-1" title="Open this assembly">
                   <span className={`w-6 text-center font-bold shrink-0 ${r.rank <= 3 ? RANK_COLOR[r.rank - 1] : "text-gray-400"}`}>{r.rank}</span>
-                  <div className="w-36 min-w-0"><div className="font-semibold text-gray-900 truncate text-sm">{r.assembly_name}</div><div className="text-xs text-gray-400 truncate">{[r.district, r.mla_name].filter(Boolean).join(" · ") || "—"}</div></div>
+                  <div className="w-36 min-w-0"><div className="font-semibold text-gray-900 truncate text-sm">{r.assembly_name}</div><div className="text-xs text-gray-400 truncate">{[r.zone, r.district, r.mla_name].filter(Boolean).join(" · ") || "—"}</div></div>
                   <div className="flex-1 min-w-0"><ScoreBar value={r.assembly_score} max={100} showValue={false} /></div>
                   <span className="font-bold text-[#164FA3] w-16 text-right shrink-0">{r.assembly_score}/100</span>
                 </div>
@@ -814,7 +814,7 @@ function AssemblyAssessmentPanel({ assemblyId, onOpen, version }) {
       <Card
         title={`Assembly Overview · ${assembly.name}`}
         icon={ClipboardCheck}
-        sub={[assembly.district, assembly.number ? `Seat #${assembly.number}` : null].filter(Boolean).join(" · ")}
+        sub={[assembly.zone, assembly.district, assembly.number ? `Seat #${assembly.number}` : null].filter(Boolean).join(" · ")}
         right={
           <button type="button" onClick={() => onOpen(assembly.id)} className="inline-flex items-center gap-1.5 bg-[#164FA3] hover:bg-blue-800 text-white px-3.5 py-2 rounded-lg text-sm font-semibold">
             <BarChart3 size={16} /> Full View
@@ -838,7 +838,7 @@ function AssemblyAssessmentPanel({ assemblyId, onOpen, version }) {
                   <div className="flex flex-col items-center text-center">
                     <ProfilePhoto name={mla.name} src={mla.photo_url} size={96} square editable={false} className="bg-[#164FA3]/10 border border-gray-200" textClassName="text-[#164FA3]" />
                     <div className="font-bold text-gray-900 mt-2 truncate max-w-full">{mla.name}</div>
-                    <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">Current MLA · {assembly.name}{assembly.district ? ` · ${assembly.district}` : ""}</div>
+                    <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">Current MLA · {[assembly.name, assembly.zone, assembly.district].filter(Boolean).join(" · ")}</div>
                   </div>
                   <div className="grid grid-cols-1 gap-1.5 mt-3 text-left">
                     <MlaField label="Age" value={mla.age != null ? String(mla.age) : "—"} />
@@ -992,7 +992,7 @@ function MlaProfileDetails({ mla, assembly }) {
         <ProfilePhoto name={mla.name} src={mla.photo_url} size={72} square editable={false} className="bg-[#164FA3]/10 border border-gray-200" textClassName="text-[#164FA3]" />
         <div className="min-w-0">
           <div className="font-bold text-gray-900 text-lg">{mla.name}</div>
-          <div className="text-xs text-emerald-700 font-semibold">Current MLA · {assembly?.name}{assembly?.district ? ` · ${assembly.district}` : ""}</div>
+          <div className="text-xs text-emerald-700 font-semibold">Current MLA · {[assembly?.name, assembly?.zone, assembly?.district].filter(Boolean).join(" · ")}</div>
         </div>
       </div>
       <div className="space-y-4" data-testid="mla-profile-details">
@@ -1278,7 +1278,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               {/* Fixed share per column so Assembly / District / Party sit evenly spaced (the MLA column no longer swallows the width). */}
-              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[["MLA", "w-[26%]"], ["Assembly", "w-[14%]"], ["District", "w-[14%]"], ["Party", "w-[11%]"], ["Drawbacks", "w-[18%]"], ["", ""]].map(([h, w]) => <th key={h || "act"} className={`px-3 py-2.5 font-semibold whitespace-nowrap ${w}`}>{h}</th>)}</tr></thead>
+              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[["MLA", "w-[24%]"], ["Assembly", "w-[13%]"], ["Zone", "w-[11%]"], ["District", "w-[12%]"], ["Party", "w-[9%]"], ["Drawbacks", "w-[16%]"], ["", ""]].map(([h, w]) => <th key={h || "act"} className={`px-3 py-2.5 font-semibold whitespace-nowrap ${w}`}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {shown.map((m) => {
                   const open = expandedId === m.id;
@@ -1306,6 +1306,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-gray-700 whitespace-nowrap">{m.assembly_name || "—"}</td>
+                        <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{m.zone || "—"}</td>
                         <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{m.district || "—"}</td>
                         <td className="px-3 py-2.5 text-gray-700">{m.party ? <PartyLogo name={m.party} byName={partyByName} size={18} /> : "—"}</td>
                         <td className="px-3 py-2.5"><div className="flex items-center gap-2 min-w-[130px]"><ScoreBar value={m.total} max={100} showValue={false} /><span className="text-sm font-bold text-[#164FA3] w-14 text-right">{m.total}/100</span></div></td>
@@ -1315,7 +1316,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
                       </tr>
                       {open && (
                         <tr>
-                          <td colSpan={6} className="px-3 pb-4 pt-0 bg-[#164FA3]/5">
+                          <td colSpan={7} className="px-3 pb-4 pt-0 bg-[#164FA3]/5">
                             <MlaInlineAssessment
                               mla={m}
                               version={version}
@@ -1613,7 +1614,7 @@ function MlaAssessmentEditModal({ mla, onClose, onChange, flash, fail }) {
                   {bundle.mla.name}
                   {bundle.mla.party && <span className="text-xs font-semibold text-[#164FA3] bg-[#164FA3]/10 px-2 py-0.5 rounded-full inline-flex items-center"><PartyBadge name={bundle.mla.party} size={14} /></span>}
                 </h3>
-                <div className="text-sm text-gray-500 flex items-center gap-1.5 mt-0.5"><MapPin size={13} className="text-[#164FA3]" /> {bundle.assembly?.name || mla.assembly_name || "—"}{bundle.assembly?.district ? ` · ${bundle.assembly.district}` : (mla.district ? ` · ${mla.district}` : "")}</div>
+                <div className="text-sm text-gray-500 flex items-center gap-1.5 mt-0.5"><MapPin size={13} className="text-[#164FA3]" /> {bundle.assembly?.name || mla.assembly_name || "—"}{[bundle.assembly?.zone || mla.zone, bundle.assembly?.district || mla.district].filter(Boolean).map((v) => ` · ${v}`).join("")}</div>
               </div>
             </div>
           ) : (
@@ -1926,7 +1927,7 @@ function CandidatesTab({ flash, fail }) {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[sortBy === "score" ? "#" : "", "Candidate", "Assembly", "District", "Current Designation", "Assessment Score", ""].map((h, i) => <th key={i} className={`px-3 py-2.5 font-semibold ${h === "Current Designation" ? "w-[150px]" : "whitespace-nowrap"}`}>{h}</th>)}</tr></thead>
+              <thead className="bg-gray-50 text-left text-gray-500"><tr>{[sortBy === "score" ? "#" : "", "Candidate", "Assembly", "Zone", "District", "Current Designation", "Assessment Score", ""].map((h, i) => <th key={i} className={`px-3 py-2.5 font-semibold ${h === "Current Designation" ? "w-[150px]" : "whitespace-nowrap"}`}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {view.map((c, idx) => (
                   <tr key={c.id} className="group hover:bg-gray-50">
@@ -1950,6 +1951,7 @@ function CandidatesTab({ flash, fail }) {
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-gray-700 whitespace-nowrap">{c.assembly_name || "—"}</td>
+                    <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{c.zone || "—"}</td>
                     <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{c.district || "—"}</td>
                     {/* Current Designation — fixed width; long names wrap inside
                         the column instead of expanding the table. Value is the
@@ -2317,7 +2319,7 @@ function AssessmentEditor({ c, endpoint, onChange, flash, fail }) {
 function CandidateOpenModal({ c, onClose, onEdit, onChange, flash, fail }) {
   const { byName: partyByName } = usePartyMaster(); // live party logos by name
   const rows = [
-    ["Assembly", c.assembly_name], ["District", c.district],
+    ["Assembly", c.assembly_name], ["Zone", c.zone], ["District", c.district],
     ["Phone", c.phone],
     ["Caste", c.caste], ["Current Designation", c.current_position],
     ["Net Worth", c.net_worth], ["Business", c.business],
@@ -2945,8 +2947,8 @@ export function PollingMaster({ flash, fail }) {
               <thead>
                 <tr className="text-left text-[11px] font-semibold uppercase tracking-wide text-gray-400 border-b border-gray-100">
                   <th className="py-2 pr-3">Assembly</th>
-                  <th className="py-2 pr-3">District</th>
                   <th className="py-2 pr-3">Zone</th>
+                  <th className="py-2 pr-3">District</th>
                   <th className="py-2 pr-3 text-right">Total Voters</th>
                   <th className="py-2 pr-3 text-right">Male</th>
                   <th className="py-2 pr-3 text-right">Female</th>
@@ -2958,8 +2960,8 @@ export function PollingMaster({ flash, fail }) {
                 {visible.map((r) => (
                   <tr key={r.assembly_id} className="border-b border-gray-50 hover:bg-gray-50/60">
                     <td className="py-2.5 pr-3 font-semibold text-gray-800">{r.assembly_name}</td>
-                    <td className="py-2.5 pr-3 text-gray-600">{r.district || "—"}</td>
                     <td className="py-2.5 pr-3 text-gray-600">{r.zone || "—"}</td>
+                    <td className="py-2.5 pr-3 text-gray-600">{r.district || "—"}</td>
                     {r.has_data ? (
                       <>
                         <td className="py-2.5 pr-3 text-right tabular-nums">{r.total_voters != null ? nfmt(r.total_voters) : "—"}</td>
@@ -3241,7 +3243,7 @@ function PollingEditor({ row, onClose, onSaved, fail }) {
           {/* Auto-derived from Master Data by the selected Assembly — read-only,
               never manually entered. */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {[["Assembly", row.assembly_name], ["District", geo.district], ["Zone", geo.zone]].map(([k, v]) => (
+            {[["Assembly", row.assembly_name], ["Zone", geo.zone], ["District", geo.district]].map(([k, v]) => (
               <div key={k} className="rounded-xl border border-gray-100 bg-gray-50/60 px-3 py-2">
                 <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">{k}</div>
                 <div className="text-sm font-semibold text-gray-800 truncate" title={v || ""}>{v || "—"}</div>
@@ -3693,7 +3695,7 @@ function VoteComparisonTab({ flash, fail, onEditMla }) {
                       <td className="py-3 pr-3">
                         <div className="font-semibold text-gray-900">{r.assembly_name || "—"}{r.election_year ? <span className="ml-1 text-[10px] font-normal text-gray-400">({r.election_year})</span> : null}
                           {r.assembly_category ? <span data-testid="assembly-category" className="ml-1.5 align-middle text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-100">{ASSEMBLY_CATEGORY_LABEL[r.assembly_category] || r.assembly_category}</span> : null}</div>
-                        <div className="text-xs text-gray-500">{r.district_name || "—"}</div>
+                        <div className="text-xs text-gray-500">{[r.zone_name, r.district_name].filter(Boolean).join(" · ") || "—"}</div>
                         {r.mla_name && onEditMla ? (
                           <button onClick={() => onEditMla(r.assembly_id)} title="Edit this MLA's profile"
                             className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 hover:text-[#164FA3]"><Pencil size={12} /> Edit MLA</button>

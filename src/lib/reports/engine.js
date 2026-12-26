@@ -15,6 +15,7 @@ import { callsUnion } from "@/lib/allCalls";
 import { getModule, MODULES } from "./registry";
 import { resolveRange } from "./timeRanges";
 import { geoFilter } from "@/lib/geoFilter";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { scopeFilterSync, roleOf, OVERSIGHT_ROLES } from "@/lib/permissions";
 
 const MAX_PAGE_SIZE = 200;
@@ -150,7 +151,17 @@ function buildWhere(module, session, body) {
 
   // 4. Hierarchical geography filter.
   if (module.geo && body.geo) {
-    const g = geoFilter(module.alias, body.geo);
+    let geo = body.geo;
+    // A table with a District but no zone_id (tasks, complaints): the Zone is the District's Zone.
+    if (module.scopeCols && !module.scopeCols.includes("zone_id")) {
+      const zones = (Array.isArray(geo.zone_id) ? geo.zone_id : String(geo.zone_id ?? "").split(",")).map((v) => String(v).trim()).filter(Boolean);
+      if (zones.length) {
+        where += ` AND ${districtZoneSql(`${module.alias}.district_id`)} IN (${zones.map(() => "?").join(",")})`;
+        params.push(...zones);
+        geo = { ...geo, zone_id: null };
+      }
+    }
+    const g = geoFilter(module.alias, geo);
     if (g.clauses.length) { where += " AND " + g.clauses.join(" AND "); params.push(...g.params); }
   }
 

@@ -53,6 +53,7 @@ export async function GET(req) {
 async function describeFilters(f) {
   const out = [];
   const name = async (table, id) => (await query(`SELECT name FROM ${table} WHERE id = ?`, [id]))[0]?.name || `#${id}`;
+  if (f.zone_id) out.push(`Zone: ${await name("locations", f.zone_id)}`);
   if (f.district_id) out.push(`District: ${await name("locations", f.district_id)}`);
   if (f.assembly_id) out.push(`Assembly: ${await name("locations", f.assembly_id)}`);
   if (f.block_id) out.push(`Block: ${await name("locations", f.block_id)}`);

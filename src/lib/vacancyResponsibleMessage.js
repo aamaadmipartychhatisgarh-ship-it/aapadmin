@@ -20,13 +20,13 @@ import { fixedDesignationNames } from "@/lib/vacancyDesignationList";
 // as named in the Designation Master (by designation id) — never translated — and the unit name from the location master.
 
 // (No Lok Sabha level: Lok Sabha-level designations are retired — lib/designationRetired.)
-const LEVEL_ORDER = ["state", "district", "assembly", "block"];
-const LEVEL_EN = { state: "State", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly", block: "Block" };
+const LEVEL_ORDER = ["state", "zone", "district", "assembly", "block"];
+const LEVEL_EN = { state: "State", zone: "Zone", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly", block: "Block" };
 // A level already named in the designation (English or the Roman-Hindi forms used in the master).
-const HAS_LEVEL = /\b(state|pradesh|lok ?sabha|loksabha|district|zila|jila|assembly|vidhan ?sabha|vidhansabha|vidhansbha|block|mandal|ward|booth)\b/i;
+const HAS_LEVEL = /\b(state|pradesh|zone|lok ?sabha|loksabha|district|zila|jila|assembly|vidhan ?sabha|vidhansabha|vidhansbha|block|mandal|ward|booth)\b/i;
 const DEVANAGARI = /[\u0900-\u097F]/;
 // The same level words in Devanagari (\b does not apply to Devanagari, so a plain alternation).
-const HAS_LEVEL_HI = /प्रदेश|लोकसभा|लोक सभा|जिला|ज़िला|विधानसभा|विधान सभा|ब्लॉक|मंडल|वार्ड|बूथ/;
+const HAS_LEVEL_HI = /ज़ोन|जोन|प्रदेश|लोकसभा|लोक सभा|जिला|ज़िला|विधानसभा|विधान सभा|ब्लॉक|मंडल|वार्ड|बूथ/;
 
 // The designation exactly as it is named in the Designation Master (by its id) — the approved English name; never translated.
 // The organisational level and the Wing are added in brackets ONLY when the master name does not already say them, e.g.

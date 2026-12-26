@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { isOversight } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { contactsByAssembly } from "@/lib/workerCounts";
 import { prabhariByAssembly, sangathanMantriByAssembly } from "@/lib/assemblyPrabhari";
 
@@ -25,7 +26,8 @@ export async function GET() {
     const [byAssembly, rows] = await Promise.all([
       contactsByAssembly(), // Map<assembly_id, worker count>
       query(
-        `SELECT a.id AS id, a.name AS assembly_name, d.name AS district_name
+        `SELECT a.id AS id, a.name AS assembly_name, d.name AS district_name,
+                (SELECT z.name FROM locations z WHERE z.id = ${districtZoneSql("d.id")}) AS zone_name
            FROM locations a
            LEFT JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
           WHERE a.type = 'assembly'
@@ -47,6 +49,7 @@ export async function GET() {
         return {
           id: r.id,
           assembly_name: r.assembly_name || null,
+          zone_name: r.zone_name || null,
           district_name: r.district_name || null,
           workers: Number(byAssembly.get(r.id) || 0),
           current_member_name: m?.name || null,

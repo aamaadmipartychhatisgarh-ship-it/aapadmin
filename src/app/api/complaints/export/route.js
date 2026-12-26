@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 const dt = (v) => (v ? new Date(v).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "");
 const cap = (v) => (v ? String(v).replace(/_/g, " ").replace(/^./, (m) => m.toUpperCase()) : "");
 
-// GET /api/complaints/export?status=&type=&district_id=&search= → a PDF of the
+// GET /api/complaints/export?status=&type=&zone_id=&district_id=&search= → a PDF of the
 // complaints the viewer is allowed to see under those filters. The data is read HERE,
 // through the same loader (same filters + geographic scope + Assembly rule) as the
 // on-screen list, instead of trusting rows posted from the browser — so the file
@@ -42,6 +42,7 @@ export async function GET(req) {
           ["Phone", c.citizen_phone],
           ["Designation", c.designation_name],
           ["Category / Type", cap(c.type)],
+          ["Zone", c.zone_name],
           ["District", c.district_name],
           ["Assembly", c.assembly_name],
           ["Department / Assigned team", c.team_name],
@@ -59,6 +60,10 @@ export async function GET(req) {
     const parts = [`${records.length} complaint${records.length === 1 ? "" : "s"}`];
     if (sp.get("status")) parts.push(`status: ${String(sp.get("status")).replace(/_/g, " ")}`);
     if (sp.get("type")) parts.push(`type: ${sp.get("type")}`);
+    if (sp.get("zone_id")) {
+      const [z] = await query("SELECT name FROM locations WHERE id = ?", [sp.get("zone_id")]).catch(() => []);
+      if (z?.name) parts.push(`zone: ${z.name}`);
+    }
     if (sp.get("district_id")) {
       const [d] = await query("SELECT name FROM locations WHERE id = ?", [sp.get("district_id")]).catch(() => []);
       if (d?.name) parts.push(`district: ${d.name}`);

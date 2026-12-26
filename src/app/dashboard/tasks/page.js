@@ -108,6 +108,8 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
+  const [zoneId, setZoneId] = useState("");
+  const [zones, setZones] = useState([]);
   const [districtId, setDistrictId] = useState("");
   const [assignedTo, setAssignedTo] = useState("");
   const [sort, setSort] = useState("newest");
@@ -132,22 +134,30 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
   }));
 
   useEffect(() => {
-    fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
+    fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
     if (canManage) fetch("/api/users").then((r) => r.json()).then((d) => setUsers(d.users || [])).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // District options follow the chosen Zone (all Districts when no Zone).
+  useEffect(() => {
+    let alive = true;
+    fetch(zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district").then((r) => r.json()).then((d) => { if (alive) setDistricts(d.locations || []); });
+    return () => { alive = false; };
+  }, [zoneId]);
 
   useEffect(() => {
     const t = setTimeout(load, search ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, search, statusFilter, priorityFilter, districtId, assignedTo, sort]);
+  }, [view, search, statusFilter, priorityFilter, zoneId, districtId, assignedTo, sort]);
   async function load() {
     setLoading(true);
     const p = new URLSearchParams({ view });
     if (search) p.set("search", search);
     if (statusFilter) p.set("status", statusFilter);
     if (priorityFilter) p.set("priority", priorityFilter);
+    if (zoneId) p.set("zone_id", zoneId);
     if (districtId) p.set("district_id", districtId);
     if (assignedTo) p.set("assigned_to", assignedTo);
     if (sort) p.set("sort", sort);
@@ -227,7 +237,7 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
               )}
               <div className="min-w-0">
                 <div className="font-medium text-gray-900">{t.title}</div>
-                {t.district_name && <div className="text-xs text-gray-400">{t.district_name}</div>}
+                {(t.zone_name || t.district_name) && <div className="text-xs text-gray-400">{[t.zone_name, t.district_name].filter(Boolean).join(" · ")}</div>}
                 <WindowBadge t={t} />
                 {sfCount(t.show_for) > 0 && <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-[#164FA3]" title="Shown only for the chosen users / designations" data-testid="task-showfor-badge"><Eye size={11} /> Limited</span>}
                 {hasSubs && (
@@ -334,6 +344,7 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
               columns: [
                 { header: "S.No.", flex: 0.5 },
                 { header: "Task", flex: 2.4 },
+                { header: "Zone", flex: 1.1 },
                 { header: "District", flex: 1.2 },
                 { header: "Priority", flex: 0.9 },
                 { header: "Created By", flex: 1.3 },
@@ -346,6 +357,7 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
                 return [
                   i + 1,
                   t.title || "",
+                  t.zone_name || "—",
                   t.district_name || "—",
                   t.priority || "—",
                   t.created_by_name || "—",
@@ -377,7 +389,11 @@ function Body({ canManage, previewingCaller, viewAsCaller }) {
           <option value="medium">Medium</option>
           <option value="low">Low</option>
         </select>
-        <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
+        <select value={zoneId} onChange={(e) => { setZoneId(e.target.value); setDistrictId(""); }} aria-label="Zone" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
+          <option value="">All zones</option>
+          {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+        </select>
+        <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} aria-label="District" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white">
           <option value="">All districts</option>
           {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>

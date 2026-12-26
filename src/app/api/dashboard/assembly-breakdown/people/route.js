@@ -5,6 +5,7 @@ import { isOversight } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { breakdownScope } from "@/lib/assemblyBreakdownScope";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { workerPeopleByAssembly, workerAssemblyReconciliation } from "@/lib/workerCounts";
 import { influencerPeopleByAssembly } from "@/lib/influencerCounts";
 import { buildAssemblyPeoplePdf, KINDS } from "@/lib/assemblyPeoplePdf";
@@ -40,7 +41,8 @@ export async function GET(req) {
     }
 
     const asmRows = await query(
-      `SELECT a.id, a.name, d.name AS district FROM locations a LEFT JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
+      `SELECT a.id, a.name, d.name AS district, (SELECT z.name FROM locations z WHERE z.id = ${districtZoneSql("d.id")}) AS zone
+         FROM locations a LEFT JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
         WHERE a.type = 'assembly' ORDER BY a.name ASC`
     ).then((list) => list.filter((a) => inScope(a.id)));
     let selectedName = null;
@@ -61,7 +63,7 @@ export async function GET(req) {
     for (const r of rows) { if (r.assembly_id == null) unmapped++; else byAsm.set(Number(r.assembly_id), (byAsm.get(Number(r.assembly_id)) || 0) + 1); }
     let assemblies = asmRows
       .filter((a) => (typeof assemblyId === "number" ? Number(a.id) === assemblyId : assemblyId === "none" ? false : true))
-      .map((a) => ({ id: a.id, assembly: a.name, district: a.district || null, count: byAsm.get(Number(a.id)) || 0 }));
+      .map((a) => ({ id: a.id, assembly: a.name, zone: a.zone || null, district: a.district || null, count: byAsm.get(Number(a.id)) || 0 }));
     if (search) assemblies = assemblies.filter((a) => a.count > 0);
     assemblies.sort((x, y) => y.count - x.count || String(x.assembly).localeCompare(String(y.assembly)));
     const showUnmapped = scope.all && (assemblyId === "none" || (assemblyId === null && (!search || unmapped > 0)));
@@ -70,6 +72,8 @@ export async function GET(req) {
       return NextResponse.json({ kind, rows: assemblies.map((a) => ({ id: a.id, assembly: a.assembly, value: a.count })), total: rows.length, unmapped: showUnmapped ? unmapped : 0, show_unmapped: showUnmapped }, { headers: NO_STORE });
     }
 
+    const zoneByAsm = new Map(asmRows.map((a) => [Number(a.id), a.zone || null]));
+    for (const r of rows) r.zone_name = zoneByAsm.get(Number(r.assembly_id)) || null;
     const K = KINDS[kind];
     const criteria = [
       `Assembly: ${assemblyId === "none" ? "Not mapped to an Assembly" : selectedName || (scope.all ? "All Assemblies" : `All Assemblies of ${scope.zoneName || "your Zone"}`)}`,

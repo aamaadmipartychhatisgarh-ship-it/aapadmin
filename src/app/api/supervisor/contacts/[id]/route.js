@@ -18,6 +18,7 @@ import { resolveContactCard } from "@/lib/contactCard";
 import { syncContactDesignations, designationsForGeneralEdit } from "@/lib/contactDesignations";
 import { syncContactWings } from "@/lib/contactWings";
 import { prepareDesignationRows, applyRowWings } from "@/lib/contactDesignationRows";
+import { checkDesignationLocation } from "@/lib/designationLocation";
 import { photoForGeneralEdit } from "@/lib/contactPhotoUrl";
 import { addressForGeneralEdit } from "@/lib/contactAddress";
 import { remarksForGeneralEdit } from "@/lib/contactRemarks";
@@ -80,6 +81,13 @@ export async function PUT(req, { params }) {
       designationConflict = designationConflict || !!dres.conflict;
       if (dres.skip) { delete data.designation_ids; delete data.designation_id; }
       else if (dres.ids) { designationIds = dres.ids; data.designation_id = dres.ids[0] || null; }
+    }
+    // A newly given designation needs the location of its level (location itself is not editable here).
+    if (designationIds !== null) {
+      const [cur] = await query("SELECT zone_id, district_id, assembly_id, ward_id FROM contacts WHERE id = ?", [id]);
+      const held = (await query("SELECT designation_id FROM contact_designations WHERE contact_id = ?", [id])).map((r) => r.designation_id);
+      const needErr = cur ? await checkDesignationLocation(designationIds, cur, { current: held, previous: cur }) : null;
+      if (needErr) return NextResponse.json({ message: `${needErr} Ask an admin to set it first.` }, { status: 400 });
     }
 
     // Editing may keep the contact's OWN mobile but must not collide with a

@@ -5,6 +5,7 @@ import { isOversight } from "@/lib/permissions";
 import { isPageRestricted, userCanAccessPageKey } from "@/lib/pageAccess";
 import { resolveActingUserId } from "@/lib/actAs";
 import { query } from "@/lib/db";
+import { zoneNameSql } from "@/lib/assignmentRules";
 import { hasWrongNumberColumn, hasFollowUpTimeColumn } from "@/lib/contactExtras";
 
 // GET /api/workspace/follow-ups?date=YYYY-MM-DD
@@ -40,7 +41,7 @@ export async function GET(req) {
     const hasFupTime = await hasFollowUpTimeColumn();
 
     const rows = await query(
-      `SELECT c.*, ld.name AS district_name
+      `SELECT c.*, ${zoneNameSql("c")} AS zone_name, ld.name AS district_name
          FROM contacts c
          LEFT JOIN locations ld ON ld.id = c.district_id
         WHERE c.assigned_to_user_id = ?

@@ -2,17 +2,18 @@ import { query } from "@/lib/db";
 import { ensureContactDesignationsSchema } from "@/lib/contactDesignations";
 import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
 import { logMasterDataChange } from "@/lib/audit";
-import { districtLokSabhaSql, ensureHierarchySchema } from "@/lib/politicalHierarchy";
+import { districtZoneSql, districtsOfZone, ensureHierarchySchema, liveSql } from "@/lib/politicalHierarchy";
+import { effectiveZoneSql } from "@/lib/assignmentRules";
 
 // ADMINISTRATION DESIGNATION CHAIN — a TRUE parent-child appointment chain.
 //
-//   State → Lok Sabha → District → Assembly → Block
+//   State → Zone → District → Assembly → Block
 //
 // For each of five roles (President, General Secretary, Vice President,
 // Secretary, Joint Secretary) the holder at one organisational level is
 // responsible for appointing the SAME role at the immediately lower level, and
-// ONLY within the org unit that belongs to their own (a Lok Sabha President
-// under Lok Sabha X can appoint District Presidents only for districts under X).
+// ONLY within the org unit that belongs to their own (a Zone President
+// of Zone X can appoint District Presidents only for districts under X).
 //
 // This is stored, not just visual: every appointment records its immediate
 // parent appointment AND its parent organisational unit, so the chain is a real
@@ -36,23 +37,19 @@ export const CHAINS = [
 const CHAIN_KEYS = new Set(CHAINS.map((c) => c.key));
 export const roleOf = (chainKey) => CHAINS.find((c) => c.key === chainKey)?.role || null;
 
-// The chain levels, top → bottom. (Zone is intentionally NOT part of this chain —
-// the structural parent of a Lok Sabha in the chain is the single State node.)
-export const CHAIN_LEVELS = ["state", "lok_sabha", "district", "assembly", "block"];
-export const LEVEL_LABEL = { state: "State", lok_sabha: "Lok Sabha", district: "District", assembly: "Assembly", block: "Block" };
+// The chain levels, top → bottom (the Political Location hierarchy). The retired party Lok Sabha level is not part of it;
+// any old appointment stored at that level is kept in the table but no longer shown.
+export const CHAIN_LEVELS = ["state", "zone", "district", "assembly", "block"];
+export const LEVEL_LABEL = { state: "State", zone: "Zone", district: "District", assembly: "Assembly", block: "Block" };
 // The Location Master `type` for each level (block = ward). State has no location.
-const LEVEL_TYPE = { lok_sabha: "lok_sabha", district: "district", assembly: "assembly", block: "ward" };
+const LEVEL_TYPE = { zone: "zone", district: "district", assembly: "assembly", block: "ward" };
 // The contact column that records a person's org unit at each level.
-const CONTACT_LOC_COL = { lok_sabha: "lok_sabha_id", district: "district_id", assembly: "assembly_id", block: "ward_id" };
+const CONTACT_LOC_COL = { zone: "zone_id", district: "district_id", assembly: "assembly_id", block: "ward_id" };
 
-// A contact's EFFECTIVE org unit at a level. Lok Sabha is frequently not stored
-// on the contact directly but derived up the district chain (district → its
-// parent Lok Sabha), so mirror the existing vacancy logic and COALESCE it.
+// A contact's EFFECTIVE org unit at a level. The Zone may not be saved on an older contact, so it is derived up the
+// location chain (the same rule the contact screens use).
 function effectiveUnitExpr(level) {
-  if (level === "lok_sabha") {
-    return `COALESCE(c.lok_sabha_id, ${districtLokSabhaSql("c.district_id")})`;
-  }
-  return `c.\`${CONTACT_LOC_COL[level]}\``;
+  return level === "zone" ? effectiveZoneSql("c") : `c.\`${CONTACT_LOC_COL[level]}\``;
 }
 
 export const levelIndex = (level) => CHAIN_LEVELS.indexOf(level);
@@ -95,10 +92,24 @@ export async function ensureDesignationChainSchema() {
     // duplicate State slots, so guard the State slot with an explicit sentinel:
     // store State's location_id as NULL but rely on app-level upsert-by-select.
     await ensureAllChainDesignations();
+    await relinkDistrictsToZones();
     ensured = true;
   } catch (e) {
     console.error("[chain] ensureDesignationChainSchema:", e?.message || e);
   }
+}
+
+// District appointments made while Lok Sabha sat above District now hang under the District's Zone. Only the parent
+// link changes (same row, same person). Idempotent.
+async function relinkDistrictsToZones() {
+  await ensureHierarchySchema();
+  const zone = districtZoneSql("a.location_id");
+  await query(
+    `UPDATE designation_appointments a
+       LEFT JOIN designation_appointments p ON p.chain_key = a.chain_key AND p.level = 'zone' AND p.location_id = ${zone}
+        SET a.parent_location_id = ${zone}, a.parent_id = p.id
+      WHERE a.level = 'district' AND NOT (a.parent_location_id <=> ${zone})`
+  );
 }
 
 // Map any EXISTING Designation-Master row named "<Level> <Role>" to its level when
@@ -111,7 +122,8 @@ async function ensureAllChainDesignations() {
     const level = CHAIN_LEVELS[li];
     for (let ri = 0; ri < CHAINS.length; ri++) {
       const name = chainDesignationName(CHAINS[ri].key, level);
-      const [existing] = await query("SELECT id, level FROM designations WHERE name = ? LIMIT 1", [name]);
+      // A name can have a duplicate row with no level: the levelled one is the designation; the duplicate is left alone.
+      const [existing] = await query("SELECT id, level FROM designations WHERE name = ? ORDER BY (level <=> ?) DESC, id LIMIT 1", [name, level]);
       // Map an existing stray row (NULL/blank level) to its correct level; never
       // overwrite a level that is already set (e.g. the seeded State rows).
       if (existing && !existing.level) {
@@ -126,7 +138,7 @@ async function ensureAllChainDesignations() {
 // designation that has since been deleted.
 export async function chainDesignationId(chainKey, level) {
   await ensureDesignationChainSchema();
-  const [row] = await query("SELECT id FROM designations WHERE name = ? LIMIT 1", [chainDesignationName(chainKey, level)]);
+  const [row] = await query("SELECT id FROM designations WHERE name = ? ORDER BY (level <=> ?) DESC, id LIMIT 1", [chainDesignationName(chainKey, level), level]);
   return row?.id ?? null;
 }
 
@@ -157,7 +169,7 @@ async function resolveChainDesignation(chainKey, level) {
 // --- location helpers -------------------------------------------------------
 
 // The child org units of a (level, locationId) node, as chain slots, with their
-// filled/vacant state and current holder. State → all Lok Sabhas; Lok Sabha →
+// filled/vacant state and current holder. State → all Zones; Zone →
 // its districts; District → its assemblies; Assembly → its blocks (wards).
 export async function listChildSlots(chainKey, level, locationId) {
   await ensureDesignationChainSchema();
@@ -165,26 +177,22 @@ export async function listChildSlots(chainKey, level, locationId) {
   if (!childLevel) return { childLevel: null, slots: [] };
   const childType = LEVEL_TYPE[childLevel];
 
+  await ensureHierarchySchema();
   let units;
   if (level === "state") {
-    // All Lok Sabha master rows, in the Lok Sabha Master sequence.
+    // All live Zones, in the Zone Master sequence.
     units = await query(
-      `SELECT id, name FROM locations WHERE type = ? ORDER BY (sort_order IS NULL), sort_order, name`,
-      [childType]
+      `SELECT id, name FROM locations WHERE type = 'zone' AND ${liveSql()} ORDER BY (sort_order IS NULL), sort_order, name`
     );
+  } else if (level === "zone") {
+    units = await districtsOfZone(locationId);
   } else {
     // Only the direct children of THIS org unit (parent_id) — this is what makes
     // the appointment scoped: a parent can only reach its own sub-units.
-    // Districts now sit under their Zone; a Lok Sabha's districts are those it held (lok_sabha_parent_id).
-    await ensureHierarchySchema();
-    units = childType === "district"
-      ? await query(
-        `SELECT id, name FROM locations WHERE type = 'district' AND (lok_sabha_parent_id = ? OR (parent_id = ? AND lok_sabha_parent_id IS NULL)) AND COALESCE(status,'active') <> 'removed' ORDER BY (sort_order IS NULL), sort_order, name`,
-        [locationId, locationId])
-      : await query(
-        `SELECT id, name FROM locations WHERE type = ? AND parent_id = ? AND COALESCE(status,'active') <> 'removed' ORDER BY (sort_order IS NULL), sort_order, name`,
-        [childType, locationId]
-      );
+    units = await query(
+      `SELECT id, name FROM locations WHERE type = ? AND parent_id = ? AND ${liveSql()} ORDER BY (sort_order IS NULL), sort_order, name`,
+      [childType, locationId]
+    );
   }
   if (!units.length) return { childLevel, slots: [] };
 
@@ -251,15 +259,16 @@ async function getAppointment(chainKey, level, locationId) {
 }
 
 // The structural parent org unit of a (level, locationId): the immediate parent
-// location, except a Lok Sabha's chain-parent is the State node (null unit).
+// location, except a Zone's chain-parent is the State node (null unit).
 async function parentUnitOf(level, locationId) {
   const parentLevel = parentLevelOf(level);
   if (!parentLevel) return null; // state has no parent
   if (parentLevel === "state") return { level: "state", location_id: null };
   await ensureHierarchySchema();
-  const [row] = await query("SELECT parent_id, lok_sabha_parent_id FROM locations WHERE id = ? LIMIT 1", [locationId]);
-  // A District's chain-parent is the Lok Sabha it belonged to (kept in lok_sabha_parent_id after the re-parenting).
-  const pid = parentLevel === "lok_sabha" ? (row?.lok_sabha_parent_id ?? row?.parent_id ?? null) : (row?.parent_id ?? null);
+  const [row] = parentLevel === "zone"
+    ? await query(`SELECT ${districtZoneSql("?")} AS parent_id`, [locationId])
+    : await query("SELECT parent_id FROM locations WHERE id = ? LIMIT 1", [locationId]);
+  const pid = row?.parent_id ?? null;
   return { level: parentLevel, location_id: pid };
 }
 
@@ -313,8 +322,8 @@ export async function appointChain(session, { chainKey, level, locationId, conta
   if (!contact) return { error: "The selected person could not be found." };
   // The person must belong to this org unit — this is what prevents linking an
   // appointment to the WRONG parent organisational unit (§7). Uses the same
-  // effective-unit derivation as the candidate list, so Lok Sabha resolves up the
-  // district chain when it isn't stored on the contact directly.
+  // effective-unit derivation as the candidate list, so the Zone resolves up the
+  // location chain when it isn't stored on the contact directly.
   if (level !== "state") {
     const [belongs] = await query(
       `SELECT 1 AS ok FROM contacts c WHERE c.id = ? AND ${effectiveUnitExpr(level)} = ? LIMIT 1`,
@@ -421,7 +430,7 @@ export async function chainSummary(chainKey) {
     let total;
     if (level === "state") total = 1;
     else {
-      const [{ n }] = await query("SELECT COUNT(*) AS n FROM locations WHERE type = ?", [LEVEL_TYPE[level]]);
+      const [{ n }] = await query(`SELECT COUNT(*) AS n FROM locations WHERE type = ?${level === "zone" ? ` AND ${liveSql()}` : ""}`, [LEVEL_TYPE[level]]);
       total = Number(n) || 0;
     }
     const filled = filledByLevel[level] || 0;

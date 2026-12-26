@@ -44,6 +44,7 @@ export default function StrengthView() {
           <thead className="bg-gray-50 text-left">
             <tr>
               <th className="px-4 py-3 font-semibold text-gray-600">#</th>
+              <th className="px-4 py-3 font-semibold text-gray-600">Zone</th>
               <th className="px-4 py-3 font-semibold text-gray-600">District</th>
               <th className="px-4 py-3 font-semibold text-gray-600">Required Workers</th>
               <th className="px-4 py-3 font-semibold text-gray-600">Workers</th>
@@ -56,6 +57,7 @@ export default function StrengthView() {
               return (
                 <tr key={a.id} data-testid={`strength-district-${a.id}`} className="border-t border-gray-100 hover:bg-gray-50">
                   <td className="px-4 py-3 text-gray-400 font-bold">{i + 1}</td>
+                  <td className="px-4 py-3 text-gray-600">{a.zone || "—"}</td>
                   <td className="px-4 py-3 font-medium text-gray-900">{a.district ?? a.name}</td>
                   <td className="px-4 py-3 text-gray-600">{Number(a.requiredWorkers || 0).toLocaleString()}</td>
                   <td className="px-4 py-3 text-gray-600" data-testid={`strength-district-${a.id}-workers`}>{Number(a.workers ?? a.worker_count ?? 0).toLocaleString()}</td>
@@ -74,6 +76,7 @@ export default function StrengthView() {
             {un && (un.workers > 0 || un.attemptCalls > 0) && (
               <tr data-testid="strength-unmapped" className="border-t-2 border-dashed border-gray-200 bg-amber-50/40">
                 <td className="px-4 py-3 text-gray-300 font-bold">—</td>
+                <td className="px-4 py-3 text-gray-400">—</td>
                 <td className="px-4 py-3 font-medium text-gray-700">
                   {un.label || "Not mapped to a current District"}
                   <div className="text-[11px] font-normal text-gray-500">Saved on an older District that is no longer in the District master — not ranked.</div>

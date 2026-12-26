@@ -77,7 +77,7 @@ export default function InfluencerManagerModal({ onClose, onChanged, assembly = 
 
   const assemblies = useMemo(() => {
     const q = asmQ.trim().toLowerCase();
-    return (data?.assemblies || []).filter((a) => !q || `${a.name} ${a.district || ""} ${a.manager || ""}`.toLowerCase().includes(q));
+    return (data?.assemblies || []).filter((a) => !q || `${a.name} ${a.zone || ""} ${a.district || ""} ${a.manager || ""}`.toLowerCase().includes(q));
   }, [data, asmQ]);
 
   function startNew() {
@@ -268,7 +268,7 @@ export default function InfluencerManagerModal({ onClose, onChanged, assembly = 
                 </div>
                 <div className="relative mb-1.5">
                   <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input value={asmQ} onChange={(e) => setAsmQ(e.target.value)} placeholder="Search Vidhan Sabha, district or manager" data-testid="im-asm-search"
+                  <input value={asmQ} onChange={(e) => setAsmQ(e.target.value)} placeholder="Search Vidhan Sabha, zone, district or manager" data-testid="im-asm-search"
                     className="w-full h-9 pl-7 pr-2 rounded-lg border border-gray-200 text-sm" />
                 </div>
                 <div className="max-h-72 overflow-y-auto border border-gray-100 rounded-xl divide-y divide-gray-50">
@@ -279,7 +279,7 @@ export default function InfluencerManagerModal({ onClose, onChanged, assembly = 
                       <label key={a.id} className={`flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-gray-50 ${on ? "bg-blue-50/50" : ""}`} data-testid="im-asm">
                         <input type="checkbox" checked={on} onChange={() => toggle(a.id)} className="accent-[#164FA3]" />
                         <span className="font-medium text-gray-900">{a.name}</span>
-                        <span className="text-xs text-gray-400">{a.district || ""}</span>
+                        <span className="text-xs text-gray-400">{[a.zone, a.district].filter(Boolean).join(" · ")}</span>
                         <span className="ml-auto text-xs text-gray-500">{a.influencers} influencer{a.influencers === 1 ? "" : "s"}</span>
                         {other && <span className={`text-[10px] px-1.5 py-0.5 rounded ${on ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-500"}`}>{on ? `moves from ${a.manager}` : `Manager: ${a.manager}`}</span>}
                       </label>

@@ -122,7 +122,8 @@ export async function ensureWingSchema() {
     // leave `ensured` false (which would re-run everything on the next read).
     try { await seedWings(); } catch (e) { console.error("[wing] seedWings:", e?.message || e); }
     try { await seedMainStateDesignations(); } catch (e) { console.error("[wing] seedMainState:", e?.message || e); }
-    try { await seedZoneStateDesignations(); } catch (e) { console.error("[wing] seedZoneState:", e?.message || e); }
+    try { await seedZoneDesignations(); } catch (e) { console.error("[wing] seedZone:", e?.message || e); }
+    try { await mapDesignationLevels(); } catch (e) { console.error("[wing] mapDesignationLevels:", e?.message || e); }
     ensured = true;
     lastEnsureFailAt = 0;
     // ensured is set BEFORE this so the syncWing calls below (which call
@@ -283,34 +284,71 @@ async function seedMainStateDesignations() {
   }
 }
 
-// State-level ZONE posts added to the Designation Master (Main Organisation, level = state). Placed in the global Rank
-// order next to "Zone Secretary" (same rank → Zone Prabhari, Zone President, Zone Secretary by name), else at the end.
-// Idempotent and assignment-safe: a designation that already exists by name at the State level is left exactly as it
-// is; one saved earlier with NO level is given level = state (its id and every assignment kept). Never added at any
-// other level. Runs once (app_migrations), so an admin's later edit / re-rank / disable is never overwritten.
-export const ZONE_STATE_DESIGNATIONS = ["Zone Prabhari", "Zone President"];
-async function seedZoneStateDesignations() {
+// ZONE posts of the Main Organisation, at the ZONE level (State → Zone → District → Assembly → Block → Member). Created
+// only when no designation of that name exists; placed in the global Rank order next to "Zone Secretary". Runs once.
+export const ZONE_DESIGNATIONS = ["Zone Prabhari", "Zone President"];
+async function seedZoneDesignations() {
   const LEDGER = "seed_zone_state_designations_v1";
-  if ((await query(`SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1`, [LEDGER]).catch(() => [])).length) return;
-  const [anchor] = await query("SELECT `rank` AS r, sort_order AS s FROM designations WHERE LOWER(TRIM(name)) = 'zone secretary' ORDER BY (level = 'state') DESC LIMIT 1").catch(() => []);
+  if ((await query(`SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1`, [LEDGER]).catch(() => []))[0]) return;
+  const [anchor] = await query("SELECT `rank` AS r, sort_order AS s FROM designations WHERE LOWER(TRIM(name)) = 'zone secretary' LIMIT 1").catch(() => []);
   const [{ mr } = {}] = await query("SELECT COALESCE(MAX(`rank`), MAX(sort_order), 0) AS mr FROM designations").catch(() => [{}]);
   let next = Number(mr) || 0;
-  for (const name of ZONE_STATE_DESIGNATIONS) {
+  for (const name of ZONE_DESIGNATIONS) {
     // eslint-disable-next-line no-await-in-loop
-    const rows = await query("SELECT id, level FROM designations WHERE LOWER(TRIM(name)) = LOWER(?)", [name]);
-    if (rows.some((r) => r.level === "state")) continue;
-    const unlevelled = rows.find((r) => r.level == null || r.level === "");
-    if (unlevelled) {
-      // eslint-disable-next-line no-await-in-loop
-      await query("UPDATE designations SET level = 'state', wing = COALESCE(NULLIF(wing, ''), ?) WHERE id = ?", [MAIN_WING, unlevelled.id]);
-      continue;
-    }
+    const rows = await query("SELECT id FROM designations WHERE LOWER(TRIM(name)) = LOWER(?)", [name]);
+    if (rows.length) continue; // an existing one keeps its id and assignments (its level is set below)
     const rank = anchor?.r != null ? Number(anchor.r) : (next += 1);
     const sort = anchor?.s != null ? Number(anchor.s) : rank;
     // eslint-disable-next-line no-await-in-loop
-    await query("INSERT IGNORE INTO designations (name, level, wing, enabled, sort_order, `rank`, manual_order) VALUES (?, 'state', ?, 1, ?, ?, 1)", [name, MAIN_WING, sort, rank]);
+    await query("INSERT IGNORE INTO designations (name, level, wing, enabled, sort_order, `rank`, manual_order) VALUES (?, 'zone', ?, 1, ?, ?, 1)", [name, MAIN_WING, sort, rank]);
   }
   await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, [LEDGER]).catch(() => {});
+}
+
+// Map designations to their Political Location level. Each step runs once, changes only designations.level (ids and every
+// assignment are kept) and records what it changed in designation_level_backup (old level → new level), so it can be
+// reviewed or undone.
+//   1. "Zone …" posts saved at State level (or with none) move to the Zone level.
+//   2. A designation with no level whose NAME starts with a level word gets that level; one named "… Member" → Member.
+//      Anything else stays unmapped (reported on the Designation Vacancies data check) — a level is never guessed.
+const LEVEL_WORD_SQL = [
+  ["state", "^(state|pradesh)([^a-z]|$)"], ["zone", "^zone([^a-z]|$)"], ["district", "^(district|zila|jila)([^a-z]|$)"],
+  ["assembly", "^(assembly|vidhan ?sabha|vidhansabha|vidhansbha)([^a-z]|$)"], ["block", "^block([^a-z]|$)"],
+  ["member", "(^|[^a-z])member([^a-z]|$)"],
+];
+async function mapDesignationLevels() {
+  const done = async (n) => (await query(`SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1`, [n])).length > 0;
+  await query(`CREATE TABLE IF NOT EXISTS designation_level_backup (
+      designation_id INT NOT NULL, old_level VARCHAR(32) NULL, new_level VARCHAR(32) NOT NULL, reason VARCHAR(60) NOT NULL,
+      changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (designation_id, reason))`);
+  // One designation at a time: a name is unique per level, so a duplicate entry is left as it is (and reported as
+  // unmapped) instead of stopping the whole step. The one that people actually hold goes first.
+  const move = async (level, where, params, reason) => {
+    // (Checked, not ensured: the assignment table's own setup calls back into ensureWingSchema.)
+    const held = (await query("SHOW TABLES LIKE 'contact_designations'")).length
+      ? "(SELECT COUNT(*) FROM contact_designations cd WHERE cd.designation_id = d.id) DESC, " : "";
+    const rows = await query(`SELECT d.id, d.level FROM designations d WHERE ${where} ORDER BY ${held}d.id`, params);
+    for (const r of rows) {
+      try {
+          await query("UPDATE designations SET level = ? WHERE id = ?", [level, r.id]);
+      } catch (e) {
+        if (e?.code === "ER_DUP_ENTRY") continue;
+        throw e;
+      }
+      await query("INSERT IGNORE INTO designation_level_backup (designation_id, old_level, new_level, reason) VALUES (?, ?, ?, ?)", [r.id, r.level, level, reason]);
+    }
+  };
+  if (!(await done("zone_posts_zone_level_v1"))) {
+    await move("zone", "(level IS NULL OR level IN ('', 'state')) AND LOWER(TRIM(name)) REGEXP '^zone([^a-z]|$)'", [], "zone_posts");
+    await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, ["zone_posts_zone_level_v1"]);
+  }
+  if (!(await done("designation_level_by_name_v1"))) {
+    for (const [level, re] of LEVEL_WORD_SQL) {
+      // eslint-disable-next-line no-await-in-loop
+      await move(level, "(level IS NULL OR level = '') AND LOWER(TRIM(name)) REGEXP ?", [re], "by_name");
+    }
+    await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, ["designation_level_by_name_v1"]);
+  }
 }
 
 // List every wing (ordered: Main first, then by sort_order/name).

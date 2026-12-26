@@ -6,6 +6,7 @@ import { normalizeActiveStatus, ACTIVE_STATUS_VALUES } from "@/lib/activeStatus"
 import { buildContactPersonFilter } from "@/lib/contactFilter";
 import { DESIGNATION_NAMES_SQL, ensureContactDesignationsSchema } from "@/lib/contactDesignations";
 import { CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
+import { zoneMatch, zoneNameSql } from "@/lib/assignmentRules";
 
 // ACTIVE WORKERS — the single data source for the Active Workers page (caller
 // groups + each caller's expanded worker list) and its PDF export. One WHERE
@@ -21,6 +22,7 @@ const posInt = (v) => { const n = parseInt(v, 10); return Number.isInteger(n) &&
 export function parseActiveWorkerFilters(searchParams) {
   return {
     search: (searchParams.get("search") || "").trim(),
+    zone_id: posInt(searchParams.get("zone_id")),
     district_id: posInt(searchParams.get("district_id")),
     assembly_id: posInt(searchParams.get("assembly_id")),
     block_id: posInt(searchParams.get("block_id")),
@@ -52,6 +54,8 @@ export async function activeWorkerWhere(session, f, { withWorkerStatus = true } 
     params.push(...ACTIVE_STATUS_VALUES);
   } else where += " AND 1 = 0";
   // Location filters use the contact's OWN saved location — the one the list shows.
+  // Zone: the Contact List's rule (own Zone, else the District's / Assembly's). AND-ed, so it only narrows.
+  if (f.zone_id) { const z = zoneMatch(f.zone_id, "c"); where += z.where; params.push(...z.params); }
   if (f.district_id) { where += " AND c.district_id = ?"; params.push(f.district_id); }
   if (f.assembly_id) { where += " AND c.assembly_id = ?"; params.push(f.assembly_id); }
   if (f.block_id) { where += " AND c.ward_id = ?"; params.push(f.block_id); }
@@ -128,6 +132,7 @@ export async function fetchActiveWorkerRows(session, f, { userId = null, limit =
     `SELECT c.id, c.person_name, c.phone_number, c.active_status, c.is_completed, c.assigned_to_user_id,
             u.username AS caller_name, u.active_status AS caller_status,
             COALESCE(${DESIGNATION_NAMES_SQL}, NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
+            ${zoneNameSql("c")} AS zone_name,
             ld.name AS district_name, la.name AS assembly_name, lw.name AS block_name,
             COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), '')) AS photo_url
        ${from}

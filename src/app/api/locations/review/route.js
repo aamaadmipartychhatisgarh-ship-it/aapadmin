@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { locationReview } from "@/lib/politicalHierarchy";
+import { hierarchyDataCheck } from "@/lib/hierarchyDataCheck";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 export const REASON_LABEL = {
@@ -25,7 +26,9 @@ export async function GET(req) {
     if (!(await pageAllowed(session, "master_data", session && isAdmin(session)))) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
     const fmt = new URL(req.url).searchParams.get("format");
     const r = await locationReview({ limit: fmt === "xlsx" ? 20000 : 300 });
-    if (fmt !== "xlsx") return NextResponse.json({ ...r, reason_label: REASON_LABEL, table_label: TABLE_LABEL }, { headers: NO_STORE });
+    const check = await hierarchyDataCheck();
+    const data_check = { contacts: check.contacts.length, designations: check.designations.length, locations: check.locations.length };
+    if (fmt !== "xlsx") return NextResponse.json({ ...r, data_check, reason_label: REASON_LABEL, table_label: TABLE_LABEL }, { headers: NO_STORE });
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet("Location review");
     ws.columns = [
@@ -35,6 +38,16 @@ export async function GET(req) {
     ];
     ws.getRow(1).font = { bold: true };
     for (const x of r.rows) ws.addRow({ ...x, tbl: TABLE_LABEL[x.tbl] || x.tbl, reason: REASON_LABEL[x.reason] || x.reason });
+    const sheet = (name, columns, rows) => {
+      const s = wb.addWorksheet(name);
+      s.columns = columns.map(([header, key, width]) => ({ header, key, width }));
+      s.getRow(1).font = { bold: true };
+      for (const x of rows) s.addRow(x);
+    };
+    sheet("Contacts to correct", [["Contact ID", "id", 11], ["Name", "name", 28], ["Mobile", "phone", 14], ["Problem", "problem", 48], ["Designation", "designation", 30],
+      ["Zone", "zone_name", 24], ["District", "district_name", 22], ["Assembly", "assembly_name", 22], ["Block", "block_name", 22]], check.contacts);
+    sheet("Designations without level", [["ID", "id", 9], ["Designation", "name", 40], ["Holders", "holders", 10]], check.designations);
+    sheet("Locations without parent", [["ID", "id", 9], ["Type", "type", 12], ["Name", "name", 32]], check.locations);
     const buf = await wb.xlsx.writeBuffer();
     return new NextResponse(buf, { headers: { ...NO_STORE, "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": 'attachment; filename="location-review.xlsx"' } });
   } catch (err) {

@@ -90,15 +90,23 @@ export default function HierarchyImport({ onApplied, canRemap = false }) {
           <details className="text-xs">
             <summary className="cursor-pointer text-[#164FA3] font-semibold">Assemblies ({preview.assemblies.length})</summary>
             <div className="max-h-64 overflow-auto mt-2 border border-gray-100 rounded-lg">
-              <table className="w-full"><thead className="bg-gray-50 text-gray-500"><tr><th className="text-left px-2 py-1">AC#</th><th className="text-left px-2 py-1">Assembly</th><th className="text-left px-2 py-1">District</th><th className="text-left px-2 py-1">Blocks</th><th className="text-left px-2 py-1">Master Data</th></tr></thead>
+              <table className="w-full"><thead className="bg-gray-50 text-gray-500"><tr><th className="text-left px-2 py-1">AC#</th><th className="text-left px-2 py-1">Assembly</th><th className="text-left px-2 py-1">Zone</th><th className="text-left px-2 py-1">District</th><th className="text-left px-2 py-1">Blocks</th><th className="text-left px-2 py-1">Master Data</th></tr></thead>
                 <tbody>{preview.assemblies.map((a) => (
-                  <tr key={a.no} className="border-t border-gray-50"><td className="px-2 py-1">{a.no}</td><td className="px-2 py-1">{a.name}</td><td className="px-2 py-1">{a.district}</td><td className="px-2 py-1">{a.blocks}</td><td className={`px-2 py-1 ${a.status === "new" ? "text-amber-700 font-semibold" : "text-gray-500"}`}>{a.status}</td></tr>
+                  <tr key={a.no} className="border-t border-gray-50"><td className="px-2 py-1">{a.no}</td><td className="px-2 py-1">{a.name}</td><td className="px-2 py-1">{a.zone}</td><td className="px-2 py-1">{a.district}</td><td className="px-2 py-1">{a.blocks}</td><td className={`px-2 py-1 ${a.status === "new" ? "text-amber-700 font-semibold" : "text-gray-500"}`}>{a.status}</td></tr>
                 ))}</tbody></table>
             </div>
           </details>
         </div>
       )}
 
+      {review?.data_check && (
+        // State → Zone → District → Assembly → Block → Member: what still does not fit, to be corrected by hand.
+        <div className="border-t border-gray-100 pt-4 text-sm text-gray-700" data-testid="hierarchy-data-check">
+          <span className="font-semibold text-gray-900">Hierarchy data check — </span>
+          {review.data_check.contacts} contact record(s) to correct, {review.data_check.designations} designation(s) without a level, {review.data_check.locations} location(s) without a parent.
+          {" "}<a href="/api/locations/review?format=xlsx" className="font-semibold text-[#164FA3] underline">Download the list (Excel)</a>
+        </div>
+      )}
       {review && (
         <div className="border-t border-gray-100 pt-4 space-y-2" data-testid="loc-review">
           <div className="flex flex-wrap items-center gap-2">

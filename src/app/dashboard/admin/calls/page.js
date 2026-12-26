@@ -412,7 +412,7 @@ export default function AdminCallRecords() {
                       <td className="px-4 py-3 text-gray-600">{c.agent_name || "—"}</td>
                       <td className="px-4 py-3 text-gray-700">{c.designation_name || "—"}</td>
                       <td className="px-4 py-3 text-gray-600 text-xs">
-                        {[c.district_name, c.assembly_name].filter(Boolean).join(" / ") || "—"}
+                        {[c.zone_name, c.district_name, c.assembly_name].filter(Boolean).join(" / ") || "—"}
                       </td>
                       <td className="px-4 py-3">
                         <span className={`inline-block text-[11px] font-semibold px-2 py-1 rounded-full border ${statusStyle.bg}`}>

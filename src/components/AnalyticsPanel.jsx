@@ -28,7 +28,9 @@ const STATUS_COLORS = {
 export default function AnalyticsPanel() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [zones, setZones] = useState([]);
   const [districts, setDistricts] = useState([]);
+  const [zoneId, setZoneId] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [districtId, setDistrictId] = useState("");
@@ -46,20 +48,27 @@ export default function AnalyticsPanel() {
   const firstLoad = useRef(true);
 
   useEffect(() => {
-    fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
+    fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
   }, []);
+  // District options follow the chosen Zone.
+  useEffect(() => {
+    let alive = true;
+    fetch(zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district").then((r) => r.json()).then((d) => { if (alive) setDistricts(d.locations || []); });
+    return () => { alive = false; };
+  }, [zoneId]);
 
   const load = useCallback(() => {
     if (firstLoad.current) setLoading(true);
     const params = new URLSearchParams();
     if (dateFrom)   params.set("date_from", dateFrom);
     if (dateTo)     params.set("date_to", dateTo);
+    if (zoneId)     params.set("zone_id", zoneId);
     if (districtId) params.set("district_id", districtId);
     fetch(`/api/analytics?${params}`)
       .then((r) => r.json())
       .then((d) => { setData(d); setLastUpdated(new Date()); })
       .finally(() => { setLoading(false); firstLoad.current = false; });
-  }, [dateFrom, dateTo, districtId]);
+  }, [dateFrom, dateTo, zoneId, districtId]);
 
   // Re-run whenever a filter changes (also covers the initial load).
   useEffect(() => { firstLoad.current = true; load(); }, [load]);
@@ -107,6 +116,7 @@ export default function AnalyticsPanel() {
     [...(data?.stackedDistrict || []), ...(Number(data?.stackedDistrictUnmapped?.total) > 0 ? [{ ...data.stackedDistrictUnmapped, unmapped: true }] : [])].map((r) => ({
       id: r.unmapped ? "unmapped" : r.district_id,
       total: Number(r.total) || 0,
+      zone: r.zone || "",
       district: r.district,
       Connected: Number(r.connected),
       "Not Picked": Number(r.no_answer),
@@ -127,7 +137,7 @@ export default function AnalyticsPanel() {
 
   // Date × hour heat map: an array of { day, hours: {10: n, …}, total } — one
   // row per actual calendar date in the window (zero-call days included).
-  const heatmap = data?.heatmap || [];
+  const heatmap = useMemo(() => data?.heatmap || [], [data]);
   // Scale colours to the busiest office-hour cell actually shown.
   const heatmapMax = useMemo(() => {
     let m = 0;
@@ -148,14 +158,20 @@ export default function AnalyticsPanel() {
         <Field label="Date to">
           <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={inputCls} />
         </Field>
+        <Field label="Zone">
+          <select value={zoneId} onChange={(e) => { setZoneId(e.target.value); setDistrictId(""); }} className={inputCls} aria-label="Zone">
+            <option value="">All zones</option>
+            {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+          </select>
+        </Field>
         <Field label="District">
           <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} className={inputCls}>
             <option value="">All districts</option>
             {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </Field>
-        {(dateFrom || dateTo || districtId) && (
-          <button onClick={() => { setDateFrom(""); setDateTo(""); setDistrictId(""); }} className="h-10 px-4 rounded-lg border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50">
+        {(dateFrom || dateTo || zoneId || districtId) && (
+          <button onClick={() => { setDateFrom(""); setDateTo(""); setZoneId(""); setDistrictId(""); }} className="h-10 px-4 rounded-lg border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50">
             Clear
           </button>
         )}
@@ -173,13 +189,14 @@ export default function AnalyticsPanel() {
               const stamp = new Date().toLocaleString("en-GB");
               return {
                 title: "Analytics",
-                subtitle: `${dateFrom || dateTo ? `${dateFrom || "start"} – ${dateTo || "now"}` : "All time"}${districtId ? ` · ${districts.find((d) => String(d.id) === String(districtId))?.name || ""}` : ""} · ${stamp}`,
+                subtitle: `${dateFrom || dateTo ? `${dateFrom || "start"} – ${dateTo || "now"}` : "All time"}${zoneId ? ` · ${zones.find((z) => String(z.id) === String(zoneId))?.name || ""}` : ""}${districtId ? ` · ${districts.find((d) => String(d.id) === String(districtId))?.name || ""}` : ""} · ${stamp}`,
                 orientation: "portrait",
                 images,
                 sections: [
                   {
                     title: "District × Status Mix",
                     columns: [
+                      { header: "Zone", flex: 1.3 },
                       { header: "District", flex: 1.6 },
                       { header: "Connected", flex: 1, align: "right" },
                       { header: "Not Picked", flex: 1, align: "right" },
@@ -188,7 +205,7 @@ export default function AnalyticsPanel() {
                       { header: "Busy", flex: 1, align: "right" },
                       { header: "Switched Off", flex: 1, align: "right" },
                     ],
-                    rows: stackedData.map((r) => [r.district, r.Connected, r["Not Picked"], r["Wrong Number"], r.Rejected, r.Busy, r["Switched Off"]]),
+                    rows: stackedData.map((r) => [r.zone || "—", r.district, r.Connected, r["Not Picked"], r["Wrong Number"], r.Rejected, r.Busy, r["Switched Off"]]),
                   },
                   {
                     title: "Activity Heat Map — daily totals",
@@ -345,6 +362,7 @@ export default function AnalyticsPanel() {
                   <table className="w-full text-xs" data-testid="statusmix-table">
                     <thead className="bg-gray-50 text-left text-gray-600">
                       <tr>
+                        <th className="px-2 py-1.5">Zone</th>
                         <th className="px-2 py-1.5">District</th>
                         {["Connected", "Not Picked", "Wrong Number", "Rejected", "Busy", "Switched Off", "Other"].map((h) => <th key={h} className="px-2 py-1.5 text-right">{h}</th>)}
                         <th className="px-2 py-1.5 text-right">Total</th>
@@ -353,6 +371,7 @@ export default function AnalyticsPanel() {
                     <tbody>
                       {stackedData.map((r) => (
                         <tr key={r.id} data-testid={r.id === "unmapped" ? "statusmix-unmapped" : `statusmix-district-${r.id}`} className="border-t border-gray-100">
+                          <td className="px-2 py-1.5 text-gray-600">{r.zone || "—"}</td>
                           <td className="px-2 py-1.5 font-medium text-gray-800">{r.district}</td>
                           {["Connected", "Not Picked", "Wrong Number", "Rejected", "Busy", "Switched Off", "Other"].map((h) => <td key={h} className="px-2 py-1.5 text-right text-gray-600">{r[h]}</td>)}
                           <td className="px-2 py-1.5 text-right font-semibold text-gray-900" data-testid={r.id === "unmapped" ? "statusmix-unmapped-row-total" : `statusmix-district-${r.id}-total`}>{r.total}</td>

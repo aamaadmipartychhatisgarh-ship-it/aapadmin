@@ -63,7 +63,8 @@ function AreasBody() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-left">
               <tr>
-                <th className="px-4 py-3 font-semibold text-gray-600">Area</th>
+                {level === "district" && <th className="px-4 py-3 font-semibold text-gray-600">Zone</th>}
+                <th className="px-4 py-3 font-semibold text-gray-600">{level === "district" ? "District" : "Area"}</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Total</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Connected</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Positive</th>
@@ -74,6 +75,7 @@ function AreasBody() {
             <tbody>
               {areas.map((a) => (
                 <tr key={a.area_id} className="border-t border-gray-100 hover:bg-gray-50">
+                  {level === "district" && <td className="px-4 py-3 text-gray-600">{a.zone_name || "—"}</td>}
                   <td className="px-4 py-3 font-medium text-gray-900">{a.area_name}</td>
                   <td className="px-4 py-3 font-bold">{a.total_calls}</td>
                   <td className="px-4 py-3 text-emerald-600">{a.connected || 0}</td>

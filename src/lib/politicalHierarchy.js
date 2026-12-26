@@ -249,7 +249,7 @@ export async function importHierarchy(input, { apply = false, userId = null, mig
     summary,
     zones: plan.zones.map((z) => ({ no: z.no, name: z.name, region: z.region, status: z.id ? (z.old_name !== z.name ? `existing (was ${z.old_name})` : "existing") : "new" })),
     districts: plan.districts.map((d) => ({ no: d.no, name: d.name, zone: d.zone.name, status: d.id ? (d.old_name !== d.name ? `existing (was ${d.old_name})` : "existing") : "new" })),
-    assemblies: plan.assemblies.map((a) => ({ no: a.no, name: a.name, district: a.district.name, status: a.id ? (a.old_name !== a.name ? `existing (was ${a.old_name})` : "existing") : "new", blocks: a.blocks.length })),
+    assemblies: plan.assemblies.map((a) => ({ no: a.no, name: a.name, zone: a.district.zone.name, district: a.district.name, status: a.id ? (a.old_name !== a.name ? `existing (was ${a.old_name})` : "existing") : "new", blocks: a.blocks.length })),
   };
   if (!apply) return { preview };
 

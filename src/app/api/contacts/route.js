@@ -1,5 +1,6 @@
 import { parseIdList } from "@/lib/idList";
 import { checkLocationSave } from "@/lib/politicalHierarchy";
+import { checkDesignationLocation } from "@/lib/designationLocation";
 import { NextResponse } from "next/server";
 import { ensureBusColumn, normalizeBus, busFilterSql } from "@/lib/contactBus";
 import { clearAdminAssignmentOnPost, ADMIN_POST_MESSAGE, memberContactSql, reconcilePostAssignments } from "@/lib/contactManagedBy";
@@ -419,6 +420,10 @@ export async function POST(req) {
     if (rowsRes.error) return NextResponse.json({ message: rowsRes.error }, { status: 400 });
     const designationIds = parseDesignationIds(data.designation_ids ?? (designation_id ? [designation_id] : []));
     const primaryDesignation = designationIds[0] || null;
+    {
+      const needErr = await checkDesignationLocation(designationIds, { zone_id, district_id, assembly_id, ward_id });
+      if (needErr) return NextResponse.json({ message: needErr }, { status: 400 });
+    }
     // Reject a duplicate mobile up front with a clear message (the uniq_phone
     // index is the race-safe backstop, surfaced via contactWriteError below).
     if (await phoneAlreadyRegistered(phone_number)) return duplicatePhoneResponse();
