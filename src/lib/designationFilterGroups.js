@@ -1,6 +1,6 @@
 // CONTACTS → Designation FILTER dropdown: every designation ONCE, Level-wise then Rank-wise.
 //
-// Order: State → Zone → District → Assembly (Vidhansabha) → Block → designations without a level (Member / Other),
+// Order: State → Zone → District → Assembly (Vidhansabha) → Block → Member → designations without a level (Other),
 // and inside a level by the designation's Rank (then sort order, then name) — the same Level + Rank the Incomplete Designation
 // page uses.
 //
@@ -25,6 +25,7 @@ const LEVEL_PREFIX = /^(state|pradesh|zone|lok\s*sabha|loksabha|district|zila|ji
 const LEVEL_FROM_NAME = [
   [/^(state|pradesh)\b/i, "state"], [/^zone\b/i, "zone"], [/^(lok\s*sabha|loksabha)\b/i, "lok_sabha"],
   [/^(district|zila|jila)\b/i, "district"], [/^(assembly|vidhan\s*sabha|vidhansabha|vidhansbha)\b/i, "assembly"], [/^block\b/i, "block"],
+  [/^(booth|member|karyakarta|worker|volunteer)\b/i, "member"],
 ];
 const levelOf = (d) => {
   const saved = String(d.level || "");

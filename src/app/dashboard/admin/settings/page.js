@@ -442,12 +442,13 @@ function MergeDesignations({ onChanged }) {
   );
 }
 
-// Lazy-loading tree view. Top level: zones. Click to expand → fetch children. Repeats down to VS.
+// Lazy-loading tree view: State → Zone → District → Assembly → Block → Member. Top level: the State (plus any Zone not
+// yet placed under a State). Click to expand → fetch children (each level in the Excel sequence).
 function LocationsTree() {
   const { data: session } = useSession();
-  const [zones, setZones] = useState([]);
+  const [zones, setZones] = useState([]); // the tree's root rows (the State)
   const [loading, setLoading] = useState(true);
-  const [counts, setCounts] = useState({ zone: 0, district: 0, assembly: 0, ward: 0 });
+  const [counts, setCounts] = useState({ state: 0, zone: 0, district: 0, assembly: 0, ward: 0 });
   // Locations replaced by the Excel hierarchy (status 'legacy') are never shown here; records that still point at them
   // are listed in the Location review below.
   const showLegacy = false;
@@ -476,7 +477,7 @@ function LocationsTree() {
   const results = useMemo(() => {
     if (!q) return null;
     return allLocations
-      .filter((l) => ["zone", "district", "assembly", "ward"].includes(l.type) && !["removed", "legacy"].includes(l.status || "active") && l.name.toLowerCase().includes(q))
+      .filter((l) => ["state", "zone", "district", "assembly", "ward"].includes(l.type) && !["removed", "legacy"].includes(l.status || "active") && l.name.toLowerCase().includes(q))
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(0, 300);
   }, [q, allLocations]);
@@ -490,15 +491,17 @@ function LocationsTree() {
   const refresh = async () => {
     setLoading(true);
     setTreeVersion((v) => v + 1); // remount the tree so expanded branches reload fresh data
-    const [zonesRes, allRes] = await Promise.all([
-      fetch(`/api/locations?type=zone${showLegacy ? "&include_legacy=1" : ""}`).then((r) => r.json()),
+    // Roots (no type / parent): the State, and any Zone still without a State so nothing is ever hidden.
+    const [rootsRes, allRes] = await Promise.all([
+      fetch(`/api/locations${showLegacy ? "?include_legacy=1" : ""}`).then((r) => r.json()),
       fetch("/api/locations?all=1").then((r) => r.json()),
     ]);
-    setZones(zonesRes.locations || []);
+    const roots = (rootsRes.locations || []).filter((l) => l.type === "state" || l.type === "zone");
+    setZones(roots.sort((a, b) => (a.type === "state" ? 0 : 1) - (b.type === "state" ? 0 : 1)));
     const all = allRes.locations || [];
     setAllLocations(all);
     const live = (t) => all.filter((l) => l.type === t && !["removed", "legacy"].includes(l.status || "active")).length;
-    setCounts({ zone: live("zone"), district: live("district"), assembly: live("assembly"), ward: live("ward") });
+    setCounts({ state: live("state"), zone: live("zone"), district: live("district"), assembly: live("assembly"), ward: live("ward") });
     setLoading(false);
   };
 
@@ -510,7 +513,8 @@ function LocationsTree() {
       const res = await fetch("/api/locations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: newLocation.type, name: newLocation.name, parent_id: newLocation.parent_id || null }),
+        // A Zone with no State picked goes under the only State (the server applies the same default).
+        body: JSON.stringify({ type: newLocation.type, name: newLocation.name, parent_id: newLocation.parent_id || (newLocation.type === "zone" ? (newLocation.ps || singleStateId(allLocations)) : null) || null }),
       });
       const d = await res.json().catch(() => ({}));
       if (res.ok) {
@@ -529,6 +533,7 @@ function LocationsTree() {
           <h2 className="font-bold text-lg">Political Locations</h2>
         </div>
         <div className="flex gap-4 text-xs">
+          <Stat label="State"        value={counts.state} />
           <Stat label="Zones"        value={counts.zone} />
           <Stat label="Districts"    value={counts.district} />
           <Stat label="Assemblies"   value={counts.assembly} />
@@ -544,6 +549,7 @@ function LocationsTree() {
             <select
               value={newLocation.type}
               onChange={(e) => setNewLocation({ ...newLocation, type: e.target.value, parent_id: "", pz: "", pd: "" })}
+              data-testid="loc-add-type"
               className="w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]"
             >
               <option value="zone">Zone</option>
@@ -554,7 +560,7 @@ function LocationsTree() {
           </div>
           <div className="md:col-span-2">
             <Label>Parent</Label>
-            {/* Dependent parent picker: Zone → District → Assembly, only the levels this type needs. */}
+            {/* Dependent parent picker: State → Zone → District → Assembly, only the levels this type needs. */}
             <ParentPicker type={newLocation.type} all={allLocations} value={newLocation} onChange={(patch) => setNewLocation((n) => ({ ...n, ...patch }))} />
           </div>
           <div className="md:col-span-1">
@@ -587,7 +593,7 @@ function LocationsTree() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search any location — zone, district, assembly, block…"
+            placeholder="Search any location — state, zone, district, assembly, block…"
             className="w-full bg-white border border-gray-200 h-10 rounded-lg pl-9 pr-9 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]"
           />
           {search && (
@@ -632,7 +638,7 @@ function LocationsTree() {
             </>
           )
         ) : zones.length === 0 ? (
-          <div className="py-8 text-center text-gray-400">No locations yet. Add a zone above.</div>
+          <div className="py-8 text-center text-gray-400">No locations yet. Import the Excel hierarchy or add a Zone above.</div>
         ) : (
           <>
           <ul key={treeVersion}>
@@ -645,35 +651,47 @@ function LocationsTree() {
   );
 }
 
-// Zone → District → Assembly → Block (the Excel hierarchy).
+// State → Zone → District → Assembly → Block → Member (the Excel hierarchy; a Member is a contact of the Block).
 const CHILD_TYPE = {
+  state: "zone",
   zone: "district",
   district: "assembly",
   assembly: "ward",
-  ward: "booth",
+  ward: "member",
 };
+
+// The only live State's id ("" when there are none or several).
+function singleStateId(all) {
+  const st = (all || []).filter((l) => l.type === "state" && !["removed", "legacy"].includes(l.status || "active"));
+  return st.length === 1 ? String(st[0].id) : "";
+}
 
 // DB type keys stay 'ward'/'booth' — only the display labels changed.
 const TYPE_LABEL = {
+  state: "State",
   zone: "Zone",
   district: "District",
   assembly: "Assembly",
   ward: "Block",
   booth: "Polling Station",
+  member: "Member",
 };
 
 const TYPE_COLOR = {
+  state:     "bg-slate-800 text-white",
   zone:      "bg-[#164FA3] text-white",
   district:  "bg-emerald-100 text-emerald-800",
   assembly:  "bg-amber-100 text-amber-800",
   ward:      "bg-purple-100 text-purple-800",
   booth:     "bg-pink-100 text-pink-800",
+  member:    "bg-gray-100 text-gray-700",
 };
 
 const REGION_COLOR = { North: "bg-blue-50 text-blue-700 border-blue-200", Central: "bg-teal-50 text-teal-700 border-teal-200", South: "bg-amber-50 text-amber-800 border-amber-200" };
 
 function isValidParent(childType, parentType) {
   const allowed = {
+    zone:      "state",
     district:  "zone",
     assembly:  "district",
     ward:      "assembly",
@@ -683,6 +701,7 @@ function isValidParent(childType, parentType) {
 }
 
 const PARENT_TYPE = {
+  zone: "state",
   district: "zone",
   assembly: "district",
   ward: "assembly",
@@ -701,6 +720,7 @@ function TreeNode({ node, depth, onChanged, showLegacy = false }) {
   const [parentOptions, setParentOptions] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [members, setMembers] = useState(null); // Block → { total, list }
   const childType = CHILD_TYPE[node.type];
   const parentType = PARENT_TYPE[node.type];
 
@@ -711,9 +731,19 @@ function TreeNode({ node, depth, onChanged, showLegacy = false }) {
     if (children == null) {
       setLoading(true);
       const lg = showLegacy ? "&include_legacy=1" : "";
-      // A Zone lists its Districts; each level in the Excel sequence (sort_order).
+      if (node.type === "ward") {
+        // Block → its Members (contacts saved with this Block), read-only.
+        const r = await fetch(`/api/locations/members?block_id=${node.id}`, { cache: "no-store" });
+        const d = r.ok ? await r.json() : { members: [], total: 0 };
+        setMembers({ total: d.total || 0, list: d.members || [] });
+        setChildren([]);
+        setLoading(false);
+        setExpanded(true);
+        return;
+      }
+      // A State lists its Zones, a Zone its Districts, …; each level in the Excel sequence (sort_order).
       const r = await fetch(node.type === "zone" ? `/api/locations?type=district&zone_id=${node.id}${lg}` : `/api/locations?parent_id=${node.id}${lg}`);
-      if (r.ok) setChildren((await r.json()).locations || []);
+      if (r.ok) setChildren(((await r.json()).locations || []).filter((c) => node.type !== "state" || c.type === "zone"));
       setLoading(false);
     }
     setExpanded(true);
@@ -782,7 +812,7 @@ function TreeNode({ node, depth, onChanged, showLegacy = false }) {
             )}
             <span className="ml-auto flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
               <button onClick={openEdit} title={parentType ? "Rename / move to another parent" : "Rename"} className="p-1.5 text-gray-400 hover:text-[#164FA3] hover:bg-blue-100 rounded-lg"><Pencil size={13} /></button>
-              <button onClick={del} disabled={busy} title="Delete" className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg disabled:opacity-50"><Trash2 size={13} /></button>
+              {node.type !== "state" && <button onClick={del} disabled={busy} title="Delete" className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg disabled:opacity-50"><Trash2 size={13} /></button>}
             </span>
             {loading && <Loader2 size={14} className="animate-spin text-gray-400" />}
           </>
@@ -813,7 +843,29 @@ function TreeNode({ node, depth, onChanged, showLegacy = false }) {
       {expanded && children && children.length > 0 && (
         <ul>{children.map((c) => <TreeNode key={c.id} node={c} depth={depth + 1} onChanged={onChanged} showLegacy={showLegacy} />)}</ul>
       )}
-      {expanded && children && children.length === 0 && (
+      {expanded && node.type === "ward" && members && (
+        <div data-testid="loc-members" style={{ paddingLeft: `${(depth + 1) * 20 + 8}px` }}>
+          {members.list.length === 0 ? (
+            <div className="text-xs text-gray-400 italic py-1">No members (no contact is saved with this Block).</div>
+          ) : (
+            <ul>
+              {members.list.map((m) => (
+                <li key={m.id} className="flex items-center gap-2 py-1 px-2 text-sm" data-testid="loc-member">
+                  <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full shrink-0 ${TYPE_COLOR.member}`}>{TYPE_LABEL.member}</span>
+                  <span className="text-gray-800">{m.name || "—"}</span>
+                  {m.designation && <span className="text-xs text-gray-500">{m.designation}</span>}
+                  {m.phone && <span className="text-xs text-gray-400 tabular-nums">{m.phone}</span>}
+                  <span className="ml-auto text-xs text-gray-400">#{m.id}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {members.total > members.list.length && (
+            <div className="text-[11px] text-gray-400 py-1" data-testid="loc-members-more">Showing {members.list.length} of {members.total.toLocaleString("en-IN")} members.</div>
+          )}
+        </div>
+      )}
+      {expanded && node.type !== "ward" && children && children.length === 0 && (
         <div className="text-xs text-gray-400 italic" style={{ paddingLeft: `${(depth + 1) * 20 + 8}px` }}>
           No {TYPE_LABEL[childType]?.toLowerCase()}s.
         </div>
@@ -836,24 +888,34 @@ function Stat({ label, value }) {
 }
 
 // Parent for a new location, chosen level by level so only related locations are offered:
-// District → its Zone; Assembly → Zone, then that Zone's District; Block → Zone, District, then that District's Assembly.
+// Zone → its State; District → State, then that State's Zone; Assembly → State, Zone, then that Zone's District;
+// Block → State, Zone, District, then that District's Assembly. The State is pre-selected when there is only one.
 function ParentPicker({ type, all, value, onChange }) {
   const live = (l) => !["removed", "legacy"].includes(l.status || "active");
-  const zones = all.filter((l) => l.type === "zone" && live(l));
+  const states = all.filter((l) => l.type === "state" && live(l));
+  const ps = String(value.ps || (states.length === 1 ? states[0].id : ""));
+  const zones = all.filter((l) => l.type === "zone" && live(l) && (!states.length || String(l.parent_id) === ps));
   const byId = Object.fromEntries(all.map((l) => [l.id, l]));
   const zoneOf = (d) => { const p = byId[d.parent_id]; return p?.type === "zone" ? p.id : null; };
   const districts = all.filter((l) => l.type === "district" && live(l) && String(zoneOf(l)) === String(value.pz || ""));
   const assemblies = all.filter((l) => l.type === "assembly" && live(l) && String(l.parent_id) === String(value.pd || ""));
   const cls = "w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3] disabled:opacity-50";
-  if (type === "zone") return <select disabled className={cls}><option>— none (top level) —</option></select>;
+  const cols = { zone: "grid-cols-1", district: "grid-cols-2", assembly: "grid-cols-3", ward: "grid-cols-4" }[type] || "grid-cols-3";
   return (
-    <div className="grid grid-cols-3 gap-2" data-testid="loc-parent-picker">
-      <select className={cls} value={value.pz || ""} data-testid="loc-parent-zone"
-        onChange={(e) => onChange({ pz: e.target.value, pd: "", parent_id: type === "district" ? e.target.value : "" })}>
-        <option value="">Zone…</option>
-        {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+    <div className={`grid ${cols} gap-2`} data-testid="loc-parent-picker">
+      <select className={cls} value={ps} data-testid="loc-parent-state"
+        onChange={(e) => onChange({ ps: e.target.value, pz: "", pd: "", parent_id: type === "zone" ? e.target.value : "" })}>
+        <option value="">State…</option>
+        {states.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
       </select>
-      {type !== "district" && (
+      {type !== "zone" && (
+        <select className={cls} value={value.pz || ""} disabled={states.length > 0 && !ps} data-testid="loc-parent-zone"
+          onChange={(e) => onChange({ pz: e.target.value, pd: "", parent_id: type === "district" ? e.target.value : "" })}>
+          <option value="">Zone…</option>
+          {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+        </select>
+      )}
+      {type !== "zone" && type !== "district" && (
         <select className={cls} value={value.pd || ""} disabled={!value.pz} data-testid="loc-parent-district"
           onChange={(e) => onChange({ pd: e.target.value, parent_id: type === "assembly" ? e.target.value : "" })}>
           <option value="">District…</option>

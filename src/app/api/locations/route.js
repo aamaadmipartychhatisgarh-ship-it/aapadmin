@@ -7,7 +7,7 @@ import { query } from "@/lib/db";
 import { ensureLocationSortOrder, locationOrderSql } from "@/lib/locationOrder";
 import { ensureAssemblyCategoryColumn } from "@/lib/assemblyCategory";
 import { ensureBlockColumns } from "@/lib/politicalLocation";
-import { ensureHierarchySchema, ensureBundledHierarchy, districtsOfZone, liveSql, duplicateLocation, PARENT_OF, TYPE_LABEL } from "@/lib/politicalHierarchy";
+import { ensureHierarchySchema, ensureBundledHierarchy, districtsOfZone, liveSql, duplicateLocation, liveStates, PARENT_OF, TYPE_LABEL } from "@/lib/politicalHierarchy";
 
 export async function GET(req) {
   try {
@@ -21,10 +21,16 @@ export async function GET(req) {
 
     const { searchParams } = new URL(req.url);
     const type = searchParams.get("type");
-    const parentId = searchParams.get("parent_id");
+    // State → Zone: ?type=zone&state_id=<State> is the same as ?type=zone&parent_id=<State> (that State's Zones only).
+    // Without either, ?type=zone still returns every live Zone (older callers).
+    const parentId = searchParams.get("parent_id") || (type === "zone" ? searchParams.get("state_id") : null);
     await ensureHierarchySchema();
     // First request after deploy switches Master Data to the Excel hierarchy (once; see lib/politicalHierarchy).
     await ensureBundledHierarchy();
+    // The States (normally exactly one: CHHATTISGARH). ?type=state&include_legacy=1 / &all=1 fall through to the list below.
+    if (type === "state" && !parentId && !searchParams.get("include_legacy") && !searchParams.get("all")) {
+      return Response.json({ locations: await liveStates() }, { status: 200 });
+    }
     // Every assembly under a Zone — zone → district → assembly.
     const assembliesOfZone = searchParams.get("assemblies_of_zone");
     if (assembliesOfZone) {
@@ -67,7 +73,8 @@ export async function GET(req) {
       sql += ` AND ${liveSql()}`;
     }
 
-    // Default behavior for legacy callers: if no type, no parent_id, and not asked for all → return roots.
+    // Default behavior for legacy callers: if no type, no parent_id, and not asked for all → return roots (the State;
+    // plus any Zone not yet placed under it, so nothing disappears before the State level is applied).
     if (!type && !parentId && !allRows) {
       sql += " AND parent_id IS NULL";
     }
@@ -91,22 +98,34 @@ export async function POST(req) {
       return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    const { type, name: rawName, parent_id } = await req.json();
+    const body = await req.json();
+    const { type, name: rawName } = body;
+    let parent_id = body.parent_id || null;
     const name = String(rawName || "").replace(/\s+/g, " ").trim();
 
     if (!type || !name) {
       return Response.json({ message: "Type and name are required" }, { status: 400 });
     }
     await ensureHierarchySchema();
-    // Only the four political levels (and polling stations under a Block) can be added — Lok Sabha is not a location.
+    await ensureBundledHierarchy(); // the State level exists before a Zone is added under it
+    // The State is fixed (one State: CHHATTISGARH — rename it in the tree if needed); Lok Sabha is not a location.
+    if (type === "state") return Response.json({ message: "The State is fixed and cannot be added here." }, { status: 400 });
+    // Only the political levels (and polling stations under a Block) can be added.
     if (!["zone", "district", "assembly", "ward", "booth"].includes(type)) return Response.json({ message: "Only Zone, District, Assembly or Block can be added." }, { status: 400 });
-    // Parent must be the level directly above: District → Zone, Assembly → District, Block → Assembly.
+    // A Zone sent without a parent goes under the only live State (older callers never sent one).
+    if (type === "zone" && !parent_id) {
+      const states = await liveStates();
+      if (states.length !== 1) return Response.json({ message: "Choose the State for this Zone." }, { status: 400 });
+      parent_id = states[0].id;
+    }
+    // Parent must be the level directly above: Zone → State, District → Zone, Assembly → District, Block → Assembly.
     const parentType = PARENT_OF[type];
+    const [p] = parent_id ? await query("SELECT id, type, COALESCE(status,'active') AS status FROM locations WHERE id = ?", [parent_id]) : [];
     if (parentType) {
-      const [p] = parent_id ? await query("SELECT id, type FROM locations WHERE id = ?", [parent_id]) : [];
       if (!p || p.type !== parentType) return Response.json({ message: `A ${TYPE_LABEL[type]} must be added under a ${TYPE_LABEL[parentType]}.` }, { status: 400 });
-    } else if (type === "zone" && parent_id) {
-      return Response.json({ message: "A Zone has no parent." }, { status: 400 });
+      if (["removed", "legacy"].includes(p.status)) return Response.json({ message: `That ${TYPE_LABEL[parentType]} is no longer in use.` }, { status: 400 });
+    } else if (p?.type === "state") {
+      return Response.json({ message: "Only a Zone can be added under a State." }, { status: 400 });
     }
     const dup = await duplicateLocation(type, name, parentType ? parent_id : null);
     if (dup) return Response.json({ message: `${TYPE_LABEL[type] || type} "${dup.name}" already exists${type === "assembly" ? "" : " here"}.`, existing_id: dup.id }, { status: 409 });

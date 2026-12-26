@@ -46,10 +46,14 @@ async function capture() {
   const col = async (c) => (await query(`SHOW COLUMNS FROM designations LIKE '${c}'`)).length > 0;
   const [hasEnabled, hasRank, hasSort, hasWing, hasBase] = await Promise.all([col("enabled"), col("rank"), col("sort_order"), col("wing"), col("wing_base_id")]);
   const wbTable = hasBase && (await query("SHOW TABLES LIKE 'wing_designations'")).length > 0;
+  // A designation that only got its level from the one-time level mapping (lib/designationLevels, logged in
+  // designation_level_migration_log) was never a Designation Vacancies post — leave it out so the captured list is exactly
+  // what Designation Vacancies showed before (also on a brand-new database, where the mapping can run first).
+  const mapLog = (await query("SHOW TABLES LIKE 'designation_level_migration_log'")).length > 0;
   const rows = await query(
     `SELECT d.id, d.name, d.level, ${hasWing ? "d.wing" : "NULL AS wing"}, ${wbTable ? "wd.base_name" : "NULL AS base_name"}
        FROM designations d ${wbTable ? "LEFT JOIN wing_designations wd ON wd.id = d.wing_base_id" : ""}
-      WHERE d.level IN (${VACANCY_LIST_LEVELS.map(() => "?").join(",")}) ${hasEnabled ? "AND (d.enabled = 1 OR d.enabled IS NULL)" : ""}
+      WHERE d.level IN (${VACANCY_LIST_LEVELS.map(() => "?").join(",")}) ${mapLog ? "AND d.id NOT IN (SELECT designation_id FROM designation_level_migration_log)" : ""} ${hasEnabled ? "AND (d.enabled = 1 OR d.enabled IS NULL)" : ""}
       ORDER BY FIELD(d.level, ${VACANCY_LIST_LEVELS.map(() => "?").join(",")}),
                ${hasRank ? "(d.`rank` IS NULL), d.`rank`, " : ""}${hasSort ? "(d.sort_order IS NULL), d.sort_order, " : ""}d.name, d.id`,
     [...VACANCY_LIST_LEVELS, ...VACANCY_LIST_LEVELS]

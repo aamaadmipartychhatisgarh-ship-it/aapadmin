@@ -50,13 +50,5 @@ export async function hierarchyDataCheck() {
     `SELECT d.id, d.name, ${holders} AS holders FROM designations d
       WHERE (d.level IS NULL OR d.level = '') ${hasEnabled ? "AND (d.enabled = 1 OR d.enabled IS NULL)" : ""} ORDER BY d.name`);
 
-  // 4. Master Data: live locations without the right parent.
-  const live = (x) => `COALESCE(${x}.status,'active') NOT IN ('removed','legacy')`;
-  const orphanLocations = await query(
-    `SELECT l.id, l.type, l.name FROM locations l LEFT JOIN locations p ON p.id = l.parent_id
-      WHERE ${live("l")} AND ((l.type = 'district' AND (${districtZoneSql("l.id")}) IS NULL)
-         OR (l.type = 'assembly' AND COALESCE(p.type,'') <> 'district') OR (l.type = 'ward' AND COALESCE(p.type,'') <> 'assembly'))
-      ORDER BY l.type, l.name LIMIT ${LIMIT}`);
-
-  return { contacts: problems, designations: unmappedDesignations, locations: orphanLocations };
+  return { contacts: problems, designations: unmappedDesignations };
 }

@@ -60,6 +60,7 @@ export async function GET(req) {
     const duplicates = searchParams.get("duplicates");
     const wrong = searchParams.get("wrong");
     const zone_id = searchParams.get("zone_id");
+    const state_id = Number(searchParams.get("state_id")) || null;
     const district_id = searchParams.get("district_id");
     const assembly_ids = idList(searchParams.get("assembly_ids") || searchParams.get("assembly_id"));
     const designation_ids = idList(searchParams.get("designation_ids") || searchParams.get("designation_id"));
@@ -82,7 +83,7 @@ export async function GET(req) {
       where += await repeatOffExclusion("c");
       where += await notPendingClause("c");
     }
-    const person = buildContactPersonFilter({ zone_id, district_id, assembly_ids, designation_ids, wings });
+    const person = buildContactPersonFilter({ state_id, zone_id, district_id, assembly_ids, designation_ids, wings });
     where += person.where;
     params.push(...person.params);
     // Caller filter: one id or a comma list = ANY of the selected callers (alternatives); ids are validated, and the

@@ -8,7 +8,7 @@ import { MEMBER_ONLY_STATUSES, isMemberName } from "@/lib/memberWorkflowShared";
 import { isAdmin, isSupervisorRole, isOversight } from "@/lib/permissions";
 import { useCallerPreview, isPreviewingCallerNow } from "@/lib/useCallerPreview";
 import PoliticalLocationFields from "@/components/PoliticalLocationFields";
-import { locationFieldsFor } from "@/lib/designationLevels";
+import { maxLevelForDesignationIds } from "@/lib/designationLevels";
 
 export default function LogCall() {
   const { data: session, status } = useSession();
@@ -169,7 +169,7 @@ export default function LogCall() {
           {/* Zone → District → Assembly → Block (Master Data): each level lists only the children of the level above, and
               changing a level clears every level below it. */}
           <PoliticalLocationFields
-            fields={locationFieldsFor([formData.designation_id], designations)}
+            maxLevel={maxLevelForDesignationIds([formData.designation_id], designations)}
             value={formData}
             onChange={(patch) => { const { lok_sabha_id: _ls, ...rest } = patch; setFormData((f) => ({ ...f, ...rest })); }}
             cols={4}

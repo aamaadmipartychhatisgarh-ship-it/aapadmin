@@ -3,7 +3,7 @@
 import WorkerProfileFields, { workerProfileFrom, workerProfileChanges, workerAgeError } from "@/components/contacts/WorkerProfileFields";
 import BlockSelect from "@/components/BlockSelect";
 import PoliticalLocationFields from "@/components/PoliticalLocationFields";
-import { locationFieldsFor } from "@/lib/designationLevels";
+import { maxLevelForDesignationIds } from "@/lib/designationLevels";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -1380,7 +1380,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                     {/* Zone → District → Assembly → Block: each list holds only the locations under the one above it. */}
                     <div className="bg-white rounded-lg p-2 text-gray-900" data-testid="edit-location">
                       <PoliticalLocationFields value={edit} testIdPrefix="edit" blockValueKind="name"
-                        fields={dwRows ? locationFieldsFor(dwRows.map((r) => r.designation_id), designations) : null}
+                        maxLevel={maxLevelForDesignationIds((dwRows || []).map((r) => r.designation_id), designations)}
                         names={{ zone: active?.zone_name, district: active?.district_name, assembly: active?.assembly_name }}
                         onChange={({ lok_sabha_id: _ls, ...patch }) => setEdit((e) => ({ ...e, ...patch }))} />
                     </div>

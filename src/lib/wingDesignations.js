@@ -1,5 +1,5 @@
 import { query } from "@/lib/db";
-import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
+import { ensureDesignationLevelColumn, ensureDesignationLevelMap } from "@/lib/designationLevels";
 import { OTHER_WINGS, otherWingOf, owAllowed, owRoleOfBase, OW_ROLES } from "@/lib/otherWingStructure";
 import { wingsMapFor } from "@/lib/designationWings";
 
@@ -124,6 +124,10 @@ export async function ensureWingSchema() {
     try { await seedMainStateDesignations(); } catch (e) { console.error("[wing] seedMainState:", e?.message || e); }
     try { await seedZoneDesignations(); } catch (e) { console.error("[wing] seedZone:", e?.message || e); }
     try { await mapDesignationLevels(); } catch (e) { console.error("[wing] mapDesignationLevels:", e?.message || e); }
+    // One-time (designation_level_map_v1): designations saved without a level get the level their NAME states
+    // (State → Zone → District → Assembly → Block → Member); undecidable ones stay NULL and are reported
+    // (GET /api/designations/level-review). Runs after the Zone posts are at Zone level. Never throws.
+    await ensureDesignationLevelMap(query);
     ensured = true;
     lastEnsureFailAt = 0;
     // ensured is set BEFORE this so the syncWing calls below (which call
@@ -305,17 +309,9 @@ async function seedZoneDesignations() {
   await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, [LEDGER]).catch(() => {});
 }
 
-// Map designations to their Political Location level. Each step runs once, changes only designations.level (ids and every
-// assignment are kept) and records what it changed in designation_level_backup (old level → new level), so it can be
-// reviewed or undone.
-//   1. "Zone …" posts saved at State level (or with none) move to the Zone level.
-//   2. A designation with no level whose NAME starts with a level word gets that level; one named "… Member" → Member.
-//      Anything else stays unmapped (reported on the Designation Vacancies data check) — a level is never guessed.
-const LEVEL_WORD_SQL = [
-  ["state", "^(state|pradesh)([^a-z]|$)"], ["zone", "^zone([^a-z]|$)"], ["district", "^(district|zila|jila)([^a-z]|$)"],
-  ["assembly", "^(assembly|vidhan ?sabha|vidhansabha|vidhansbha)([^a-z]|$)"], ["block", "^block([^a-z]|$)"],
-  ["member", "(^|[^a-z])member([^a-z]|$)"],
-];
+// "Zone …" posts saved at State level (or with none) move to the Zone level. Runs once, changes only designations.level
+// (ids and every assignment are kept) and records what it changed in designation_level_backup (old level → new level),
+// so it can be reviewed or undone.
 async function mapDesignationLevels() {
   const done = async (n) => (await query(`SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1`, [n])).length > 0;
   await query(`CREATE TABLE IF NOT EXISTS designation_level_backup (
@@ -330,7 +326,7 @@ async function mapDesignationLevels() {
     const rows = await query(`SELECT d.id, d.level FROM designations d WHERE ${where} ORDER BY ${held}d.id`, params);
     for (const r of rows) {
       try {
-          await query("UPDATE designations SET level = ? WHERE id = ?", [level, r.id]);
+        await query("UPDATE designations SET level = ? WHERE id = ?", [level, r.id]);
       } catch (e) {
         if (e?.code === "ER_DUP_ENTRY") continue;
         throw e;
@@ -341,13 +337,6 @@ async function mapDesignationLevels() {
   if (!(await done("zone_posts_zone_level_v1"))) {
     await move("zone", "(level IS NULL OR level IN ('', 'state')) AND LOWER(TRIM(name)) REGEXP '^zone([^a-z]|$)'", [], "zone_posts");
     await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, ["zone_posts_zone_level_v1"]);
-  }
-  if (!(await done("designation_level_by_name_v1"))) {
-    for (const [level, re] of LEVEL_WORD_SQL) {
-      // eslint-disable-next-line no-await-in-loop
-      await move(level, "(level IS NULL OR level = '') AND LOWER(TRIM(name)) REGEXP ?", [re], "by_name");
-    }
-    await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, ["designation_level_by_name_v1"]);
   }
 }
 

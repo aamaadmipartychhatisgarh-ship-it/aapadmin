@@ -4,7 +4,7 @@ import { PHONE_PICKED_OPTIONS, NOT_ACTIVE_REASONS, UNFILTERED_FOLLOWUP_STATUSES,
 import { UNFILTERED_WRONG_REASONS, unfilteredWrongReasonLabel } from "@/lib/unfilteredWrongReasons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import PoliticalLocationFields from "@/components/PoliticalLocationFields";
-import { locationFieldsFor } from "@/lib/designationLevels";
+import { maxLevelForDesignationIds } from "@/lib/designationLevels";
 import { useRouter } from "next/navigation";
 import { Play, Square, ListChecks, Users, Loader2, CheckCircle2, History, ChevronRight, Pencil, X, Search } from "lucide-react";
 import CallActionIcons from "@/components/CallActionIcons";
@@ -572,7 +572,7 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
                   <div className="sm:col-span-2">
                     <PoliticalLocationFields
                       value={edit}
-                      fields={locationFieldsFor((edit.drow || []).map((r) => r.designation_id), desigs)}
+                      maxLevel={maxLevelForDesignationIds((edit.drow || []).map((r) => r.designation_id), desigs)}
                       onChange={(patch) => { const { lok_sabha_id: _ls, ...rest } = patch; setEdit((e) => ({ ...e, ...rest })); }}
                       blockValueKind="name"
                       names={{ zone: active.zone_name, district: active.district, assembly: active.assembly, block: active.ward_name }}

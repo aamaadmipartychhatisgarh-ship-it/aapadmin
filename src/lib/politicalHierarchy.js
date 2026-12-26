@@ -3,16 +3,22 @@ import { ensureBlockColumns } from "@/lib/politicalLocation";
 import { ensureLocationSortOrder } from "@/lib/locationOrder";
 import BUNDLED from "@/data/chhattisgarh-political-hierarchy.json";
 
-// POLITICAL AREA HIERARCHY — Zone → District → Assembly → Block (all rows of `locations`):
-//   district.parent_id = zone.id · assembly.parent_id = district.id · block (type 'ward').parent_id = assembly.id
+// POLITICAL AREA HIERARCHY — State → Zone → District → Assembly → Block → Member (all but Member are rows of `locations`):
+//   zone.parent_id = state.id · district.parent_id = zone.id · assembly.parent_id = district.id
+//   · block (type 'ward').parent_id = assembly.id · a Member is a contact whose ward_id is that Block (not a location row).
+// There is exactly one live State (CHHATTISGARH): every Zone sits under it (see ensureStateLevel).
 // Older data had a Lok Sabha level between Zone and District. Those rows are never deleted: once the new
 // hierarchy is imported they are marked status = 'legacy' (hidden from every dropdown) and records that still
 // point at them keep their references until they are edited.
 
 export const LEGACY = "legacy";
-export const HIERARCHY_TYPES = ["zone", "district", "assembly", "ward"];
-export const PARENT_OF = { district: "zone", assembly: "district", ward: "assembly" };
-export const TYPE_LABEL = { zone: "Zone", district: "District", assembly: "Assembly", ward: "Block" };
+export const HIERARCHY_TYPES = ["state", "zone", "district", "assembly", "ward"];
+export const PARENT_OF = { zone: "state", district: "zone", assembly: "district", ward: "assembly" };
+export const TYPE_LABEL = { state: "State", zone: "Zone", district: "District", assembly: "Assembly", ward: "Block" };
+// The one State all of this app's data belongs to (every Zone / District / Assembly / Block is Chhattisgarh's).
+export const STATE_NAME = "CHHATTISGARH";
+export const STATE_NAME_HI = "छत्तीसगढ़";
+export const STATE_MIGRATION = "cg-state-level-2026-12";
 
 // Comparison key: case / spaces / punctuation ignored ("BALODA BAZAR" = "Baloda-Bazar"). Never stored.
 export const nameKey = (s) => String(s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9\u0900-\u097f]/g, "");
@@ -82,16 +88,18 @@ async function zoneOfDistrict(districtId) {
 
 // VALIDATE a Zone / District / Assembly / Block combination (ids or null). Each level that is set must exist with
 // the right type and sit under the level above it (when that is set). Returns an error message or null.
-export async function validateLocationChain({ zone_id, district_id, assembly_id, ward_id } = {}) {
+// state_id is optional (records store no State column): when given, the Zone must be one of that State's Zones.
+export async function validateLocationChain({ state_id, zone_id, district_id, assembly_id, ward_id } = {}) {
   const id = (v) => (v === "" || v == null ? null : Number(v));
-  const z = id(zone_id), d = id(district_id), a = id(assembly_id), w = id(ward_id);
-  const ids = [z, d, a, w].filter((x) => x != null);
+  const s = id(state_id), z = id(zone_id), d = id(district_id), a = id(assembly_id), w = id(ward_id);
+  const ids = [s, z, d, a, w].filter((x) => x != null);
   if (ids.some((x) => !Number.isInteger(x) || x <= 0)) return "Invalid location.";
   if (!ids.length) return null;
   const rows = await query(`SELECT id, type, parent_id FROM locations WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
   const by = new Map(rows.map((r) => [Number(r.id), r]));
-  const need = [[z, "zone", "Zone"], [d, "district", "District"], [a, "assembly", "Assembly"], [w, "ward", "Block"]];
+  const need = [[s, "state", "State"], [z, "zone", "Zone"], [d, "district", "District"], [a, "assembly", "Assembly"], [w, "ward", "Block"]];
   for (const [v, t, l] of need) if (v != null && by.get(v)?.type !== t) return `The selected ${l} was not found.`;
+  if (s != null && z != null && Number(by.get(z).parent_id) !== s) return "The selected Zone does not belong to the selected State.";
   if (d != null && z != null) {
     const zd = await zoneOfDistrict(d);
     if (Number(zd) !== z) return "The selected District does not belong to the selected Zone.";
@@ -111,8 +119,8 @@ export function locationChanged(next, prev) {
 export async function duplicateLocation(type, name, parentId, exceptId = null) {
   const key = nameKey(name);
   const rows = await query(
-    `SELECT id, name, parent_id FROM locations WHERE type = ? AND ${liveSql()}${type === "assembly" || type === "zone" ? "" : " AND parent_id <=> ?"}`,
-    type === "assembly" || type === "zone" ? [type] : [type, parentId || null]);
+    `SELECT id, name, parent_id FROM locations WHERE type = ? AND ${liveSql()}${["assembly", "zone", "state"].includes(type) ? "" : " AND parent_id <=> ?"}`,
+    ["assembly", "zone", "state"].includes(type) ? [type] : [type, parentId || null]);
   return rows.find((r) => nameKey(r.name) === key && Number(r.id) !== Number(exceptId)) || null;
 }
 
@@ -190,7 +198,27 @@ function planTree(tree, all) {
   return { plan, legacy };
 }
 
+// 'state' joins the locations.type enum (every existing value kept, in order; appended so no row changes). Guarded.
+let stateEnumReady = false;
+async function ensureStateType() {
+  if (stateEnumReady) return;
+  const [col] = await query("SHOW COLUMNS FROM locations LIKE 'type'");
+  const m = /^enum\((.*)\)$/i.exec(String(col?.Type || ""));
+  if (m) {
+    const values = m[1].match(/'(?:[^']|'')*'/g) || [];
+    if (!values.includes("'state'")) {
+      const notNull = String(col.Null).toUpperCase() === "NO";
+      const def = col.Default != null ? ` DEFAULT '${String(col.Default).replace(/'/g, "''")}'` : "";
+      await query(`ALTER TABLE locations MODIFY COLUMN type ENUM(${[...values, "'state'"].join(",")})${notNull ? " NOT NULL" : " NULL"}${def}`);
+    }
+    stateEnumReady = true;
+  } else if (col) {
+    stateEnumReady = true; // not an ENUM (e.g. VARCHAR): 'state' is already storable
+  }
+}
+
 async function hierarchyColumns() {
+  await ensureStateType();
   await ensureBlockColumns();
   await ensureLocationSortOrder();
   const cols = await query("SHOW COLUMNS FROM locations LIKE 'region'");
@@ -239,11 +267,14 @@ export async function importHierarchy(input, { apply = false, userId = null, mig
   if (!tree) { const t = treeFromRows(input || []); if (t.error) return { error: t.error }; tree = t.tree; }
   const all = await query("SELECT id, type, name, parent_id, COALESCE(status,'active') AS status FROM locations WHERE type IN ('zone','lok_sabha','district','assembly','ward')");
   const { plan, legacy } = planTree(tree, all);
+  // Every Zone of the sheet goes under the State (created once if this database has none yet).
+  const stateHit = pickState(await query("SELECT id, name, COALESCE(status,'active') AS status FROM locations WHERE type = 'state' ORDER BY id"));
   const cnt = (list) => ({ total: list.length, new: list.filter((x) => !x.id).length, matched: list.filter((x) => x.id).length, renamed: list.filter((x) => x.id && x.old_name !== x.name).length });
   const summary = {
     zones: cnt(plan.zones), districts: cnt(plan.districts), assemblies: cnt(plan.assemblies), blocks: cnt(plan.blocks),
     hidden: ["zone", "lok_sabha", "district", "assembly", "ward"].reduce((o, t) => ({ ...o, [t]: legacy.filter((l) => l.type === t).length }), {}),
     assemblies_not_in_sheet: legacy.filter((l) => l.type === "assembly").map((l) => l.name),
+    state: { name: stateHit?.name || STATE_NAME, status: stateHit ? "existing" : "new" },
   };
   const preview = {
     summary,
@@ -267,7 +298,8 @@ export async function importHierarchy(input, { apply = false, userId = null, mig
       (await conn.execute("INSERT INTO locations (type, name, parent_id, status, sort_order, region) VALUES (?, ?, ?, 'active', ?, ?)", [type, name, parent, order, region]))[0].insertId;
     const upd = (id, name, parent, order, region = null) =>
       conn.execute("UPDATE locations SET name = ?, parent_id = ?, status = 'active', sort_order = ?, region = ? WHERE id = ?", [name, parent, order, region, id]);
-    for (const z of plan.zones) { if (z.id) await upd(z.id, z.name, null, z.no, z.region || null); else z.id = await ins("zone", z.name, null, z.no, z.region || null); }
+    const stateId = await ensureStateRow(connExec(conn));
+    for (const z of plan.zones) { if (z.id) await upd(z.id, z.name, stateId, z.no, z.region || null); else z.id = await ins("zone", z.name, stateId, z.no, z.region || null); }
     for (const d of plan.districts) { if (d.id) await upd(d.id, d.name, d.zone.id, d.no); else d.id = await ins("district", d.name, d.zone.id, d.no); }
     for (const a of plan.assemblies) {
       if (a.id) await upd(a.id, a.name, a.district.id, a.no); else a.id = await ins("assembly", a.name, a.district.id, a.no);
@@ -335,30 +367,10 @@ export function ensureBundledHierarchy() {
     try {
       await ensureMigrationTables();
       const done = await query("SELECT id FROM location_migrations WHERE name = ? LIMIT 1", [HIERARCHY_MIGRATION]);
-      if (done.length) return;
-      const [lock] = await query("SELECT GET_LOCK('cg_political_hierarchy', 30) AS ok");
-      if (!Number(lock?.ok)) return;
-      try {
-        const again = await query("SELECT id FROM location_migrations WHERE name = ? LIMIT 1", [HIERARCHY_MIGRATION]);
-        if (!again.length) {
-          // The apply is one transaction; a deadlock / lock wait (e.g. with start-up index building on the same tables)
-          // rolls it back completely, so it is simply retried a few times.
-          for (let attempt = 1; ; attempt += 1) {
-            try {
-              // eslint-disable-next-line no-await-in-loop
-              const r = await importHierarchy(BUNDLED_TREE, { apply: true, migration: HIERARCHY_MIGRATION });
-              console.log("[politicalHierarchy] applied the Excel hierarchy:", JSON.stringify(r.preview?.summary), JSON.stringify(r.mapping));
-              break;
-            } catch (e) {
-              const retryable = ["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"].includes(e?.code) || /deadlock|lock wait/i.test(e?.message || "");
-              if (!retryable || attempt >= 5) throw e;
-              console.warn(`[politicalHierarchy] apply attempt ${attempt} hit a lock; retrying`);
-              // eslint-disable-next-line no-await-in-loop
-              await new Promise((res) => setTimeout(res, 1500 * attempt));
-            }
-          }
-        }
-      } finally { await query("SELECT RELEASE_LOCK('cg_political_hierarchy')"); }
+      if (!done.length) await applyBundled();
+      // Then (same once-per-process path) the State level above the Zones.
+      const st = await ensureStateLevel();
+      if (st?.error) throw new Error(st.error);
     } catch (e) {
       console.error("[politicalHierarchy] bundled hierarchy not applied:", e?.sqlMessage || e?.message || e);
       applyPromise = null; // try again on a later request
@@ -367,11 +379,155 @@ export function ensureBundledHierarchy() {
   return applyPromise;
 }
 
+async function applyBundled() {
+  const [lock] = await query("SELECT GET_LOCK('cg_political_hierarchy', 30) AS ok");
+  if (!Number(lock?.ok)) throw new Error("hierarchy lock busy");
+  try {
+    const again = await query("SELECT id FROM location_migrations WHERE name = ? LIMIT 1", [HIERARCHY_MIGRATION]);
+    if (!again.length) {
+      // The apply is one transaction; a deadlock / lock wait (e.g. with start-up index building on the same tables)
+      // rolls it back completely, so it is simply retried a few times.
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const r = await importHierarchy(BUNDLED_TREE, { apply: true, migration: HIERARCHY_MIGRATION });
+          console.log("[politicalHierarchy] applied the Excel hierarchy:", JSON.stringify(r.preview?.summary), JSON.stringify(r.mapping));
+          break;
+        } catch (e) {
+          const retryable = ["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"].includes(e?.code) || /deadlock|lock wait/i.test(e?.message || "");
+          if (!retryable || attempt >= 5) throw e;
+          console.warn(`[politicalHierarchy] apply attempt ${attempt} hit a lock; retrying`);
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise((res) => setTimeout(res, 1500 * attempt));
+        }
+      }
+    }
+  } finally { await query("SELECT RELEASE_LOCK('cg_political_hierarchy')"); }
+}
+
+
+// ---- State level (State → Zone) ----
+// The State row matching STATE_NAME (live first), else the first live State, else null.
+function pickState(rows) {
+  const live = (r) => !["removed", LEGACY].includes(r.status || "active");
+  const key = nameKey(STATE_NAME);
+  return rows.find((r) => nameKey(r.name) === key && live(r)) || rows.find((r) => live(r)) || rows.find((r) => nameKey(r.name) === key) || null;
+}
+// A query runner over a transaction connection (rows only), so helpers work inside / outside a transaction.
+const connExec = (conn) => async (sql, params = []) => (await conn.query(sql, params))[0];
+
+// The State's id — created ONCE when this database has none (idempotent by type 'state' + name; never a duplicate).
+async function ensureStateRow(exec = query) {
+  await ensureStateType();
+  const rows = await exec("SELECT id, name, COALESCE(status,'active') AS status FROM locations WHERE type = 'state' ORDER BY id FOR UPDATE");
+  const hit = pickState(rows);
+  if (hit) return Number(hit.id);
+  const res = await exec("INSERT INTO locations (type, name, name_hi, parent_id, status, sort_order) VALUES ('state', ?, ?, NULL, 'active', 1)", [STATE_NAME, STATE_NAME_HI]);
+  return Number(res.insertId);
+}
+
+// ONE-TIME (ledgered in location_migrations as STATE_MIGRATION): add the State and put every Zone that has no parent
+// (live and legacy — all of this data is Chhattisgarh's) under it. Validated before commit: no Zone may be left without
+// a parent and the State must be the only live one; otherwise the change is rolled back and reported. A Zone that
+// already has some other parent is NOT touched (it is listed by hierarchyIntegrity instead). Returns a summary.
+export async function ensureStateLevel({ userId = null } = {}) {
+  await hierarchyColumns();
+  await ensureMigrationTables();
+  const done = await query("SELECT id FROM location_migrations WHERE name = ? LIMIT 1", [STATE_MIGRATION]);
+  if (done.length) return { already: true };
+  const [lock] = await query("SELECT GET_LOCK('cg_state_level', 30) AS ok");
+  if (!Number(lock?.ok)) return { error: "state-level lock busy" };
+  try {
+    const again = await query("SELECT id FROM location_migrations WHERE name = ? LIMIT 1", [STATE_MIGRATION]);
+    if (again.length) return { already: true };
+    const conn = await getPool().getConnection();
+    try {
+      await conn.beginTransaction();
+      const exec = connExec(conn);
+      const stateId = await ensureStateRow(exec);
+      const [upd] = await conn.query("UPDATE locations SET parent_id = ? WHERE type = 'zone' AND parent_id IS NULL", [stateId]);
+      const integrity = await hierarchyIntegrity(exec);
+      const [[left]] = await conn.query("SELECT COUNT(*) AS n FROM locations WHERE type = 'zone' AND parent_id IS NULL");
+      const problems = [];
+      if (Number(left.n)) problems.push(`${left.n} Zone(s) still without a State`);
+      if (integrity.states_live !== 1) problems.push(`${integrity.states_live} live States (expected 1)`);
+      if (problems.length) {
+        await conn.rollback();
+        console.error("[politicalHierarchy] State level not applied:", problems.join("; "));
+        return { error: `State level not applied: ${problems.join("; ")}` };
+      }
+      const summary = { state_id: stateId, zones_linked: upd.affectedRows, integrity: { ok: integrity.ok, counts: integrity.counts, rows: integrity.rows.slice(0, 50) } };
+      await conn.execute("INSERT INTO location_migrations (name, applied_by, summary) VALUES (?, ?, ?)", [STATE_MIGRATION, userId, JSON.stringify(summary)]);
+      await conn.commit();
+      console.log("[politicalHierarchy] State level applied:", JSON.stringify({ state_id: stateId, zones_linked: upd.affectedRows, counts: integrity.counts }));
+      return summary;
+    } catch (e) { await conn.rollback(); throw e; } finally { conn.release(); }
+  } finally { await query("SELECT RELEASE_LOCK('cg_state_level')"); }
+}
+
+// HIERARCHY CHECK of the location master (read-only): every live Zone under a live State, District under a live Zone,
+// Assembly under a live District, Block under a live Assembly; nothing but a Zone under a State; no State with a parent;
+// no duplicate live names at one level (same parent; Zones / Assemblies / States state-wide).
+// issue: zone_no_state | district_no_zone | assembly_no_district | block_no_assembly | not_zone_under_state |
+//        state_has_parent | duplicate
+export const INTEGRITY_LABEL = {
+  zone_no_state: "Zone is not under a live State",
+  district_no_zone: "District is not under a live Zone",
+  assembly_no_district: "Assembly is not under a live District",
+  block_no_assembly: "Block is not under a live Assembly",
+  not_zone_under_state: "Only a Zone may sit directly under a State",
+  state_has_parent: "A State has no parent",
+  duplicate: "Duplicate name at the same level",
+};
+export async function hierarchyIntegrity(exec = query) {
+  const rows = await exec(
+    `SELECT l.id, l.type, l.name, l.parent_id, p.type AS parent_type, p.name AS parent_name,
+            COALESCE(p.status,'active') AS parent_status
+       FROM locations l LEFT JOIN locations p ON p.id = l.parent_id
+      WHERE l.type IN ('state','zone','district','assembly','ward') AND ${liveSql("l")}`);
+  const liveParent = (r) => r.parent_id != null && !["removed", LEGACY].includes(r.parent_status);
+  const need = { zone: ["state", "zone_no_state"], district: ["zone", "district_no_zone"], assembly: ["district", "assembly_no_district"], ward: ["assembly", "block_no_assembly"] };
+  const bad = [];
+  for (const r of rows) {
+    if (r.type === "state") { if (r.parent_id != null) bad.push({ ...r, issue: "state_has_parent" }); continue; }
+    const [pt, issue] = need[r.type];
+    if (!(liveParent(r) && r.parent_type === pt)) bad.push({ ...r, issue: r.parent_type === "state" ? "not_zone_under_state" : issue });
+  }
+  const seen = new Map();
+  for (const r of rows) {
+    const k = `${r.type}|${["state", "zone", "assembly"].includes(r.type) ? "" : r.parent_id}|${nameKey(r.name)}`;
+    if (seen.has(k)) bad.push({ ...r, issue: "duplicate", duplicate_of: seen.get(k) }); else seen.set(k, Number(r.id));
+  }
+  const counts = {};
+  for (const b of bad) counts[b.issue] = (counts[b.issue] || 0) + 1;
+  const live = (t) => rows.filter((r) => r.type === t).length;
+  return {
+    ok: bad.length === 0, states_live: live("state"),
+    live: { state: live("state"), zone: live("zone"), district: live("district"), assembly: live("assembly"), ward: live("ward") },
+    counts, rows: bad.map((b) => ({ id: b.id, type: b.type, name: b.name, parent_id: b.parent_id, parent_name: b.parent_name || null, parent_type: b.parent_type || null, issue: b.issue, duplicate_of: b.duplicate_of || null })),
+    labels: INTEGRITY_LABEL,
+  };
+}
+
+// The live States (normally exactly one).
+export async function liveStates() {
+  await ensureStateType();
+  return query(`SELECT id, type, name, name_hi, parent_id, sort_order, COALESCE(status,'active') AS status FROM locations WHERE type = 'state' AND ${liveSql()} ORDER BY (sort_order IS NULL), sort_order, name`);
+}
+
+// SQL condition (one ? = the State id): the Zone id `zoneExpr` is one of that State's Zones. For list filters that take
+// a state_id, e.g. `${stateZoneMatchSql(effectiveZoneSql("c"))}` with params [stateId].
+export const stateZoneMatchSql = (zoneExpr) => `${zoneExpr} IN (SELECT sz.id FROM locations sz WHERE sz.type = 'zone' AND sz.parent_id = ?)`;
+// SQL expression: the NAME of the State of the Zone id `zoneExpr` (NULL when that Zone has no State).
+export const zoneStateNameSql = (zoneExpr) =>
+  `(SELECT st.name FROM locations zs JOIN locations st ON st.id = zs.parent_id AND st.type = 'state' WHERE zs.id = ${zoneExpr})`;
+
 // REVIEW REPORT — stored references that could not be placed in the new hierarchy (nothing is changed by this).
 // reason: assembly_hidden | block_hidden | district_split | district_hidden | zone_only | lok_sabha_only
 export async function locationReview({ limit = 500 } = {}) {
   await ensureMigrationTables();
-  const [last] = await query("SELECT summary FROM location_migrations ORDER BY id DESC LIMIT 1");
+  // The last HIERARCHY import / re-map (the State-level step carries no District changes, so it is skipped here).
+  const [last] = await query("SELECT summary FROM location_migrations WHERE name <> ? ORDER BY id DESC LIMIT 1", [STATE_MIGRATION]);
   let changed = [];
   try { changed = (JSON.parse(last?.summary || "{}").changed_districts || []).map(Number).filter(Boolean); } catch { /* none */ }
   const out = { counts: {}, rows: [] };
@@ -406,6 +562,12 @@ export async function locationReview({ limit = 500 } = {}) {
   }
   out.total = Object.values(out.counts).reduce((s, c) => s + Object.values(c).reduce((a, b) => a + b, 0), 0);
   out.last_migration = last ? JSON.parse(last.summary || "{}") : null;
+  // The location master itself: every live level under a live parent of the level above (State → Zone → … → Block).
+  out.integrity = await hierarchyIntegrity();
+  const [stateMig] = await query("SELECT applied_at, summary FROM location_migrations WHERE name = ? ORDER BY id DESC LIMIT 1", [STATE_MIGRATION]);
+  let stateSummary = null;
+  try { stateSummary = stateMig ? JSON.parse(stateMig.summary || "{}") : null; } catch { /* none */ }
+  out.state_migration = stateMig ? { applied_at: stateMig.applied_at, ...stateSummary } : null;
   return out;
 }
 
@@ -414,7 +576,7 @@ export async function remapContacts({ apply = false, userId = null } = {}) {
   await ensureHierarchySchema();
   await ensureMigrationTables();
   if (!apply) { const r = await locationReview({ limit: 1 }); return { contacts: r.total }; }
-  const [last] = await query("SELECT summary FROM location_migrations ORDER BY id DESC LIMIT 1");
+  const [last] = await query("SELECT summary FROM location_migrations WHERE name <> ? ORDER BY id DESC LIMIT 1", [STATE_MIGRATION]);
   let changed = [];
   try { changed = (JSON.parse(last?.summary || "{}").changed_districts || []).map(Number).filter(Boolean); } catch { /* none */ }
   const conn = await getPool().getConnection();
@@ -433,9 +595,12 @@ export async function remapContacts({ apply = false, userId = null } = {}) {
 export async function checkLocationSave(data, current = null) {
   if (!data || typeof data !== "object") return null;
   const keys = ["zone_id", "district_id", "assembly_id", "ward_id"];
-  if (!keys.some((k) => k in data)) return null;
-  if (current && !locationChanged(data, current)) return null;
+  // A State sent along (forms that show the State select) is checked too; it is never stored on the record.
+  const hasState = data.state_id != null && data.state_id !== "";
+  if (!keys.some((k) => k in data) && !hasState) return null;
+  if (current && !locationChanged(data, current) && !hasState) return null;
   const next = {};
   for (const k of keys) next[k] = k in data ? data[k] : current?.[k] ?? null;
+  if (hasState) next.state_id = data.state_id;
   return validateLocationChain(next);
 }

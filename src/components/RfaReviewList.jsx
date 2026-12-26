@@ -20,7 +20,7 @@ const WF_ACTIONS = {
 const WF_STATE_LABEL = { review: "RfA Review List", announced: "Announced", pending: "Pending", deleted: "Deleted (Announcement Pending)" };
 const HIST_ACTION = { announced: "Announced", convert_contact: "Converted to Contact", pending: "Moved to Pending", convert_announcement: "Converted to Announcement",
   ann_page_announced: "Announced (Announcement Pending page)", ann_page_pending: "Pending (Announcement Pending page)", ann_page_delete: "Deleted (Announcement Pending page)", letter_final: "Announced by a Final letter" };
-const EMPTY_FILTERS = { start_date: "", end_date: "", zone_id: "", district_id: "", assembly_id: "", block_id: "", designation_id: "", q: "" };
+const EMPTY_FILTERS = { start_date: "", end_date: "", state_id: "", zone_id: "", district_id: "", assembly_id: "", block_id: "", designation_id: "", q: "" };
 const jsonOr = (r, empty) => (r.ok ? r.json() : empty);
 function fmt(v) {
   const d = v ? new Date(v) : null;
@@ -77,10 +77,11 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
 
   // Filter options — Master Data (live locations only) and the Contact Page's designation master (retired ones excluded).
   // Each child list is kept with the parent it was loaded for, so a changed / cleared parent never shows stale options.
-  const [opts, setOpts] = useState({ zones: [], designations: [] });
+  const [opts, setOpts] = useState({ states: [], zones: [], designations: [] });
   const [kids, setKids] = useState({ districts: { of: "", list: [] }, assemblies: { of: "", list: [] }, blocks: { of: "", list: [] } });
   useEffect(() => {
     if (compact) return;
+    fetch("/api/locations?type=state").then((r) => jsonOr(r, { locations: [] })).then((d) => setOpts((o) => ({ ...o, states: d.locations || [] }))).catch(() => {});
     fetch("/api/locations?type=zone").then((r) => jsonOr(r, { locations: [] })).then((d) => setOpts((o) => ({ ...o, zones: d.locations || [] }))).catch(() => {});
     fetch("/api/designations").then((r) => jsonOr(r, { designations: [] })).then((d) => setOpts((o) => ({ ...o, designations: d.designations || [] }))).catch(() => {});
   }, [compact]);
@@ -103,7 +104,9 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
   const assemblyOpts = kidList("assemblies", filters.district_id);
   const blockOpts = kidList("blocks", filters.assembly_id);
   // A Zone Caller sees only their own Zone(s) in the Zone filter.
-  const zoneOptions = data?.scope_zone_ids ? opts.zones.filter((z) => data.scope_zone_ids.map(Number).includes(Number(z.id))) : opts.zones;
+  // State → Zone: a picked State offers only its Zones.
+  const zoneOptions = (data?.scope_zone_ids ? opts.zones.filter((z) => data.scope_zone_ids.map(Number).includes(Number(z.id))) : opts.zones)
+    .filter((z) => !filters.state_id || String(z.parent_id) === String(filters.state_id));
 
   // "Incorrect" opens a reason box first (mandatory); "Correct" saves straight away.
   const [incFor, setIncFor] = useState(null); // review row awaiting a reason
@@ -218,6 +221,10 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
           <button type="button" onClick={() => setF({ start_date: "", end_date: "" })} disabled={!filters.start_date && !filters.end_date} data-testid="rfa-date-clear"
             className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-40">Clear</button>
           <span className="w-px h-8 bg-gray-200 mx-1" />
+          <select value={filters.state_id} onChange={(e) => setF({ state_id: e.target.value, zone_id: "", district_id: "", assembly_id: "", block_id: "" })} data-testid="rfa-f-state" className={sel} aria-label="State">
+            <option value="">All States</option>
+            {opts.states.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+          </select>
           <select value={filters.zone_id} onChange={(e) => setF({ zone_id: e.target.value, district_id: "", assembly_id: "", block_id: "" })} data-testid="rfa-f-zone" className={sel} aria-label="Zone">
             <option value="">All Zones</option>
             {zoneOptions.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
