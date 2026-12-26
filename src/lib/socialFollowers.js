@@ -2,6 +2,7 @@ import { query } from "@/lib/db";
 import { normalizeRole, ROLES } from "@/lib/permissions";
 import { ensureSocialPageSchema } from "@/lib/socialPageSchema";
 import { todayIST } from "@/lib/socialDates";
+import { districtZoneSql, districtLokSabhaSql, validateLocationChain, ensureHierarchySchema } from "@/lib/politicalHierarchy";
 
 // FOLLOWERS HISTORY. social_pages.followers is ONE current number the team keeps up to date by hand; it never carried history. Each time
 // it is set (page created, followers edited) - and, as a safety net, whenever a read finds the current number differs from the last
@@ -18,12 +19,70 @@ export async function recordFollowerSnapshot(pageId, followers, source = "update
   );
 }
 
-// The same Lok Sabha scope as the Pages list (zone / district / assembly admins see their own area's pages).
+// A page's AREA (optional): social_pages.zone_id / district_id, added here additively (nullable, never dropped). NULL zone and
+// district = a state-wide page. Lok Sabha is no longer a political location: the older social_pages.lok_sabha_id /
+// lok_sabha_name stay in the DB untouched (and keep UNIQUE(lok_sabha_id, platform, handle) happy - new rows carry NULL) but are
+// neither shown nor written; they are read ONLY as the scope fallback below for an older page that has no area set yet.
+let areaReady = false;
+export async function ensureSocialPageArea() {
+  if (areaReady) return;
+  await ensureSocialPageSchema();
+  await ensureHierarchySchema();   // locations.lok_sabha_parent_id (read by the legacy scope fallback)
+  for (const col of ["zone_id", "district_id"]) {
+    try {
+      const [r] = await query(
+        `SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'social_pages' AND COLUMN_NAME = ?`, [col]);
+      if (Number(r?.n || 0) === 0) await query(`ALTER TABLE social_pages ADD COLUMN ${col} INT NULL`);
+    } catch (e) { console.error(`[social] ensure social_pages.${col}:`, e?.message || e); }
+  }
+  areaReady = true;
+}
+
+// SELECT fragment: the page's Zone / District names (from Master Data) — `area_name` = District, else Zone, else null (state-wide).
+export const pageAreaSelect = (alias = "sp") =>
+  `(SELECT zn.name FROM locations zn WHERE zn.id = ${alias}.zone_id) AS zone_name,
+   (SELECT dn.name FROM locations dn WHERE dn.id = ${alias}.district_id) AS district_name,
+   COALESCE((SELECT dn2.name FROM locations dn2 WHERE dn2.id = ${alias}.district_id), (SELECT zn2.name FROM locations zn2 WHERE zn2.id = ${alias}.zone_id)) AS area_name`;
+
+// Validate an optional page area { zone_id, district_id } from a request body. A District alone takes its Zone from the hierarchy.
+// Returns { zone_id, district_id } (numbers or null) or { error }.
+export async function resolvePageArea(d) {
+  const id = (v) => (v === "" || v == null || v === "all" ? null : Number(v));
+  let zone_id = id(d.zone_id), district_id = id(d.district_id);
+  if ((zone_id != null && !(zone_id > 0)) || (district_id != null && !(district_id > 0))) return { error: "Invalid Zone / District." };
+  if (district_id != null && zone_id == null) {
+    const [r] = await query(`SELECT ${districtZoneSql("?")} AS z`, [district_id]);
+    zone_id = r?.z ? Number(r.z) : null;
+  }
+  const err = await validateLocationChain({ zone_id, district_id });
+  if (err) return { error: err };
+  return { zone_id, district_id };
+}
+
+// The page scope of zone / district / assembly admins (the Pages list, the Command Centre aggregates, the dashboard and the
+// followers report all use it). Pages are scoped by their Zone / District:
+//   zone_admin     → pages of their Zone (any district in it, or the zone as a whole)
+//   district_admin → pages of their District, and zone-wide pages of their District's Zone
+//   assembly_admin → the same, for the District that owns their Assembly
+// An OLDER page with no area yet falls back to its stored Lok Sabha: in scope when that Lok Sabha was the former Lok Sabha of a
+// district of the admin's Zone / of the admin's District (districtLokSabhaSql - the only way to read the legacy mapping).
+// State-wide pages (no area, no Lok Sabha) stay with the state-level roles, as before.
 export function socialPageScope(session, alias = "sp") {
   const role = normalizeRole(session.user.role), u = session.user;
-  if (role === ROLES.ZONE_ADMIN && u.scope_zone_id) return { where: `AND ${alias}.lok_sabha_id IN (SELECT id FROM locations WHERE type='lok_sabha' AND parent_id = ?)`, params: [u.scope_zone_id] };
-  if (role === ROLES.DISTRICT_ADMIN && u.home_district_id) return { where: `AND ${alias}.lok_sabha_id = (SELECT parent_id FROM locations WHERE id = ?)`, params: [u.home_district_id] };
-  if (role === ROLES.ASSEMBLY_ADMIN && u.scope_assembly_id) return { where: `AND ${alias}.lok_sabha_id = (SELECT ld.parent_id FROM locations ld WHERE ld.id = (SELECT parent_id FROM locations WHERE id = ?))`, params: [u.scope_assembly_id] };
+  const a = alias;
+  const noArea = `${a}.zone_id IS NULL AND ${a}.district_id IS NULL AND ${a}.lok_sabha_id IS NOT NULL`;
+  if (role === ROLES.ZONE_ADMIN && u.scope_zone_id) {
+    return {
+      where: `AND (${a}.zone_id = ? OR (${noArea} AND ${a}.lok_sabha_id IN (SELECT ${districtLokSabhaSql("fd.id")} FROM locations fd WHERE fd.type = 'district' AND ${districtZoneSql("fd.id")} = ?)))`,
+      params: [u.scope_zone_id, u.scope_zone_id],
+    };
+  }
+  const districtScope = (dExpr, v) => ({
+    where: `AND (${a}.district_id = ${dExpr} OR (${a}.district_id IS NULL AND ${a}.zone_id = ${districtZoneSql(dExpr)}) OR (${noArea} AND ${a}.lok_sabha_id = ${districtLokSabhaSql(dExpr)}))`,
+    params: [v, v, v],
+  });
+  if (role === ROLES.DISTRICT_ADMIN && u.home_district_id) return districtScope("?", u.home_district_id);
+  if (role === ROLES.ASSEMBLY_ADMIN && u.scope_assembly_id) return districtScope("(SELECT pa.parent_id FROM locations pa WHERE pa.id = ?)", u.scope_assembly_id);
   return { where: "", params: [] };
 }
 
@@ -31,12 +90,12 @@ export const PLATFORM_LABEL = { facebook: "Facebook", instagram: "Instagram", tw
 
 // Growth of every page in scope between two dates (both inclusive, start <= end, end <= today - validated by the caller).
 export async function followersGrowth(session, { start, end, platform = null, userId = null }) {
-  await ensureSocialPageSchema();
+  await ensureSocialPageArea();
   const sc = socialPageScope(session);
   const w = ["1 = 1"], params = [];
   if (platform) { w.push("sp.platform = ?"); params.push(platform); }
   const pages = await query(
-    `SELECT sp.id, sp.platform, sp.handle, sp.lok_sabha_name, sp.followers FROM social_pages sp WHERE ${w.join(" AND ")} ${sc.where} ORDER BY sp.platform, sp.handle, sp.id`,
+    `SELECT sp.id, sp.platform, sp.handle, ${pageAreaSelect("sp")}, sp.followers FROM social_pages sp WHERE ${w.join(" AND ")} ${sc.where} ORDER BY sp.platform, sp.handle, sp.id`,
     [...params, ...sc.params]
   );
   // Safety net: a page whose current number is not the last recorded one gets today's snapshot of the current number.
@@ -65,7 +124,7 @@ export async function followersGrowth(session, { start, end, platform = null, us
     const [first] = await query(`SELECT DATE_FORMAT(MIN(snapshot_date), '%Y-%m-%d') AS d FROM social_page_follower_snapshots WHERE page_id = ?`, [p.id]);
     const ok = !!(s && e);
     rows.push({
-      id: p.id, platform: p.platform, platform_label: PLATFORM_LABEL[p.platform] || p.platform, handle: p.handle, lok_sabha_name: p.lok_sabha_name || null,
+      id: p.id, platform: p.platform, platform_label: PLATFORM_LABEL[p.platform] || p.platform, handle: p.handle, area_name: p.area_name || null,
       start_followers: s ? s.followers : null, start_as_of: s ? s.as_of : null,
       end_followers: e ? e.followers : null, end_as_of: e ? e.as_of : null,
       growth: ok ? e.followers - s.followers : null,

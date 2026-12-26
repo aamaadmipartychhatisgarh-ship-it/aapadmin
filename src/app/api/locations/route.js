@@ -4,10 +4,10 @@ import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
-import { ensureLocationSortOrder, locationOrderSql, nextLokSabhaSortOrder } from "@/lib/locationOrder";
+import { ensureLocationSortOrder, locationOrderSql } from "@/lib/locationOrder";
 import { ensureAssemblyCategoryColumn } from "@/lib/assemblyCategory";
 import { ensureBlockColumns } from "@/lib/politicalLocation";
-import { ensureHierarchySchema, districtsOfZone, liveSql, duplicateLocation, PARENT_OF, TYPE_LABEL } from "@/lib/politicalHierarchy";
+import { ensureHierarchySchema, ensureBundledHierarchy, districtsOfZone, liveSql, duplicateLocation, PARENT_OF, TYPE_LABEL } from "@/lib/politicalHierarchy";
 
 export async function GET(req) {
   try {
@@ -22,22 +22,19 @@ export async function GET(req) {
     const { searchParams } = new URL(req.url);
     const type = searchParams.get("type");
     const parentId = searchParams.get("parent_id");
-    // Fetch all assemblies under a Lok Sabha (2 levels: lok_sabha → district → assembly).
-    const assembliesOfLokSabha = searchParams.get("assemblies_of_lok_sabha");
-
-    // Every assembly under a Zone (zone → lok_sabha → district → assembly).
     await ensureHierarchySchema();
-    // Every assembly under a Zone — zone → district → assembly (and the older zone → lok_sabha → district → assembly).
+    // First request after deploy switches Master Data to the Excel hierarchy (once; see lib/politicalHierarchy).
+    await ensureBundledHierarchy();
+    // Every assembly under a Zone — zone → district → assembly.
     const assembliesOfZone = searchParams.get("assemblies_of_zone");
     if (assembliesOfZone) {
       const rows = await query(
-        `SELECT a.id, a.type, a.name, a.parent_id
+        `SELECT a.id, a.type, a.name, a.parent_id, a.sort_order
            FROM locations a
            JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-           LEFT JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-          WHERE a.type = 'assembly' AND (d.parent_id = ? OR ls.parent_id = ?) AND ${liveSql("a")}
-          ORDER BY a.name ASC`,
-        [assembliesOfZone, assembliesOfZone]
+          WHERE a.type = 'assembly' AND d.parent_id = ? AND ${liveSql("a")}
+          ORDER BY ${locationOrderSql("a")}`,
+        [assembliesOfZone]
       );
       return Response.json({ locations: rows }, { status: 200 });
     }
@@ -46,20 +43,10 @@ export async function GET(req) {
     if (type === "district" && zoneOfDistricts) {
       return Response.json({ locations: await districtsOfZone(Number(zoneOfDistricts), { includeLegacy: !!searchParams.get("include_legacy") }) }, { status: 200 });
     }
+    // Lok Sabha is no longer a political location: it is never offered.
+    if (type === "lok_sabha" && !searchParams.get("include_legacy") && !searchParams.get("all")) return Response.json({ locations: [] }, { status: 200 });
 
-    if (assembliesOfLokSabha) {
-      const rows = await query(
-        `SELECT a.id, a.type, a.name, a.parent_id
-           FROM locations a
-           JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-          WHERE a.type = 'assembly' AND d.parent_id = ?
-          ORDER BY a.name ASC`,
-        [assembliesOfLokSabha]
-      );
-      return Response.json({ locations: rows }, { status: 200 });
-    }
-
-    let sql = `SELECT id, type, name, parent_id, sort_order, COALESCE(status,'active') AS status${hasCategory ? ", reservation_category" : ""} FROM locations WHERE 1=1`;
+    let sql = `SELECT id, type, name, parent_id, sort_order, region, COALESCE(status,'active') AS status${hasCategory ? ", reservation_category" : ""} FROM locations WHERE 1=1`;
     const params = [];
 
     if (type) {
@@ -111,6 +98,8 @@ export async function POST(req) {
       return Response.json({ message: "Type and name are required" }, { status: 400 });
     }
     await ensureHierarchySchema();
+    // Only the four political levels (and polling stations under a Block) can be added — Lok Sabha is not a location.
+    if (!["zone", "district", "assembly", "ward", "booth"].includes(type)) return Response.json({ message: "Only Zone, District, Assembly or Block can be added." }, { status: 400 });
     // Parent must be the level directly above: District → Zone, Assembly → District, Block → Assembly.
     const parentType = PARENT_OF[type];
     if (parentType) {
@@ -123,9 +112,11 @@ export async function POST(req) {
     if (dup) return Response.json({ message: `${TYPE_LABEL[type] || type} "${dup.name}" already exists${type === "assembly" ? "" : " here"}.`, existing_id: dup.id }, { status: 409 });
 
     await ensureLocationSortOrder();
-    // A new Lok Sabha joins the END of the master sequence (never re-sorted
-    // alphabetically). Other types leave sort_order NULL and keep name ordering.
-    const sortOrder = type === "lok_sabha" ? await nextLokSabhaSortOrder() : null;
+    // A new location joins the END of its sequence (Zones / Districts / Assemblies are numbered state-wide as in the
+    // Excel; Blocks within their Assembly).
+    const [{ n: sortOrder }] = type === "ward" || type === "booth"
+      ? await query("SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM locations WHERE type = ? AND parent_id <=> ?", [type, parent_id || null])
+      : await query("SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM locations WHERE type = ?", [type]);
     const res = await query(
       "INSERT INTO locations (type, name, parent_id, sort_order) VALUES (?, ?, ?, ?)",
       [type, name, parent_id || null, sortOrder]

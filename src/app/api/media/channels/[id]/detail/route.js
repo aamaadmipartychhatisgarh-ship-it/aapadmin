@@ -9,7 +9,7 @@ import { ensureSpokespersonNumberSchema } from "@/lib/spokespersonNumber";
 export const dynamic = "force-dynamic";
 
 // GET /api/media/channels/[id]/detail — one channel's full detail, loaded by
-// channel ID (never by name): the channel (name, tone, Lok Sabha) and every
+// channel ID (never by name): the channel (name, tone) and every
 // debate scheduled on it, each with its assigned spokespersons. Existing debate
 // records are only read here.
 export async function GET(_req, { params }) {
@@ -22,10 +22,7 @@ export async function GET(_req, { params }) {
     if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid channel id." }, { status: 400 });
 
     const [channel] = await query(
-      `SELECT nc.id, nc.name, nc.tone, nc.lok_sabha_id, ls.name AS lok_sabha_name
-         FROM news_channels nc
-         LEFT JOIN locations ls ON ls.id = nc.lok_sabha_id AND ls.type = 'lok_sabha'
-        WHERE nc.id = ?`,
+      `SELECT nc.id, nc.name, nc.tone FROM news_channels nc WHERE nc.id = ?`,
       [id]
     );
     if (!channel) return NextResponse.json({ message: "Channel not found." }, { status: 404 });
@@ -52,7 +49,8 @@ export async function GET(_req, { params }) {
       for (const d of debates) d.spokespersons = [];
     }
 
-    return NextResponse.json({ channel: { ...channel, lok_sabha_name: channel.lok_sabha_name || null }, debates });
+    // debates.lok_sabha_id (older rows) stays in the DB but is not sent: Lok Sabha is no longer a political location.
+    return NextResponse.json({ channel, debates: debates.map(({ lok_sabha_id: _ls, ...d }) => d) });
   } catch (err) {
     console.error("channel detail GET error:", err);
     return NextResponse.json({ message: "Failed to load the channel." }, { status: 500 });

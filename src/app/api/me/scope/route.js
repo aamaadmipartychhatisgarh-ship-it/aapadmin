@@ -41,7 +41,9 @@ export async function GET() {
         const z = parseIds(r.scope_zone_id);
         const names = await namesFor([...ls, ...d, ...z]);
         const nm = (ids) => ids.map((x) => names.get(x)).filter(Boolean);
-        assigned = { whole_state: role === ROLES.SUPER_ADMIN || role === ROLES.STATE_ADMIN, zones: nm(z), lok_sabhas: nm(ls), districts: nm(d) };
+        // Lok Sabha is no longer an assigned area; an older stored Lok Sabha territory is only reported read-only
+        // (legacy_lok_sabhas) so the profile can say an Admin should assign Districts instead.
+        assigned = { whole_state: role === ROLES.SUPER_ADMIN || role === ROLES.STATE_ADMIN, zones: nm(z), districts: nm(d), legacy_lok_sabhas: nm(ls) };
       }
     } catch (e) { console.error("me/scope assigned:", e?.message || e); }
 

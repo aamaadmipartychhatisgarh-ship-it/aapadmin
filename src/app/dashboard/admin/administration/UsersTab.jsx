@@ -5,7 +5,7 @@ import { ShieldAlert, Zap, Pencil, Trash2, Loader2, Search, X } from "lucide-rea
 import PersonDetailModal from "@/components/PersonDetailModal";
 import { isTopAdmin, ASSIGNABLE_ROLES as ALL_ASSIGNABLE_ROLES, roleLabel, normalizeRole } from "@/lib/permissions";
 
-// One or more Lok Sabhas / Districts for a user: a searchable checkbox list with the chosen ones as removable chips.
+// One or more Districts for a user: a searchable checkbox list with the chosen ones as removable chips.
 function AssignList({ label, options, value, onChange, testId, hint, dark = false }) {
   const [q, setQ] = useState("");
   const sel = new Set((value || []).map(String));
@@ -84,8 +84,6 @@ export default function UsersTab({ session }) {
   const [users, setUsers] = useState([]);
   const [zones, setZones] = useState([]);
   const [districts, setDistricts] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
-  const [lsIds, setLsIds] = useState([]);
   const [districtIds, setDistrictIds] = useState([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -116,7 +114,6 @@ export default function UsersTab({ session }) {
     // shown as "(old)" until an Admin picks one of the new Zones. They are never offered as a new choice.
     fetch("/api/locations?type=zone&include_legacy=1").then((r) => r.json()).then((d) => setZones(d.locations || []));
     fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
-    fetch("/api/locations?type=lok_sabha").then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
   }, []);
 
   const fetchUsers = async () => {
@@ -169,7 +166,7 @@ export default function UsersTab({ session }) {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ username, password, role, scope_zone_id: zoneId || null, lok_sabha_ids: lsIds, district_ids: districtIds, ...(role === "caller" ? { caller_type: callerType } : {}) }),
+        body: JSON.stringify({ username, password, role, scope_zone_id: zoneId || null, district_ids: districtIds, ...(role === "caller" ? { caller_type: callerType } : {}) }),
       });
 
       const data = await res.json();
@@ -181,7 +178,6 @@ export default function UsersTab({ session }) {
         setRole("caller");
         setZoneId("");
         setCallerType("permanent");
-        setLsIds([]);
         setDistrictIds([]);
         fetchUsers();
       } else {
@@ -247,9 +243,8 @@ export default function UsersTab({ session }) {
               <option value="">— No zone —</option>
               {zones.filter((z) => z.status !== "legacy").map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </select>
-            <AssignList label="Lok Sabha" options={lokSabhas} value={lsIds} onChange={setLsIds} testId="new-user-ls" />
             <AssignList label="District" options={districts} value={districtIds} onChange={setDistrictIds} testId="new-user-districts" hint="main" />
-            <p className="text-[11px] text-gray-400 -mt-1">Choose one or more Lok Sabhas and Districts. The user can only reach data of these areas (the first District is their main District). Super Admin / State Admin always see the whole state.</p>
+            <p className="text-[11px] text-gray-400 -mt-1">Choose one or more Districts. The user can only reach data of these areas (the first District is their main District). Super Admin / State Admin always see the whole state.</p>
             <button type="submit" disabled={loading} className="w-full h-12 bg-[#164FA3] hover:bg-blue-800 text-white font-semibold rounded-2xl transition-all shadow-md mt-2">
               {loading ? "Adding..." : "Add Account"}
             </button>
@@ -303,7 +298,6 @@ export default function UsersTab({ session }) {
                   <th className="pb-3 font-semibold">User</th>
                   <th className="pb-3 font-semibold">Role</th>
                   <th className="pb-3 font-semibold">Zone</th>
-                  <th className="pb-3 font-semibold">Lok Sabha</th>
                   <th className="pb-3 font-semibold">District</th>
                   <th className="pb-3 font-semibold">Joined</th>
                   {canManage && <th className="pb-3 font-semibold text-right">Actions</th>}
@@ -351,8 +345,14 @@ export default function UsersTab({ session }) {
                         <div className="text-[10px] text-amber-300 mt-1" data-testid={`user-old-zone-${u.id}`}>Old Zone — re-assign</div>
                       )}
                     </td>
-                    <td className="py-4 text-xs text-blue-50 max-w-[160px]" data-testid={`user-ls-${u.id}`}>{listText(u.lok_sabha_names)}</td>
-                    <td className="py-4 text-xs text-blue-50 max-w-[200px]" data-testid={`user-districts-${u.id}`}>{listText(u.district_names)}</td>
+                    <td className="py-4 text-xs text-blue-50 max-w-[200px]">
+                      <div data-testid={`user-districts-${u.id}`}>{listText(u.district_names)}</div>
+                      {u.legacy_lok_sabha_names?.length > 0 && (
+                        <div className="text-[10px] text-amber-300 mt-1" data-testid={`user-old-ls-${u.id}`} title={`Older Lok Sabha territory: ${u.legacy_lok_sabha_names.join(", ")}`}>
+                          Older Lok Sabha territory — assign Districts
+                        </div>
+                      )}
+                    </td>
                     <td className="py-4 text-blue-100 font-medium">
                       {new Date(u.created_at).toLocaleDateString(undefined, {
                         year: 'numeric',
@@ -392,7 +392,6 @@ export default function UsersTab({ session }) {
           user={editing}
           zones={zones}
           districts={districts}
-          lokSabhas={lokSabhas}
           onClose={() => setEditing(null)}
           onSaved={(msg) => { setEditing(null); setSuccess(msg); fetchUsers(); }}
         />
@@ -401,7 +400,7 @@ export default function UsersTab({ session }) {
         <PersonDetailModal
           type="user"
           data={{ username: viewingUser.username, role: viewingUser.role, is_active: viewingUser.is_active !== 0,
-            zone_name: viewingUser.zone_name || null, lok_sabha_names: viewingUser.lok_sabha_names || [], district_names: viewingUser.district_names || [] }}
+            zone_name: viewingUser.zone_name || null, district_names: viewingUser.district_names || [] }}
           onClose={() => setViewingUser(null)}
         />
       )}
@@ -409,13 +408,12 @@ export default function UsersTab({ session }) {
   );
 }
 
-function EditUserModal({ user, zones, districts, lokSabhas, onClose, onSaved }) {
+function EditUserModal({ user, zones, districts, onClose, onSaved }) {
   const [username, setUsername] = useState(user.username || "");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState(normalizeRole(user.role));
   const [zoneId, setZoneId] = useState(user.scope_zone_id || "");
   const [callerType, setCallerType] = useState(user.caller_type || "permanent");
-  const [lsIds, setLsIds] = useState(user.lok_sabha_ids || []);
   const [districtIds, setDistrictIds] = useState(user.district_ids || []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -423,9 +421,9 @@ function EditUserModal({ user, zones, districts, lokSabhas, onClose, onSaved }) 
   async function save() {
     setSaving(true); setError("");
     const patch = { username, role, scope_zone_id: zoneId || null, ...(role === "caller" ? { caller_type: callerType } : {}) };
-    // Lok Sabha / District lists are sent only when changed, so saving a name / role never changes anyone's area.
+    // The District list is sent only when changed, so saving a name / role never changes anyone's area.
+    // (Lok Sabha is no longer assignable; an older stored Lok Sabha territory is left as it is.)
     const same = (a, b) => (a || []).map(String).join(",") === (b || []).map(String).join(",");
-    if (!same(lsIds, user.lok_sabha_ids)) patch.lok_sabha_ids = lsIds;
     if (!same(districtIds, user.district_ids)) patch.district_ids = districtIds;
     if (password) patch.password = password; // only change password if a new one is typed
     const r = await fetch(`/api/users/${user.id}`, {
@@ -466,9 +464,15 @@ function EditUserModal({ user, zones, districts, lokSabhas, onClose, onSaved }) 
             {zones.filter((z) => z.status !== "legacy" || String(z.id) === String(user.scope_zone_id)).map((z) => <option key={z.id} value={z.id}>{z.name}{z.status === "legacy" ? " (old — pick a new Zone)" : ""}</option>)}
           </select>
         </div>
-        <AssignList label="Lok Sabha" options={lokSabhas} value={lsIds} onChange={setLsIds} testId="edit-user-ls" />
+        {user.legacy_lok_sabha_names?.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-2 text-xs" data-testid="edit-user-old-ls">
+            <div className="font-semibold">Older Lok Sabha territory — assign Districts</div>
+            <div className="mt-0.5">{user.legacy_lok_sabha_names.join(", ")}</div>
+            <div className="mt-0.5 text-amber-800">Lok Sabha is no longer a political location. This user still reaches the districts that were under it until you assign their Districts below.</div>
+          </div>
+        )}
         <AssignList label="District" options={districts} value={districtIds} onChange={setDistrictIds} testId="edit-user-districts" hint="main" />
-        <p className="text-[11px] text-gray-400">The user can only reach data of the chosen Lok Sabhas / Districts (applies within a minute). Zone stays as set above.</p>
+        <p className="text-[11px] text-gray-400">The user can only reach data of the chosen Districts (applies within a minute). Zone stays as set above.</p>
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
           <button onClick={save} disabled={saving || !username.trim()} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">

@@ -13,7 +13,7 @@ import {
 export const dynamic = "force-dynamic";
 
 // GET /api/leader-assessment/comparison/export?format=xlsx|pdf
-//   &zone_id=&lok_sabha_id=&district_id=&assembly_id=   (same filters as the list)
+//   &zone_id=&district_id=&assembly_id=                (same filters as the list; lok_sabha_id is ignored)
 //   &party=&category=                                    (Party / Assembly Category filters)
 //   &ids=12,34,56                                        (optional: selected assemblies)
 //   &disposition=inline                                  (PDF opened for Print instead of download)
@@ -32,7 +32,6 @@ export async function GET(req) {
 
     const filters = {
       zone_id: searchParams.get("zone_id"),
-      lok_sabha_id: searchParams.get("lok_sabha_id"),
       district_id: searchParams.get("district_id"),
       assembly_id: searchParams.get("assembly_id"),
       party: searchParams.get("party"),
@@ -86,7 +85,7 @@ export async function GET(req) {
 // the PDF header, resolving location ids to their master names.
 async function describeCriteria(filters, selectedCount) {
   const out = [];
-  const LEVELS = [["zone_id", "Zone"], ["lok_sabha_id", "Lok Sabha"], ["district_id", "District"], ["assembly_id", "Assembly"]];
+  const LEVELS = [["zone_id", "Zone"], ["district_id", "District"], ["assembly_id", "Assembly"]];
   for (const [key, label] of LEVELS) {
     const ids = String(filters[key] || "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
     if (!ids.length) continue;

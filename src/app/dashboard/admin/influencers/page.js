@@ -129,20 +129,21 @@ export default function InfluencersPage() {
   // Every user who holds the Influencers page (full scope) gets the complete Admin view — including the Manager column and
   // "Create Influencer Manager". Only an Influencer Manager limited to their own Vidhan Sabhas does not (the API checks it too).
   const canManageManagers = !!session && (isSuper || (has("influencers") && stats?.scope?.all === true));
-  // Assembly-wise table grouped Lok Sabha → District → Assembly (Lok Sabha by its master order, then name; District A–Z;
-  // assemblies by influencer count, highest first). Assemblies whose District has no Lok Sabha are kept, last.
+  // Assembly-wise table grouped Zone → District → Assembly (Zone and District by their Master Data sequence, then name;
+  // assemblies by influencer count, highest first). Assemblies whose District has no Zone are kept, last.
   const asmGroups = useMemo(() => {
     const m = new Map();
     for (const a of stats?.assemblies || []) {
-      const key = a.lok_sabha_id != null ? `ls:${a.lok_sabha_id}` : "none";
-      if (!m.has(key)) m.set(key, { key, name: a.lok_sabha_name || "Lok Sabha not set", sort: a.lok_sabha_sort, none: key === "none", items: [] });
+      const key = a.zone_id != null ? `z:${a.zone_id}` : "none";
+      if (!m.has(key)) m.set(key, { key, name: a.zone_name || "Zone not set", sort: a.zone_sort, none: key === "none", items: [] });
       m.get(key).items.push(a);
     }
     const cmp = (x, y) => String(x || "").localeCompare(String(y || ""));
     return [...m.values()].sort((x, y) => (x.none - y.none) || ((x.sort ?? 1e9) - (y.sort ?? 1e9)) || cmp(x.name, y.name)).map((g) => {
       const d = new Map();
       for (const a of g.items) { const k = a.district_name || "District not set"; if (!d.has(k)) d.set(k, []); d.get(k).push(a); }
-      const districts = [...d.entries()].sort((x, y) => cmp(x[0], y[0])).map(([name, items]) => ({
+      const dsort = (items) => Math.min(...items.map((a) => (a.district_sort ?? 1e9)));
+      const districts = [...d.entries()].sort((x, y) => (dsort(x[1]) - dsort(y[1])) || cmp(x[0], y[0])).map(([name, items]) => ({
         name, items: [...items].sort((x, y) => (y.total - x.total) || cmp(x.assembly_name, y.assembly_name)),
         total: items.reduce((t, a) => t + (Number(a.total) || 0), 0),
       }));
@@ -402,7 +403,7 @@ export default function InfluencersPage() {
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 ring-1 ring-amber-200" data-testid="asm-manager-pending">Pending: {stats.managers.pending}</span>
             </span>
           )}
-          <span className="ml-auto text-xs text-gray-400 hidden sm:inline">Grouped Lok Sabha → District · click an assembly to filter the list</span>
+          <span className="ml-auto text-xs text-gray-400 hidden sm:inline">Grouped Zone → District · click an assembly to filter the list</span>
           {/* Influencer-wise Count PDF — the cards + this table (download / print). */}
           <PdfPrintButton url="/api/influencers/pdf?type=counts" title="Influencer-wise Count" fileName="AAP_Influencer_Count.pdf" testId="influencer-count-pdf" className="ml-2 sm:ml-0" />
         </div>
@@ -425,9 +426,9 @@ export default function InfluencersPage() {
                 <tr><td colSpan={canManageManagers ? 6 : 5} className="px-4 py-8 text-center text-gray-400">No assemblies found.</td></tr>
               ) : asmGroups.map((g) => (
                 <Fragment key={g.key}>
-                <tr className="bg-[#164FA3]/[0.07]" data-testid="asm-ls-heading">
+                <tr className="bg-[#164FA3]/[0.07]" data-testid="asm-zone-heading">
                   <td colSpan={canManageManagers ? 6 : 5} className="px-4 py-2 text-sm font-bold text-[#164FA3]">
-                    {g.none ? g.name : `${g.name} Lok Sabha`}
+                    {g.none || /zone/i.test(g.name) ? g.name : `${g.name} Zone`}
                     <span className="font-normal text-xs text-gray-500"> · {g.count} assembl{g.count === 1 ? "y" : "ies"} · {g.total.toLocaleString("en-IN")} influencer{g.total === 1 ? "" : "s"}</span>
                   </td>
                 </tr>
@@ -795,7 +796,7 @@ function InfluencerForm({ meta, assemblies, record, onCancel, onSaved, onOpenExi
     return () => { alive = false; clearTimeout(t); };
   }, [f.joined_by_phone]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-resolved location chain (District / Lok Sabha / Zone) for the selected
+  // Auto-resolved location chain (District / Zone) for the selected
   // Assembly — fetched from the backend/master data, never hardcoded. Refetches
   // whenever the Assembly changes so stale values from a previous pick are
   // replaced. `null` = still loading; empty fields = "Not mapped".
@@ -1078,10 +1079,9 @@ function JoinedByPreview({ status, contact }) {
             <div className="text-xs text-gray-500 mt-0.5 inline-flex items-center gap-1"><Phone size={11} /> {contact.phone_number || "—"}</div>
           </div>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 mt-2 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1 mt-2 text-xs">
           <div><span className="text-gray-400">Assembly: </span><span className="text-gray-800">{contact.assembly_name || "—"}</span></div>
           <div><span className="text-gray-400">District: </span><span className="text-gray-800">{contact.district_name || "—"}</span></div>
-          <div><span className="text-gray-400">Lok Sabha: </span><span className="text-gray-800">{contact.lok_sabha_name || "—"}</span></div>
           <div><span className="text-gray-400">Zone: </span><span className="text-gray-800">{contact.zone_name || "—"}</span></div>
         </div>
         <p className="text-[11px] text-gray-400 mt-2">These details are read live from the linked Contact and are not duplicated onto the influencer.</p>
@@ -1152,7 +1152,6 @@ function ViewModal({ row, meta, onClose, onEdit }) {
           {/* Location (auto-resolved from Assembly) */}
           <div className="grid grid-cols-2 gap-x-4 gap-y-1">
             <ViewInline label="District" value={row.district_name} />
-            <ViewInline label="Lok Sabha" value={row.lok_sabha_name} />
             <ViewInline label="Zone" value={row.zone_name} />
           </div>
           <ViewBlock label="Address" value={row.address} />

@@ -18,7 +18,7 @@ export const WORKER_PERFORMANCE_COLUMNS = [
   { key: "mobile", screen: false, pdf: false, w: 0, label: "Mobile", value: (r) => r.mobile || "", pdfFlex: 1.15 },
   // The worker's Designation (from their Contact record).
   { key: "designation", w: 17, label: "Designation", value: (r) => r.designation || "", pdfFlex: 1.7 },
-  { key: "lok_sabha", w: 12, label: "Lok Sabha", value: (r) => r.lok_sabha_name || "", pdfFlex: 1.2 },
+  { key: "zone", w: 12, label: "Zone", value: (r) => r.zone_name || "", pdfFlex: 1.2 },
   { key: "district", w: 12, label: "District", value: (r) => r.district_name || "", pdfFlex: 1.2 },
   { key: "assembly", w: 13, label: "Assembly", value: (r) => r.assembly_name || "", pdfFlex: 1.3 },
   // Voter Registration was removed: the count is Workers only (no Voters / Total columns — Total would equal Workers).

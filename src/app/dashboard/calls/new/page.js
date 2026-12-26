@@ -7,6 +7,7 @@ import { PhoneCall, MapPin, Save, User, FileText } from "lucide-react";
 import { MEMBER_ONLY_STATUSES, isMemberName } from "@/lib/memberWorkflowShared";
 import { isAdmin, isSupervisorRole, isOversight } from "@/lib/permissions";
 import { useCallerPreview, isPreviewingCallerNow } from "@/lib/useCallerPreview";
+import PoliticalLocationFields from "@/components/PoliticalLocationFields";
 
 export default function LogCall() {
   const { data: session, status } = useSession();
@@ -26,9 +27,6 @@ export default function LogCall() {
   
   const [statuses, setStatuses] = useState([]);
   const [designations, setDesignations] = useState([]);
-  const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
-  const [districts, setDistricts] = useState([]);
 
   const initialForm = {
     person_name: "",
@@ -36,7 +34,6 @@ export default function LogCall() {
     address: "",
     designation_id: "",
     zone_id: "",
-    lok_sabha_id: "",
     district_id: "",
     assembly_id: "",
     ward_id: "",
@@ -54,7 +51,6 @@ export default function LogCall() {
 
   useEffect(() => {
     fetchStatuses();
-    fetchLocations("zone", null, setZones);
     fetch("/api/designations").then((r) => r.ok ? r.json() : { designations: [] }).then((d) => setDesignations(d.designations || []));
   }, []);
 
@@ -64,33 +60,6 @@ export default function LogCall() {
       const data = await res.json();
       setStatuses(data.statuses);
     }
-  };
-
-  const fetchLocations = async (type, parentId, setter) => {
-    let url = `/api/locations?type=${type}`;
-    if (parentId) url += `&parent_id=${parentId}`;
-    const res = await fetch(url);
-    if (res.ok) {
-      const data = await res.json();
-      setter(data.locations);
-    } else {
-      setter([]);
-    }
-  };
-
-  const handleZoneChange = (e) => {
-    const val = e.target.value;
-    setFormData({ ...formData, zone_id: val, lok_sabha_id: "", district_id: "" });
-    setLokSabhas([]);
-    setDistricts([]);
-    if (val) fetchLocations("lok_sabha", val, setLokSabhas);
-  };
-
-  const handleLokSabhaChange = (e) => {
-    const val = e.target.value;
-    setFormData({ ...formData, lok_sabha_id: val, district_id: "" });
-    setDistricts([]);
-    if (val) fetchLocations("district", val, setDistricts);
   };
 
   // Changing the call Status resets the Sentiment, so a sentiment chosen for one
@@ -128,8 +97,6 @@ export default function LogCall() {
       if (res.ok) {
         setMessage("Call logged successfully!");
         setFormData(initialForm);
-        setLokSabhas([]);
-        setDistricts([]);
       } else {
         const data = await res.json();
         setError(data.message || "Failed to log call");
@@ -198,30 +165,15 @@ export default function LogCall() {
             <MapPin size={18} />
             <h2 className="font-bold text-lg">Political Geography</h2>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">Zone</label>
-              <select name="zone_id" value={formData.zone_id} onChange={handleZoneChange} className="w-full bg-gray-50 border border-gray-200 text-gray-900 h-11 rounded-xl px-4 focus:ring-2 focus:ring-[#FCB712] outline-none transition-all">
-                <option value="">Select Zone</option>
-                {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">Lok Sabha</label>
-              <select name="lok_sabha_id" value={formData.lok_sabha_id} onChange={handleLokSabhaChange} disabled={!formData.zone_id} className="w-full bg-gray-50 border border-gray-200 text-gray-900 h-11 rounded-xl px-4 focus:ring-2 focus:ring-[#FCB712] outline-none transition-all disabled:opacity-50">
-                <option value="">Select Lok Sabha</option>
-                {lokSabhas.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">District</label>
-              <select name="district_id" value={formData.district_id} onChange={handleChange} disabled={!formData.lok_sabha_id} className="w-full bg-gray-50 border border-gray-200 text-gray-900 h-11 rounded-xl px-4 focus:ring-2 focus:ring-[#FCB712] outline-none transition-all disabled:opacity-50">
-                <option value="">Select District</option>
-                {districts.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </select>
-            </div>
-          </div>
-          <p className="text-xs text-gray-400 mt-4 font-medium">* Further hierarchical levels (Assembly, Block, etc.) can be configured by admins.</p>
+          {/* Zone → District → Assembly → Block (Master Data): each level lists only the children of the level above, and
+              changing a level clears every level below it. */}
+          <PoliticalLocationFields
+            value={formData}
+            onChange={(patch) => { const { lok_sabha_id: _ls, ...rest } = patch; setFormData((f) => ({ ...f, ...rest })); }}
+            cols={4}
+            selectClass="w-full bg-gray-50 border border-gray-200 text-gray-900 h-11 rounded-xl px-4 focus:ring-2 focus:ring-[#FCB712] outline-none transition-all disabled:opacity-50"
+            testIdPrefix="newcall"
+          />
         </div>
 
         {/* Call Outcome Card */}

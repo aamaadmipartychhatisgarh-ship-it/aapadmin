@@ -62,19 +62,15 @@ export async function PUT(req, { params }) {
     if ("caller_type" in data && (await ensureCallerTypeColumn())) {
       sets.push("caller_type = ?"); vals.push(normalizeCallerType(data.caller_type));
     }
-    const terr = "lok_sabha_ids" in data || "district_ids" in data;
+    // Lok Sabha is no longer assignable: a lok_sabha_ids value in the body is ignored (older stored values stay).
+    const terr = "district_ids" in data;
     if (sets.length === 0 && !terr) return NextResponse.json({ message: "No fields to update" }, { status: 400 });
     if (sets.length) {
       vals.push(id);
       await query(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, vals);
     }
-    // One or more Lok Sabhas / Districts — saved after the plain columns so the District list decides the user's District.
-    if (terr) {
-      await saveTerritory(Number(id), {
-        lok_sabha_ids: "lok_sabha_ids" in data ? data.lok_sabha_ids : undefined,
-        district_ids: "district_ids" in data ? data.district_ids : undefined,
-      });
-    }
+    // One or more Districts — saved after the plain columns so the District list decides the user's District.
+    if (terr) await saveTerritory(Number(id), { district_ids: data.district_ids });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("users PUT error:", err);

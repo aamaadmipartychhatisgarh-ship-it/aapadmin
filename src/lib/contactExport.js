@@ -53,7 +53,6 @@ export async function fetchContactExportRows(where, params, orderBy) {
             u.username AS assigned_caller_name,
             COALESCE(${DESIGNATION_NAMES_SQL}, NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
             ${zoneNameSql("c")} AS zone_name,
-            COALESCE(cls.name, lls.name) AS lok_sabha_name,
             la.name AS assembly_name,
             ld.name AS district_name,
             cl.total_calls, cl.last_call_date,
@@ -63,10 +62,7 @@ export async function fetchContactExportRows(where, params, orderBy) {
        LEFT JOIN workers w ON w.id = c.worker_id
        LEFT JOIN users u ON u.id = c.assigned_to_user_id
        LEFT JOIN locations ld ON ld.id = c.district_id
-       LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-       LEFT JOIN locations lz ON lz.id = lls.parent_id
        LEFT JOIN locations cz ON cz.id = c.zone_id
-       LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
        LEFT JOIN locations la ON la.id = c.assembly_id
        LEFT JOIN locations lw ON lw.id = c.ward_id
        LEFT JOIN designations dsg ON dsg.id = c.designation_id
@@ -137,10 +133,10 @@ const COLUMNS = [
   { key: "wing", header: "Wing", width: 22, get: (c) => wingCell(c) },
   // Every Designation–Wing pair the contact holds: "Vidhansabha Prabhari — Main Organisation; Lok Sabha Adhyaksh — Mahila Wing".
   { key: "designation_wing", header: "Designation with Wing", width: 40, get: (c) => designationWingCell(c) },
+  // Political location in the hierarchy order Zone → District → Assembly → Block (no Lok Sabha).
   { key: "zone", header: "Zone", width: 15, get: (c) => c.zone_name || "" },
-  { key: "lok_sabha", header: "Lok Sabha", width: 16, get: (c) => c.lok_sabha_name || "" },
-  { key: "assembly", header: "Assembly", width: 18, get: (c) => c.assembly_name || "" },
   { key: "district", header: "District", width: 16, get: (c) => c.district_name || "" },
+  { key: "assembly", header: "Assembly", width: 18, get: (c) => c.assembly_name || "" },
   { key: "block", header: "Block", width: 18, get: (c) => c.block_name || "" },
   { key: "address", header: "Address", width: 30, get: (c) => c.address || "" },
   { key: "village", header: "Village/City", width: 18, get: (c) => c.village || "" },
@@ -238,7 +234,6 @@ const PDF_COLUMNS = [
   { header: "Mobile", flex: 1.5, get: (c) => c.phone_number || "" },
   { header: "Designation with Wing", flex: 2.6, get: (c) => designationWingCell(c) },
   { header: "Zone", flex: 1.2, get: (c) => c.zone_name || "" },
-  { header: "Lok Sabha", flex: 1.4, get: (c) => c.lok_sabha_name || "" },
   { header: "District", flex: 1.4, get: (c) => c.district_name || "" },
   { header: "Assembly", flex: 1.4, get: (c) => c.assembly_name || "" },
   { header: "Address", flex: 2.2, get: (c) => c.address || "" },

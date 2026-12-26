@@ -4,7 +4,7 @@ import { logAudit } from "@/lib/audit";
 import { isTemporaryAssignment, endAssignments } from "@/lib/contactAssignments";
 
 // A contact's Zone exactly as the Contact Page shows it: its OWN Zone when set, else
-// the Zone of its district (district → Lok Sabha → Zone). Null when it has neither.
+// the Zone of its district. Null when it has neither.
 export async function contactEffectiveZoneId(contactId) {
   const [r] = await query(`SELECT ${effectiveZoneSql("c")} AS zone_id FROM contacts c WHERE c.id = ?`, [contactId]);
   return r?.zone_id ?? null;

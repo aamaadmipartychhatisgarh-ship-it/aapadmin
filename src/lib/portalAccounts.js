@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { setUserPages } from "@/lib/pageAccess";
 import { WORKER_DEFAULT_PAGES } from "@/lib/pages";
 import { logAudit } from "@/lib/audit";
+import { validateLocationChain } from "@/lib/politicalHierarchy";
 import { phoneKey, last10Sql } from "@/lib/phone";
 import { ensureWingSchema } from "@/lib/wingDesignations";
 import { syncContactDesignations, parseDesignationIds } from "@/lib/contactDesignations";
@@ -81,7 +82,7 @@ export async function listEligiblePeople() {
   const ph = PORTAL_LEVELS.map(() => "?").join(",");
   return query(
     `SELECT c.id AS contact_id, c.person_name, c.phone_number,
-            c.zone_id, c.lok_sabha_id, c.district_id, c.assembly_id,
+            c.zone_id, c.district_id, c.assembly_id,
             (SELECT GROUP_CONCAT(DISTINCT d2.name ORDER BY (d2.sort_order IS NULL), d2.sort_order, d2.name SEPARATOR ', ')
                FROM contact_designations cd2 JOIN designations d2 ON d2.id = cd2.designation_id
               WHERE cd2.contact_id = c.id AND d2.level IN (${ph}) AND ${notGenericMember("d2")}) AS designations,
@@ -92,7 +93,7 @@ export async function listEligiblePeople() {
       WHERE d.level IN (${ph}) AND ${notGenericMember("d")}
         AND NULLIF(TRIM(c.person_name), '') IS NOT NULL
         AND NULLIF(TRIM(c.phone_number), '') IS NOT NULL
-      GROUP BY c.id, c.person_name, c.phone_number, c.zone_id, c.lok_sabha_id, c.district_id, c.assembly_id
+      GROUP BY c.id, c.person_name, c.phone_number, c.zone_id, c.district_id, c.assembly_id
       ORDER BY c.person_name ASC
       LIMIT 2000`,
     [...PORTAL_LEVELS, ...PORTAL_LEVELS]
@@ -154,9 +155,11 @@ async function insertPortalUser(base, person, session) {
     while ((await query("SELECT id FROM users WHERE username = ? LIMIT 1", [username])).length) username = `${base}${n++}`;
     try {
       const res = await query(
-        `INSERT INTO users (username, password, role, home_district_id, scope_zone_id, scope_lok_sabha_id, scope_assembly_id, contact_id)
-         VALUES (?, ?, 'worker', ?, ?, ?, ?, ?)`,
-        [username, hash, person.district_id || null, person.zone_id || null, person.lok_sabha_id || null, person.assembly_id || null, person.contact_id]
+        // Person geography = Zone / District / Assembly (Lok Sabha is no longer a political location, so
+        // scope_lok_sabha_id is never written for a new account).
+        `INSERT INTO users (username, password, role, home_district_id, scope_zone_id, scope_assembly_id, contact_id)
+         VALUES (?, ?, 'worker', ?, ?, ?, ?)`,
+        [username, hash, person.district_id || null, person.zone_id || null, person.assembly_id || null, person.contact_id]
       );
       await setUserPages(res.insertId, PORTAL_PAGES, session?.user?.id || null);
       return { user_id: res.insertId, username };
@@ -232,17 +235,19 @@ export async function createPortalAccount(input, session) {
   const base = portalUserId(name, phoneRaw);
   if (!base) throw new PortalAccountError("Could not generate a User ID from this name and phone.");
 
+  // Person geography: Zone → District → Assembly (a lok_sabha_id in the input is ignored).
   const geo = {
     zone_id: Number(input?.zone_id) || null,
-    lok_sabha_id: Number(input?.lok_sabha_id) || null,
     district_id: Number(input?.district_id) || null,
     assembly_id: Number(input?.assembly_id) || null,
   };
+  const geoError = await validateLocationChain(geo);
+  if (geoError) throw new PortalAccountError(geoError);
 
   // 2. Existing contact for this mobile (exact string, or same last-10 digits)?
   const key = phoneKey(phoneRaw);
   const found = await query(
-    `SELECT id, person_name, zone_id, lok_sabha_id, district_id, assembly_id
+    `SELECT id, person_name, zone_id, district_id, assembly_id
        FROM contacts WHERE phone_number = ? OR ${last10Sql("phone_number")} = ? LIMIT 1`,
     [phoneRaw, key]
   );
@@ -304,7 +309,7 @@ export async function listWorkerAccounts() {
   await ensurePortalSchema();
   const rows = await query(
     `SELECT u.id, u.username, u.is_active, u.created_at, u.last_seen_at, u.contact_id,
-            u.home_district_id, u.scope_zone_id, u.scope_lok_sabha_id, u.scope_assembly_id,
+            u.home_district_id, u.scope_zone_id, u.scope_assembly_id,
             c.person_name, c.phone_number,
             (SELECT GROUP_CONCAT(DISTINCT d.name ORDER BY (d.sort_order IS NULL), d.sort_order, d.name SEPARATOR ', ')
                FROM contact_designations cd JOIN designations d ON d.id = cd.designation_id
@@ -343,7 +348,8 @@ export async function updateWorkerAccount(id, input, session) {
   const sets = [], vals = [];
   const nullable = (v) => (v === "" || v == null ? null : Number(v));
   if ("is_active" in input) { sets.push("is_active = ?"); vals.push(input.is_active ? 1 : 0); }
-  for (const [k, col] of [["district_id", "home_district_id"], ["zone_id", "scope_zone_id"], ["lok_sabha_id", "scope_lok_sabha_id"], ["assembly_id", "scope_assembly_id"]]) {
+  // Person geography Zone / District / Assembly; a lok_sabha_id in the input is ignored (the stored value stays).
+  for (const [k, col] of [["district_id", "home_district_id"], ["zone_id", "scope_zone_id"], ["assembly_id", "scope_assembly_id"]]) {
     if (k in input) { sets.push(`${col} = ?`); vals.push(nullable(input[k])); }
   }
   if (sets.length) await query(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, [...vals, id]);

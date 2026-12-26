@@ -48,7 +48,6 @@ function Body({ canDelete, readOnly = false }) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [zoneId, setZoneId] = useState("");
-  const [lokSabhaId, setLokSabhaId] = useState("");
   const [districtId, setDistrictId] = useState("");
   const [assemblyId, setAssemblyId] = useState("");
   const [caller, setCaller] = useState("");
@@ -77,7 +76,6 @@ function Body({ canDelete, readOnly = false }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assemblies, setAssemblies] = useState([]);
   const [callers, setCallers] = useState([]);
@@ -90,17 +88,25 @@ function Body({ canDelete, readOnly = false }) {
 
   useEffect(() => {
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
-    fetch("/api/locations?type=lok_sabha").then((r) => r.json()).then((d) => setLokSabhas(d.locations || []));
-    fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
-    fetch("/api/locations?type=assembly").then((r) => r.json()).then((d) => setAssemblies(d.locations || []));
     fetch("/api/users").then((r) => r.ok ? r.json() : { users: [] }).then((d) => setCallers((d.users || []).filter((u) => ["caller", "user", "agent"].includes(u.role)))).catch(() => {});
   }, []);
+  // Zone → District → Assembly: District lists only the chosen Zone's Districts, Assembly only the chosen District's Assemblies
+  // (every one when the level above is not chosen).
+  useEffect(() => {
+    let alive = true;
+    fetch(zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district").then((r) => r.json()).then((d) => { if (alive) setDistricts(d.locations || []); }).catch(() => {});
+    return () => { alive = false; };
+  }, [zoneId]);
+  useEffect(() => {
+    let alive = true;
+    fetch(districtId ? `/api/locations?type=assembly&parent_id=${districtId}` : "/api/locations?type=assembly").then((r) => r.json()).then((d) => { if (alive) setAssemblies(d.locations || []); }).catch(() => {});
+    return () => { alive = false; };
+  }, [districtId]);
 
   const qs = () => {
     const p = new URLSearchParams();
     if (search) p.set("search", search);
     if (zoneId) p.set("zone_id", zoneId);
-    if (lokSabhaId) p.set("lok_sabha_id", lokSabhaId);
     if (districtId) p.set("district_id", districtId);
     if (assemblyId) p.set("assembly_id", assemblyId);
     if (caller) p.set("caller", caller);
@@ -127,12 +133,12 @@ function Body({ canDelete, readOnly = false }) {
     setLoading(false);
   }
   // any filter change returns to page 1
-  useEffect(() => { setPg(1); }, [search, zoneId, lokSabhaId, districtId, assemblyId, caller, statusF, assignF, reasonF, sourceF, from, to]);
+  useEffect(() => { setPg(1); }, [search, zoneId, districtId, assemblyId, caller, statusF, assignF, reasonF, sourceF, from, to]);
   useEffect(() => {
     const t = setTimeout(load, search ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, zoneId, lokSabhaId, districtId, assemblyId, caller, statusF, assignF, reasonF, sourceF, from, to, pg]);
+  }, [search, zoneId, districtId, assemblyId, caller, statusF, assignF, reasonF, sourceF, from, to, pg]);
 
   // Restore Not-in-Service contacts to the Contact List (the same contact rows - nothing is inserted). Eligible rows carry a checkbox;
   // the dialog is built from a server-side dry run so it states exactly what will be restored.
@@ -247,9 +253,8 @@ function Body({ canDelete, readOnly = false }) {
       <div className="flex items-center gap-3 flex-wrap">
         <Search size={18} className="text-gray-400 ml-2" />
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or mobile" className="flex-1 min-w-[160px] outline-none text-sm py-2" />
-        <select value={zoneId} onChange={(e) => setZoneId(e.target.value)} className={sel}><option value="">All zones</option>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>
-        <select value={lokSabhaId} onChange={(e) => setLokSabhaId(e.target.value)} className={sel}><option value="">All Lok Sabhas</option>{lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
-        <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} className={sel}><option value="">All districts</option>{districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
+        <select value={zoneId} onChange={(e) => { setZoneId(e.target.value); setDistrictId(""); setAssemblyId(""); }} className={sel}><option value="">All zones</option>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>
+        <select value={districtId} onChange={(e) => { setDistrictId(e.target.value); setAssemblyId(""); }} className={sel}><option value="">All districts</option>{districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
         <select value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)} className={sel}><option value="">All assemblies</option>{assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
         <select value={caller} onChange={(e) => setCaller(e.target.value)} className={sel}><option value="">All callers</option>{callers.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}</select>
         <select value={statusF} onChange={(e) => setStatusF(e.target.value)} className={sel} aria-label="Status" data-testid="sm-status-filter"><option value="">All statuses</option>{statusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}{statusF && !statusOpts.some((o) => o.value === statusF) && <option value={statusF}>{statusF}</option>}</select>
@@ -271,7 +276,7 @@ function Body({ canDelete, readOnly = false }) {
             <table className="w-full text-sm whitespace-nowrap">
               <thead className="bg-gray-50 text-left">
                 <tr>
-                  {["", "Name", "Mobile", "Source", "Designation", "Zone", "Lok Sabha", "District", "Assembly", "Block/Ward", "Address", "Caller", "Marked By", "Marked Wrong", "Reason", "Notes", "Wrong # Attempts", "Status", "Actions"].map((h) => (
+                  {["", "Name", "Mobile", "Source", "Designation", "Zone", "District", "Assembly", "Block/Ward", "Address", "Caller", "Marked By", "Marked Wrong", "Reason", "Notes", "Wrong # Attempts", "Status", "Actions"].map((h) => (
                     <th key={h} className="px-3 py-3 font-semibold text-gray-600">{h}</th>
                   ))}
                 </tr>
@@ -291,7 +296,6 @@ function Body({ canDelete, readOnly = false }) {
                     <td className="px-3 py-3 text-xs" data-testid="wn-source"><span className="font-semibold text-gray-700">{c.source_label || "—"}</span></td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.designation_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.zone_name || "—"}</td>
-                    <td className="px-3 py-3 text-xs text-gray-600">{c.lok_sabha_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.district_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.assembly_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.ward_name || "—"}</td>

@@ -29,7 +29,6 @@ const COLS = [
   { key: "phone", label: "Mobile" },
   { key: "designation", label: "Designation" },
   { key: null, label: "Wings" },
-  { key: "lok_sabha", label: "Lok Sabha" },
   { key: "district", label: "District" },
   { key: "assembly", label: "Assembly" },
   { key: null, label: "Block" },
@@ -50,8 +49,7 @@ export default function ZoneContactsPage() {
   const [err, setErr] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  // Lok Sabha / District / Assembly / Status — checkbox dropdowns like the Admin Contact List (several can be ticked).
-  const [lokSabhaIds, setLokSabhaIds] = useState([]);
+  // District / Assembly / Status — checkbox dropdowns like the Admin Contact List (several can be ticked).
   const [districtIds, setDistrictIds] = useState([]);
   const [assemblyIds, setAssemblyIds] = useState([]);
   // Designation filter: the SAME list as the Contacts page — Level-wise then Rank-wise, each post once (its Wing copies /
@@ -67,7 +65,6 @@ export default function ZoneContactsPage() {
   const [sortDir, setSortDir] = useState("asc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assemblies, setAssemblies] = useState([]);
   const [designations, setDesignations] = useState([]);
@@ -103,13 +100,12 @@ export default function ZoneContactsPage() {
   }, [status, ready, allowed, router]);
 
   useEffect(() => { const t = setTimeout(() => setSearch(searchInput.trim()), 400); return () => clearTimeout(t); }, [searchInput]);
-  useEffect(() => { setPicked(new Set()); setPickedMine(new Set()); }, [search, lokSabhaIds, districtIds, assemblyIds, designationIds, statusFs, wingF]);
-  useEffect(() => { setPage(1); }, [search, lokSabhaIds, districtIds, assemblyIds, designationIds, statusFs, wingF, hasPhotoF, hasAddressF, hasBusF, pageSize, sortKey, sortDir]);
+  useEffect(() => { setPicked(new Set()); setPickedMine(new Set()); }, [search, districtIds, assemblyIds, designationIds, statusFs, wingF]);
+  useEffect(() => { setPage(1); }, [search, districtIds, assemblyIds, designationIds, statusFs, wingF, hasPhotoF, hasAddressF, hasBusF, pageSize, sortKey, sortDir]);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
     if (search) p.set("search", search);
-    if (lokSabhaIds.length) p.set("lok_sabha_id", lokSabhaIds.join(","));
     if (districtIds.length) p.set("district_id", districtIds.join(","));
     if (assemblyIds.length) p.set("assembly_ids", assemblyIds.join(","));
     if (designationQueryIds.length) p.set("designation_ids", designationQueryIds.join(","));
@@ -122,7 +118,7 @@ export default function ZoneContactsPage() {
     p.set("page", String(page));
     p.set("page_size", String(pageSize));
     return p.toString();
-  }, [search, lokSabhaIds, districtIds, assemblyIds, designationQueryIds, statusFs, wingF, hasPhotoF, hasAddressF, hasBusF, sortKey, sortDir, page, pageSize]);
+  }, [search, districtIds, assemblyIds, designationQueryIds, statusFs, wingF, hasPhotoF, hasAddressF, hasBusF, sortKey, sortDir, page, pageSize]);
 
   const load = useCallback(async () => {
     setLoading(true); setErr("");
@@ -157,25 +153,21 @@ export default function ZoneContactsPage() {
     fetch("/api/wings", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { wings: [] })).then((d) => setWingList(d.wings || [])).catch(() => {});
   }, [allowed]);
   useEffect(() => {
-    if (!zoneId) { setLokSabhas([]); setDistricts([]); return; }
+    if (!zoneId) { setDistricts([]); return; }
     Promise.all([
-      // include_legacy: a caller still on an older Zone keeps that Zone's Lok Sabha / District filters.
-      fetch(`/api/locations?parent_id=${zoneId}&include_legacy=1`).then((r) => (r.ok ? r.json() : { locations: [] })),
-      fetch("/api/locations?type=district&include_legacy=1").then((r) => (r.ok ? r.json() : { locations: [] })),
+      // Zone → District: only this Zone's Districts (include_legacy: a caller still on an older Zone keeps its Districts).
+      fetch(`/api/locations?type=district&zone_id=${zoneId}&include_legacy=1`).then((r) => (r.ok ? r.json() : { locations: [] })),
       fetch("/api/locations?type=assembly").then((r) => (r.ok ? r.json() : { locations: [] })),
-    ]).then(([under, all, asm]) => {
-      const ls = (under.locations || []).filter((l) => l.type === "lok_sabha");
-      const lsIds = new Set(ls.map((l) => l.id));
-      const ds = (all.locations || []).filter((d) => d.parent_id === zoneId || lsIds.has(d.parent_id));
+    ]).then(([dist, asm]) => {
+      const ds = (dist.locations || []).filter((d) => d.type === "district");
       const dIds = new Set(ds.map((d) => d.id));
-      setLokSabhas(ls);
       setDistricts(ds);
       setAssemblies((asm.locations || []).filter((a) => dIds.has(a.parent_id)));   // every Assembly of the Zone
     }).catch(() => {});
-    setLokSabhaIds([]); setDistrictIds([]); setAssemblyIds([]);
+    setDistrictIds([]); setAssemblyIds([]);
   }, [zoneId]);
-  // Each list narrows to what is ticked above it (Lok Sabha → its Districts → their Assemblies).
-  const districtOptions = lokSabhaIds.length ? districts.filter((d) => lokSabhaIds.includes(d.parent_id)) : districts;
+  // Each list narrows to what is ticked above it (the Zone's Districts → their Assemblies).
+  const districtOptions = districts;
   const assemblyOptions = (() => {
     const dIds = new Set((districtIds.length ? districtIds : districtOptions.map((d) => d.id)));
     return assemblies.filter((a) => dIds.has(a.parent_id));
@@ -320,8 +312,8 @@ export default function ZoneContactsPage() {
   }
   const selectedCount = new Set([...picked, ...pickedMine]).size;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const anyFilter = !!(search || lokSabhaIds.length || districtIds.length || assemblyIds.length || designationIds.length || statusFs.length || wingF.size || hasPhotoF || hasAddressF || hasBusF);
-  const clear = () => { setSearchInput(""); setSearch(""); setLokSabhaIds([]); setDistrictIds([]); setAssemblyIds([]); setDesignationIds([]); setStatusFs([]); setWingF(new Set()); setHasPhotoF(""); setHasAddressF(""); setHasBusF(""); };
+  const anyFilter = !!(search || districtIds.length || assemblyIds.length || designationIds.length || statusFs.length || wingF.size || hasPhotoF || hasAddressF || hasBusF);
+  const clear = () => { setSearchInput(""); setSearch(""); setDistrictIds([]); setAssemblyIds([]); setDesignationIds([]); setStatusFs([]); setWingF(new Set()); setHasPhotoF(""); setHasAddressF(""); setHasBusF(""); };
   const sortBy = (k) => { if (!k) return; if (sortKey === k) setSortDir(sortDir === "asc" ? "desc" : "asc"); else { setSortKey(k); setSortDir("asc"); } };
   const sel = "h-10 rounded-lg border border-gray-200 text-sm px-2 bg-white";
 
@@ -362,11 +354,7 @@ export default function ZoneContactsPage() {
             <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search name or mobile…" aria-label="Search"
               className="w-full h-10 pl-9 pr-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
           </label>
-          {/* Zone → District → Assembly. The Lok Sabha filter shows only for a Zone that still has Lok Sabhas (older data). */}
-          {lokSabhas.length > 0 && (<div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-lok-sabha">
-            <FilterMultiSelect label="Lok Sabhas" items={lokSabhas.map((l) => ({ id: l.id, name: l.name }))} selected={lokSabhaIds} searchable
-              onChange={(v) => { setLokSabhaIds(v); setDistrictIds([]); setAssemblyIds([]); }} />
-          </div>)}
+          {/* Zone (the caller's own) → District → Assembly. */}
           <div className="[&>button]:h-10 [&>button]:w-full [&>button]:justify-between" data-testid="zc-district">
             <FilterMultiSelect label="Districts" items={districtOptions.map((l) => ({ id: l.id, name: l.name }))} selected={districtIds} searchable
               onChange={(v) => { setDistrictIds(v); setAssemblyIds([]); }} />
@@ -501,7 +489,6 @@ export default function ZoneContactsPage() {
                   <td className="px-3 py-2.5 font-mono text-xs text-gray-700">{c.phone_number}</td>
                   <td className="px-3 py-2.5 text-gray-700">{c.designation_name || "—"}</td>
                   <td className="px-3 py-2.5 text-gray-600" data-testid="zc-wings">{c.wings ? String(c.wings).split(",").map((w) => wingLabelOf(w.trim())).join(", ") : "—"}</td>
-                  <td className="px-3 py-2.5 text-gray-600">{c.lok_sabha_name || "—"}</td>
                   <td className="px-3 py-2.5 text-gray-600">{c.district_name || "—"}</td>
                   <td className="px-3 py-2.5 text-gray-600">{c.assembly_name || "—"}</td>
                   <td className="px-3 py-2.5 text-gray-600">{c.ward_name || "—"}</td>

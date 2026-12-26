@@ -26,7 +26,10 @@ export default function Page() {
 
 const inp = "h-9 px-3 rounded-lg border border-gray-200 bg-white text-sm text-gray-900 outline-none focus:border-[#164FA3] focus:ring-1 focus:ring-[#164FA3]";
 const PRINT_PAYLOAD_KEY = "reports_print_payload";
-const emptyGeo = () => ({ zone_id: [], lok_sabha_id: [], district_id: [], assembly_id: [], ward_id: [], booth_id: [] });
+// Political hierarchy Zone → District → Assembly → Block (→ Booth). Lok Sabha is no longer a location filter.
+const emptyGeo = () => ({ zone_id: [], district_id: [], assembly_id: [], ward_id: [], booth_id: [] });
+// A saved / shared config from before may still carry lok_sabha_id: dropped on load.
+const loadGeo = (g) => { const rest = { ...(g || {}) }; delete rest.lok_sabha_id; return { ...emptyGeo(), ...rest }; };
 
 // Fetch a level's location options, narrowed to children of `parentIds` when
 // Parse a fetch Response as JSON only when it actually succeeded AND is JSON.
@@ -56,14 +59,18 @@ async function fetchLocations(type, parentIds) {
     const d = await fetch(`/api/locations?type=${type}`).then(jsonOrThrow).catch(() => ({}));
     return d.locations || [];
   }
+  // Districts follow their Zone directly (Zone → District): the Zone's districts come from ?type=district&zone_id=.
+  const url = (id) => (type === "district" ? `/api/locations?type=district&zone_id=${id}` : `/api/locations?parent_id=${id}`);
   const lists = await Promise.all(
-    parentIds.map((id) => fetch(`/api/locations?parent_id=${id}`).then(jsonOrThrow).then((d) => d.locations || []).catch(() => []))
+    parentIds.map((id) => fetch(url(id)).then(jsonOrThrow).then((d) => d.locations || []).catch(() => []))
   );
   const merged = new Map();
   for (const list of lists) for (const loc of list) if (loc.type === type) merged.set(loc.id, loc);
-  // Honor the stored master sequence (Lok Sabha); other types have no sort_order
-  // and fall back to name — so this keeps their alphabetical order unchanged.
-  return [...merged.values()].sort((a, b) => {
+  // Honor the stored Master Data sequence (sort_order, the Excel order); rows without one fall back to name. Rows
+  // that carry no sort_order field at all keep the server's (already sequenced) order.
+  const values = [...merged.values()];
+  if (values.every((v) => !("sort_order" in v))) return values;
+  return values.sort((a, b) => {
     const ao = a.sort_order, bo = b.sort_order;
     if (ao != null && bo != null && ao !== bo) return ao - bo;
     if (ao != null && bo == null) return -1;
@@ -95,7 +102,6 @@ function ReportsCenter() {
   const pageSize = 50;
 
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assemblies, setAssemblies] = useState([]);
   const [wards, setWards] = useState([]);
@@ -157,19 +163,12 @@ function ReportsCenter() {
   // ---- geo cascade (multi-select: narrows to children of selected parents,
   // drops any selection that's no longer a valid child when the parent changes) ----
   useEffect(() => {
-    fetchLocations("lok_sabha", geo.zone_id).then((list) => {
-      setLokSabhas(list);
-      setGeo((g) => ({ ...g, lok_sabha_id: g.lok_sabha_id.filter((id) => list.some((l) => String(l.id) === String(id))) }));
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geo.zone_id]);
-  useEffect(() => {
-    fetchLocations("district", geo.lok_sabha_id).then((list) => {
+    fetchLocations("district", geo.zone_id).then((list) => {
       setDistricts(list);
       setGeo((g) => ({ ...g, district_id: g.district_id.filter((id) => list.some((l) => String(l.id) === String(id))) }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geo.lok_sabha_id]);
+  }, [geo.zone_id]);
   useEffect(() => {
     fetchLocations("assembly", geo.district_id).then((list) => {
       setAssemblies(list);
@@ -322,7 +321,7 @@ function ReportsCenter() {
     const c = s.config || {};
     setView(c.view || "table"); setGroupBy(c.groupBy || ""); setTime(c.time || "all");
     setDateFrom(c.dateFrom || ""); setDateTo(c.dateTo || ""); setFilters(c.filters || {});
-    setGeo({ ...emptyGeo(), ...(c.geo || {}) }); setSearch(c.search || ""); setPage(1);
+    setGeo(loadGeo(c.geo)); setSearch(c.search || ""); setPage(1);
   };
   const deleteSaved = async (s) => {
     const r = await fetch(`/api/reports/saved-filters/${s.id}`, { method: "DELETE" });
@@ -344,7 +343,7 @@ function ReportsCenter() {
     if (!c) return;
     setView(c.view || "table"); setGroupBy(c.groupBy || ""); setTime(c.time || "all");
     setDateFrom(c.dateFrom || ""); setDateTo(c.dateTo || ""); setFilters(c.filters || {});
-    setGeo({ ...emptyGeo(), ...(c.geo || {}) }); setSearch(c.search || "");
+    setGeo(loadGeo(c.geo)); setSearch(c.search || "");
     setSort(c.sort || null); if (c.calendarMonth) setCalendarMonth(c.calendarMonth);
     setPage(1);
   }, []);
@@ -454,9 +453,6 @@ function ReportsCenter() {
             <>
               <Field label="Zone">
                 <FilterMultiSelect label="zones" items={zones.map((z) => ({ id: z.id, name: z.name }))} selected={geo.zone_id} onChange={(v) => { setGeo((g) => ({ ...g, zone_id: v })); setPage(1); }} />
-              </Field>
-              <Field label="Lok Sabha">
-                <FilterMultiSelect label="Lok Sabhas" items={lokSabhas.map((l) => ({ id: l.id, name: l.name }))} selected={geo.lok_sabha_id} onChange={(v) => { setGeo((g) => ({ ...g, lok_sabha_id: v })); setPage(1); }} />
               </Field>
               <Field label="District">
                 <FilterMultiSelect label="districts" items={districts.map((d) => ({ id: d.id, name: d.name }))} selected={geo.district_id} onChange={(v) => { setGeo((g) => ({ ...g, district_id: v })); setPage(1); }} />

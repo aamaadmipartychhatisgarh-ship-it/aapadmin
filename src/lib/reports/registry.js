@@ -1,4 +1,6 @@
 import { WORKER_TYPES } from "@/lib/workerTypes";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
+import { zoneNameSql } from "@/lib/assignmentRules";
 
 // A contact's designations as the Contact List shows them (its own rows, else the legacy single designation).
 const CONTACT_DESIGNATIONS_SQL = `COALESCE((SELECT GROUP_CONCAT(dd.name ORDER BY (dd.sort_order IS NULL), dd.sort_order, dd.name SEPARATOR ', ') FROM contact_designations cdn JOIN designations dd ON dd.id = cdn.designation_id WHERE cdn.contact_id = c.id), dg.name)`;
@@ -29,7 +31,7 @@ const CONTACT_DESIGNATIONS_SQL = `COALESCE((SELECT GROUP_CONCAT(dd.name ORDER BY
 //                modules window by created_at but sort by the event date).
 //   scopeCols    which geo columns the base table has, for role scoping
 //                (subset of ['zone_id','district_id','assembly_id']); omit = no geo scope
-//   geo          true if the base table carries zone/lok_sabha/district/assembly ids
+//   geo          true if the base table carries zone/district/assembly ids
 //                (enables the hierarchical location filter)
 //   access       (role) => boolean — who may run this report. Default: oversight.
 //   columns      [{ key, label, sql, type }]  — selectable/detail columns
@@ -89,7 +91,6 @@ export const MODULES = [
       LEFT JOIN users u ON u.id = c.user_id
       LEFT JOIN designations dg ON dg.id = c.designation_id
       LEFT JOIN locations zn ON zn.id = c.zone_id
-      LEFT JOIN locations ls ON ls.id = c.lok_sabha_id
       LEFT JOIN locations dist ON dist.id = c.district_id
       LEFT JOIN locations asm ON asm.id = c.assembly_id`,
     columns: [
@@ -101,8 +102,8 @@ export const MODULES = [
       { key: "sentiment", label: "Sentiment", sql: "c.sentiment", type: "string" },
       { key: "caller", label: "Caller", sql: "u.username", type: "string" },
       { key: "designation", label: "Designation", sql: "dg.name", sortSql: "COALESCE(dg.sort_order, 999999)", type: "string" },
-      { key: "zone", label: "Zone", sql: "zn.name", type: "string" },
-      { key: "lok_sabha", label: "Lok Sabha", sql: "ls.name", type: "string" },
+      // Own Zone, else the Zone of the call's District (Zone → District → Assembly → Block).
+      { key: "zone", label: "Zone", sql: `COALESCE(zn.name, (SELECT zx.name FROM locations zx WHERE zx.id = ${districtZoneSql("c.district_id")}))`, type: "string" },
       { key: "district", label: "District", sql: "dist.name", type: "string" },
       { key: "assembly", label: "Assembly", sql: "asm.name", type: "string" },
       { key: "duration_seconds", label: "Duration (s)", sql: "c.duration_seconds", type: "number" },
@@ -158,7 +159,6 @@ export const MODULES = [
       LEFT JOIN users u ON u.id = c.assigned_to_user_id
       LEFT JOIN designations dg ON dg.id = c.designation_id
       LEFT JOIN locations zn ON zn.id = c.zone_id
-      LEFT JOIN locations ls ON ls.id = c.lok_sabha_id
       LEFT JOIN locations dist ON dist.id = c.district_id
       LEFT JOIN locations asm ON asm.id = c.assembly_id
       LEFT JOIN locations wd ON wd.id = c.ward_id`,
@@ -169,8 +169,8 @@ export const MODULES = [
       // The contact's OWN designation set (contact_designations) - exactly what the Contact List shows and filters on.
       { key: "designation", label: "Designation", sql: CONTACT_DESIGNATIONS_SQL, sortSql: "COALESCE(dg.sort_order, 999999)", type: "string" },
       { key: "assigned_to", label: "Assigned Caller", sql: "u.username", type: "string" },
-      { key: "zone", label: "Zone", sql: "zn.name", type: "string" },
-      { key: "lok_sabha", label: "Lok Sabha", sql: "ls.name", type: "string" },
+      // The contact's effective Zone — the same one the Contact List shows and filters on.
+      { key: "zone", label: "Zone", sql: zoneNameSql("c"), type: "string" },
       { key: "district", label: "District", sql: "dist.name", type: "string" },
       { key: "assembly", label: "Assembly", sql: "asm.name", type: "string" },
       { key: "block", label: "Block", sql: "wd.name", type: "string" },

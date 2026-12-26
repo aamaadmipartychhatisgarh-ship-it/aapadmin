@@ -10,6 +10,7 @@ import { ensureRfaSchema, RFA_STATUSES, rfaAccess, rfaScope, alreadyEnteredMap }
 import { ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
 import { callerZoneAccess, contactInZone } from "@/lib/callerZoneScope";
 import { renderRfaPdfHindi } from "@/lib/rfaPdf";
+import { zoneNameSql } from "@/lib/assignmentRules";
 import { ensureQualificationColumns } from "@/lib/contactQualification";
 import { ensureVehicleColumn } from "@/lib/contactVehicle";
 import { DESIGNATION_NAMES_SQL, ensureContactDesignationsSchema } from "@/lib/contactDesignations";
@@ -42,19 +43,17 @@ export async function GET(req) {
     const rows = await query(
       // Everything about the Contact is read LIVE from the linked contacts row (never
       // copied onto the review), with the same geography derivation as the Contact
-      // List: district → Lok Sabha, the contact's own Lok Sabha winning. Remarks = the contact's saved Remarks / Notes (Add Contact).
+      // List (Zone = own Zone, else from its District / Assembly / Block). Remarks = the contact's saved Remarks / Notes (Add Contact).
       `SELECT r.*, c.person_name, c.phone_number, c.address, c.photo_url, c.permanent_caller_remark, c.age, c.occupation, c.private_remark, c.business_remark,
               c.qualification, c.education_level, c.vehicle, ${(await hasContactRemarksColumn()) ? "c.remarks" : "NULL"} AS contact_remarks,
               la.name AS assembly_name, ld.name AS district_name,
-              COALESCE(cls.name, lls.name) AS lok_sabha_name,
+              ${zoneNameSql("c")} AS zone_name,
               -- Same designation as the Contact List: the contact's own set, else its legacy single designation.
               COALESCE(${DESIGNATION_NAMES_SQL}, (SELECT d.name FROM designations d WHERE d.id = c.designation_id)) AS designation_name
          FROM contact_rfa_reviews r
          LEFT JOIN contacts c ON c.id = r.contact_id
          LEFT JOIN locations la ON la.id = c.assembly_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-         LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
          ${where}
         ORDER BY r.id DESC LIMIT 1000`,
       [...(RFA_STATUSES.includes(status) ? [status] : []), ...scope.params]
@@ -139,7 +138,7 @@ const EXPORT_COLS = [
   ["Name", 24, (r) => r.person_name || ""],
   ["Mobile Number", 15, (r) => r.phone_number || ""],
   ["Designation", 26, (r) => r.designation_name || ""],
-  ["Lok Sabha", 16, (r) => r.lok_sabha_name || ""],
+  ["Zone", 16, (r) => r.zone_name || ""],
   ["District", 16, (r) => r.district_name || ""],
   ["Assembly", 18, (r) => r.assembly_name || ""],
   ["Address", 30, (r) => r.address || ""],

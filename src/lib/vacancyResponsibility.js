@@ -5,6 +5,7 @@ import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
 import { ensureLocationSortOrder } from "@/lib/locationOrder";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
 import { vacancyDesignationList } from "@/lib/vacancyDesignationList";
+import { ensureHierarchySchema } from "@/lib/politicalHierarchy";
 
 // VACANCY RESPONSIBILITY — who must fill a vacant organizational designation.
 //
@@ -133,9 +134,12 @@ const RESP_LOC_EXPR = {
 // Load the full location index once: id → { id, name, type, parent_id }.
 export async function loadLocationIndex() {
   await ensureLocationSortOrder();
-  const rows = await query("SELECT id, name, type, parent_id, sort_order FROM locations");
+  await ensureHierarchySchema();
+  // Districts now sit directly under their Zone; the Lok Sabha a district belonged to (party Lok Sabha level only)
+  // is kept in lok_sabha_parent_id.
+  const rows = await query("SELECT id, name, type, parent_id, sort_order, lok_sabha_parent_id FROM locations");
   const map = new Map();
-  for (const r of rows) map.set(r.id, { id: r.id, name: r.name, type: r.type, parent_id: r.parent_id, sort_order: r.sort_order });
+  for (const r of rows) map.set(r.id, { id: r.id, name: r.name, type: r.type, parent_id: r.parent_id, sort_order: r.sort_order, ls_parent: r.lok_sabha_parent_id ?? null });
   return map;
 }
 
@@ -145,6 +149,7 @@ function ancestorOfType(index, locId, type) {
   let guard = 0;
   while (cur && guard++ < 12) {
     if (cur.type === type) return cur;
+    if (type === "lok_sabha" && cur.type === "district" && cur.ls_parent != null && index.get(cur.ls_parent)) return index.get(cur.ls_parent);
     cur = cur.parent_id != null ? index.get(cur.parent_id) : null;
   }
   return null;
@@ -194,6 +199,7 @@ export async function loadResponsibleHolders() {
   // The leadership posts are recognised from the FIXED vacancy list (its frozen names / levels — lib/vacancyDesignationList), so a
   // designation renamed or moved in Master Data later keeps its responsibility exactly as the Vacancies list shows it.
   await vacancyDesignationList();
+  await ensureHierarchySchema();
   const holders = new Map();
   for (const level of ["state", "lok_sabha", "district", "assembly"]) {
     // eslint-disable-next-line no-await-in-loop
@@ -208,7 +214,7 @@ export async function loadResponsibleHolders() {
          JOIN vacancy_designation_list vdl ON vdl.designation_id = cd.designation_id AND vdl.level = ?
          LEFT JOIN designations d ON d.id = cd.designation_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id
+         LEFT JOIN locations lls ON lls.id = COALESCE(ld.lok_sabha_parent_id, ld.parent_id) AND lls.type = 'lok_sabha'
         WHERE 1=1 ${live}
         ORDER BY c.person_name`,
       [level]

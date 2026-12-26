@@ -1,6 +1,7 @@
 import { query } from "@/lib/db";
 import { getInfluencerColumns } from "@/lib/influencerSchema";
 import { scopeSql, ensureInfluencerManagers } from "@/lib/influencerManagers";
+import { districtZoneSql, liveSql } from "@/lib/politicalHierarchy";
 
 // Live Influencer dashboard counts (overall + every master assembly), shared by the Influencer page (/api/influencers?stats=1)
 // and its "Influencer-wise Count" PDF, so both always show the same numbers. scope = getInfluencerScope(session).
@@ -38,7 +39,7 @@ export async function influencerStats(scope) {
   // Highest influencer count first; equal counts fall back to A–Z by name.
   const assemblies = await query(
   `SELECT a.id AS assembly_id, a.name AS assembly_name,
-          d.id AS district_id, d.name AS district_name, ls.id AS lok_sabha_id, ls.name AS lok_sabha_name, ls.sort_order AS lok_sabha_sort,
+          d.id AS district_id, d.name AS district_name, d.sort_order AS district_sort, z.id AS zone_id, z.name AS zone_name, z.sort_order AS zone_sort,
           MAX(ima.manager_id) AS manager_id,
           COUNT(i.id) AS total,
           COALESCE(SUM(i.status = 'Joined'), 0) AS joined,
@@ -49,11 +50,11 @@ export async function influencerStats(scope) {
           COALESCE(SUM(CASE WHEN i.id IS NULL THEN 0 WHEN ${iBJP} THEN 0 WHEN ${iINC} THEN 0 ELSE 1 END), 0) AS others
      FROM locations a
      LEFT JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-     LEFT JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
+     LEFT JOIN locations z ON z.id = ${districtZoneSql("d.id")} AND z.type = 'zone'
      LEFT JOIN influencer_manager_assemblies ima ON ima.assembly_id = a.id
      LEFT JOIN influencers i ON i.assembly_id = a.id
-    WHERE a.type = 'assembly' ${scopeSql(scope, "a.id").sql}
-    GROUP BY a.id, a.name, d.id, d.name, ls.id, ls.name, ls.sort_order
+    WHERE a.type = 'assembly' AND (${liveSql("a")} OR i.id IS NOT NULL) ${scopeSql(scope, "a.id").sql}
+    GROUP BY a.id, a.name, d.id, d.name, d.sort_order, z.id, z.name, z.sort_order
     ORDER BY total DESC, a.name ASC, a.id ASC`,
   scopeSql(scope, "a.id").params
   );

@@ -3,10 +3,11 @@ import { callsUnion } from "@/lib/allCalls";
 import { normalizeRole, ROLES } from "@/lib/permissions";
 import { contactsByDistrict } from "@/lib/workerCounts";
 import { requiredWorkersFor } from "@/lib/chhattisgarhAssemblies";
+import { districtZoneSql, liveSql } from "@/lib/politicalHierarchy";
 
 // Role-based district scope, shared by every worker-stat view so they always
 // apply IDENTICAL territory rules. Applied to a query that exposes `ld` (the
-// district row) and `lz` (its zone, via the district → lok_sabha → zone joins):
+// district row) and `lz` (its Zone — the district's parent Zone, lib/politicalHierarchy districtZoneSql):
 //   zone-admin     → districts in that zone
 //   district-admin → only their district
 //   assembly-admin → the district that owns their assembly
@@ -26,8 +27,10 @@ function districtScope(session) {
 //
 // For every in-scope district in Master Data (locations type='district') —
 // INCLUDING districts with zero workers — it returns:
-//   { id, district, zone, lok_sabha, requiredWorkers, actualWorkers,
+//   { id, district, zone, requiredWorkers, actualWorkers,
 //     attemptCalls, strengthPercentage }
+//  (Live Master Data districts; a legacy district of the replaced structure is listed only while contacts still
+//  point at it, so nobody's count is hidden.)
 //
 //  • actualWorkers  = live Contacts count keyed by district_id (each contact
 //                     counted exactly once; wrong-number rows excluded; no
@@ -54,10 +57,9 @@ export async function districtWorkerStats(session, { districtId } = {}) {
 
   const [districts, contactCounts, callRows] = await Promise.all([
     query(
-      `SELECT ld.id, ld.name AS district, lz.name AS zone, lls.name AS lok_sabha
+      `SELECT ld.id, ld.name AS district, lz.name AS zone, ${liveSql("ld")} AS is_live
          FROM locations ld
-         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-         LEFT JOIN locations lz  ON lz.id  = lls.parent_id AND lz.type = 'zone'
+         LEFT JOIN locations lz ON lz.id = ${districtZoneSql("ld.id")} AND lz.type = 'zone'
          ${where}
          ORDER BY ld.name ASC`,
       params
@@ -69,7 +71,7 @@ export async function districtWorkerStats(session, { districtId } = {}) {
   ]);
   const attemptByDistrict = new Map(callRows.map((r) => [r.district_id, Number(r.n) || 0]));
 
-  return districts.map((d) => {
+  return districts.filter((d) => Number(d.is_live) === 1 || (contactCounts.get(d.id) || 0) > 0).map((d) => {
     const actualWorkers = contactCounts.get(d.id) || 0;
     const requiredWorkers = requiredWorkersFor(d.district);
     const strengthPercentage = requiredWorkers > 0
@@ -79,7 +81,6 @@ export async function districtWorkerStats(session, { districtId } = {}) {
       id: d.id,
       district: d.district,
       zone: d.zone || null,
-      lok_sabha: d.lok_sabha || null,
       requiredWorkers,
       actualWorkers,
       attemptCalls: attemptByDistrict.get(d.id) || 0,

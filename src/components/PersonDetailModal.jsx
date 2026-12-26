@@ -174,7 +174,6 @@ function ContactView({ contact: c }) {
           : "—"}
       </MiniDetail>
       <MiniDetail icon={MapPin} label="Zone">{c?.zone_name || "—"}</MiniDetail>
-      <MiniDetail icon={MapPin} label="Lok Sabha">{c?.lok_sabha_name || "—"}</MiniDetail>
       <MiniDetail icon={MapPin} label="Assembly">{c?.assembly_name || "—"}</MiniDetail>
       <MiniDetail icon={MapPin} label="District">{c?.district_name || "—"}</MiniDetail>
       <MiniDetail icon={Home} label="Village / City">{c?.village || "—"}</MiniDetail>
@@ -216,7 +215,6 @@ const emptyForm = (c, canEditGeo) => ({
   is_completed: c?.is_completed ? 1 : 0,
   ...(canEditGeo ? {
     zone_id: c?.zone_id || "",
-    lok_sabha_id: c?.lok_sabha_id || "",
     district_id: c?.district_id || "",
     assembly_id: c?.assembly_id || "",
     ward_id: c?.ward_id || "",
@@ -229,9 +227,8 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
   const [error, setError] = useState("");
   // Highlights the mobile field when the server rejects a duplicate number.
   const [phoneDup, setPhoneDup] = useState(false);
-  // Geo cascade option lists (admin only): Zone → Lok Sabha → District → Assembly.
+  // Geo option lists (admin only): Zone → District → Assembly — used to resolve display names after a save.
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assemblies, setAssemblies] = useState([]);
   const [blocks, setBlocks] = useState([]);
@@ -257,22 +254,16 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
     if (!canEditGeo) return;
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
   }, [canEditGeo]);
-  // Lok Sabha follows Zone (all when none picked).
+  // District follows Zone (all when none picked).
   useEffect(() => {
     if (!canEditGeo) return;
-    const url = form.zone_id ? `/api/locations?parent_id=${form.zone_id}` : "/api/locations?type=lok_sabha";
-    fetch(url).then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
-  }, [canEditGeo, form.zone_id]);
-  // District follows Lok Sabha (all when none picked).
-  useEffect(() => {
-    if (!canEditGeo) return;
-    const url = form.lok_sabha_id ? `/api/locations?parent_id=${form.lok_sabha_id}` : "/api/locations?type=district";
+    const url = form.zone_id ? `/api/locations?type=district&zone_id=${form.zone_id}` : "/api/locations?type=district";
     fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district")));
-  }, [canEditGeo, form.lok_sabha_id]);
+  }, [canEditGeo, form.zone_id]);
   // Assembly follows District.
   useEffect(() => {
     if (!canEditGeo || !form.district_id) { setAssemblies([]); return; }
-    fetch(`/api/locations?parent_id=${form.district_id}`).then((r) => r.json()).then((d) => setAssemblies((d.locations || []).filter((l) => l.type === "assembly")));
+    fetch(`/api/locations?type=assembly&parent_id=${form.district_id}`).then((r) => r.json()).then((d) => setAssemblies((d.locations || []).filter((l) => l.type === "assembly")));
   }, [canEditGeo, form.district_id]);
   // Block (ward) follows Assembly.
   useEffect(() => {
@@ -310,12 +301,11 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
       ...(canEditStatus ? { is_completed: form.is_completed ? 1 : 0 } : {}),
       ...(canEditGeo ? {
         zone_id: form.zone_id || null,
-        lok_sabha_id: form.lok_sabha_id || null,
         district_id: form.district_id || null,
         assembly_id: form.assembly_id || null,
         ward_id: form.ward_id || null,
         // The locations this form was opened with: a blank only clears a field that had a value (server rule).
-        location_prev: { zone_id: contact.zone_id || "", lok_sabha_id: contact.lok_sabha_id || "", district_id: contact.district_id || "",
+        location_prev: { zone_id: contact.zone_id || "", district_id: contact.district_id || "",
                          assembly_id: contact.assembly_id || "", ward_id: contact.ward_id || "", booth_id: contact.booth_id || "" },
       } : {}),
     };
@@ -337,7 +327,6 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
         : (form.designation_ids || []).map((id) => designations.find((x) => String(x.id) === String(id))?.name).filter(Boolean).join(", ");
       const caller = users.find((x) => String(x.id) === String(form.assigned_to_user_id));
       const zone = zones.find((x) => String(x.id) === String(form.zone_id));
-      const ls = lokSabhas.find((x) => String(x.id) === String(form.lok_sabha_id));
       const dist = districts.find((x) => String(x.id) === String(form.district_id));
       const asm = assemblies.find((x) => String(x.id) === String(form.assembly_id));
       const merged = {
@@ -347,7 +336,6 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
         assigned_to_username: caller?.username || null,
         ...(canEditGeo ? {
           zone_name: zone?.name || (form.zone_id ? contact.zone_name : null),
-          lok_sabha_name: ls?.name || (form.lok_sabha_id ? contact.lok_sabha_name : null),
           district_name: dist?.name || (form.district_id ? contact.district_name : null),
           assembly_name: asm?.name || (form.assembly_id ? contact.assembly_name : null),
         } : {}),
@@ -396,15 +384,14 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
           </div>
         )}
         {/* Supervisor: geography is fixed to their territory (server-enforced —
-            a supervisor cannot re-scope a contact), so the same Zone / Lok Sabha
-            / District / Assembly / Block fields are shown here PRE-FILLED but
+            a supervisor cannot re-scope a contact), so the same Zone / District
+            / Assembly / Block fields are shown here PRE-FILLED but
             read-only, matching the Add Contact field set without granting an
             out-of-territory move. Admin (canEditGeo) gets the editable cascade
             above. */}
         {!canEditGeo && (
           <>
             <Field label="Zone"><select className={inp} value="_" disabled><option value="_">{contact?.zone_name || "—"}</option></select></Field>
-            <Field label="Lok Sabha"><select className={inp} value="_" disabled><option value="_">{contact?.lok_sabha_name || "—"}</option></select></Field>
             <Field label="District"><select className={inp} value="_" disabled><option value="_">{contact?.district_name || "—"}</option></select></Field>
             <Field label="Assembly"><select className={inp} value="_" disabled><option value="_">{contact?.assembly_name || "—"}</option></select></Field>
             <Field label="Block"><select className={inp} value="_" disabled><option value="_">{contact?.ward_name || "—"}</option></select></Field>
@@ -460,7 +447,6 @@ function UserBody({ u, onClose }) {
       <Hero name={u?.username || u?.name} photo={u?.photo_url} subtitle={subtitle} onClose={onClose} />
       <div className="p-5 space-y-3">
         {u?.zone_name && <MiniDetail icon={MapPin} label="Zone">{u.zone_name}</MiniDetail>}
-        {u?.lok_sabha_names?.length > 0 && <MiniDetail icon={MapPin} label="Lok Sabha">{u.lok_sabha_names.join(", ")}</MiniDetail>}
         {u?.district_names?.length > 0 ? <MiniDetail icon={MapPin} label="District">{u.district_names.join(", ")}</MiniDetail>
           : u?.home_district_name && <MiniDetail icon={MapPin} label="District">{u.home_district_name}</MiniDetail>}
         {"is_active" in (u || {}) && (

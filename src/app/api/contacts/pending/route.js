@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkLocationSave } from "@/lib/politicalHierarchy";
+import { zoneNameSql } from "@/lib/assignmentRules";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isCaller, isOversight } from "@/lib/permissions";
@@ -39,7 +40,7 @@ export async function POST(req) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
     }
     const data = await req.json().catch(() => ({}));
-    const { person_name, phone_number, address, designation_id, zone_id, lok_sabha_id, district_id, assembly_id, ward_id, booth_id, photo_url } = data;
+    const { person_name, phone_number, address, designation_id, zone_id, district_id, assembly_id, ward_id, booth_id, photo_url } = data;
     if (!person_name?.trim() || !phone_number?.trim()) {
       return NextResponse.json({ message: "Name and mobile number are required." }, { status: 400, headers: NO_STORE });
     }
@@ -73,7 +74,6 @@ export async function POST(req) {
       designation_id: primaryDesignation,
       // Geography falls back to the caller's OWN territory (session scope) when not supplied.
       zone_id: zone_id || session.user.scope_zone_id || null,
-      lok_sabha_id: lok_sabha_id || session.user.scope_lok_sabha_id || null,
       district_id: district_id || session.user.home_district_id || null,
       assembly_id: assembly_id || session.user.scope_assembly_id || null,
       ward_id: ward_id || null,
@@ -162,15 +162,11 @@ export async function GET(req) {
               (SELECT GROUP_CONCAT(dd.name ORDER BY dd.name SEPARATOR ', ')
                  FROM contact_designations cd JOIN designations dd ON dd.id = cd.designation_id
                 WHERE cd.contact_id = c.id) AS designation_names,
-              COALESCE(lz.name, dz.name) AS zone_name, COALESCE(lls.name, dls.name) AS lok_sabha_name,
+              ${zoneNameSql("c")} AS zone_name,
               ld.name AS district_name, la.name AS assembly_name, lw.name AS block_name
          FROM contacts c
          LEFT JOIN designations dsg ON dsg.id = c.designation_id
-         LEFT JOIN locations lz ON lz.id = c.zone_id
-         LEFT JOIN locations lls ON lls.id = c.lok_sabha_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations dls ON dls.id = ld.parent_id AND dls.type = 'lok_sabha'
-         LEFT JOIN locations dz ON dz.id = dls.parent_id
          LEFT JOIN locations la ON la.id = c.assembly_id
          LEFT JOIN locations lw ON lw.id = c.ward_id
         ${where}

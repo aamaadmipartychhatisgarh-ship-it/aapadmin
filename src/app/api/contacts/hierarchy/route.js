@@ -8,28 +8,33 @@ import { notWrongNumberClause, notNotInterestedClause, notPendingClause } from "
 import { ensureContactDesignationsSchema, DESIGNATION_NAMES_SQL } from "@/lib/contactDesignations";
 import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
 import { zoneNameSql, effectiveZoneSql } from "@/lib/assignmentRules";
+import { districtLokSabhaSql, liveSql } from "@/lib/politicalHierarchy";
+import { ensureLocationSortOrder, locationOrderSql } from "@/lib/locationOrder";
 
 export const dynamic = "force-dynamic";
 
 // PROMPT 6 — designation-wise people grouped by a chosen geographic level, from
 // the LIVE contacts + designation-master data (no hardcoding). Params:
 //   level        = state | zone | lok_sabha | district | assembly | block
+// `level` is the DESIGNATION (party organisation) level of designations.level. Lok Sabha stays here as a party level
+// (Lok Sabha President / Prabhari …) even though it is no longer a political location: its groups are the former Lok
+// Sabha areas (legacy location rows), and a contact's Lok Sabha is its stored one, else its District's former one.
 //   designation_id (optional) → only people who hold that designation
 // Returns groups: [{ name, count, people:[{ id, person_name, phone_number,
 // address, designations, photo_url }] }] plus totals.
 const LEVEL_EXPR = {
   state: "'State'",
   zone: zoneNameSql("c"),
-  lok_sabha: "COALESCE(cls.name, lls.name)",
+  lok_sabha: "lok_sabha", // party level only — grouped by LEVEL_ID_EXPR; names come from the location master
   district: "ld.name",
   assembly: "la.name",
   block: "lw.name",
 };
 // Each contact's location ID at a given level (contact's own column, or derived
-// up the district hierarchy for zone / lok sabha).
+// from its District for zone / the party Lok Sabha level).
 const LEVEL_ID_EXPR = {
   zone: effectiveZoneSql("c"),
-  lok_sabha: "COALESCE(c.lok_sabha_id, lls.id)",
+  lok_sabha: `COALESCE(c.lok_sabha_id, ${districtLokSabhaSql("c.district_id")})`,
   district: "c.district_id",
   assembly: "c.assembly_id",
   block: "c.ward_id",
@@ -93,7 +98,7 @@ export async function GET(req) {
       return NextResponse.json({ level: "state", state_name: "State", designations, total: totalPeople });
     }
 
-    // ---- ZONE / LOK SABHA / DISTRICT / ASSEMBLY / BLOCK ---------------------
+    // ---- ZONE / LOK SABHA (party level) / DISTRICT / ASSEMBLY / BLOCK -------
     // Per-location designation matrix (PROMPT 8+): list every location of the
     // level, and under each show every designation with the people (Name +
     // Photo ONLY) who hold it in that location — blank when unfilled.
@@ -117,8 +122,12 @@ export async function GET(req) {
     const allowedDes = new Set(designations.map((d) => d.id));
 
     // 2) All locations of this level from the master.
+    //    Political levels list only live Master Data rows (in the Master sequence); the party Lok Sabha level lists the
+    //    former Lok Sabha rows (all legacy now). A legacy location that still holds people is added back below.
+    await ensureLocationSortOrder();
     const masterLocs = await query(
-      `SELECT id, name FROM locations WHERE type = ? ORDER BY name LIMIT ${SHOW_ALL_EMPTY_MAX * 20}`,
+      `SELECT id, name FROM locations WHERE type = ?${level === "lok_sabha" ? "" : ` AND ${liveSql()}`}
+        ORDER BY ${locationOrderSql()} LIMIT ${SHOW_ALL_EMPTY_MAX * 20}`,
       [LOC_TYPE[level]]
     );
 
@@ -131,9 +140,6 @@ export async function GET(req) {
          FROM contacts c
          JOIN contact_designations cd ON cd.contact_id = c.id
          LEFT JOIN workers w ON w.id = c.worker_id
-         LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-         LEFT JOIN locations lz ON lz.id = lls.parent_id
         WHERE 1=1 ${notWrong}${desFilter} ${scope.where}
         ORDER BY c.person_name
         LIMIT ${MAX_PEOPLE}`,
@@ -160,6 +166,13 @@ export async function GET(req) {
     // that actually have people (keeps big levels usable).
     const showAllEmpty = masterLocs.length <= SHOW_ALL_EMPTY_MAX;
     let locs = showAllEmpty ? masterLocs : masterLocs.filter((l) => grouped.has(l.id));
+    // People still pointing at a location that is not in the list (e.g. a legacy District) are never hidden.
+    const listed = new Set(locs.map((l) => l.id));
+    const extraIds = [...grouped.keys()].filter((id) => id && !listed.has(id));
+    if (extraIds.length) {
+      const extra = await query(`SELECT id, name FROM locations WHERE id IN (${extraIds.map(() => "?").join(",")}) ORDER BY name`, extraIds);
+      locs = [...locs, ...extra];
+    }
     // Contacts with no location at this level → an "Unassigned" group at the end.
     if (grouped.has(0)) locs = [...locs, { id: 0, name: "Unassigned" }];
 

@@ -2,7 +2,7 @@ import { query } from "@/lib/db";
 import { TIME_PRESETS } from "./timeRanges";
 
 const GEO_LABELS = {
-  zone_id: "Zone", lok_sabha_id: "Lok Sabha", district_id: "District",
+  zone_id: "Zone", district_id: "District",
   assembly_id: "Assembly", ward_id: "Block", booth_id: "Booth",
 };
 

@@ -40,7 +40,8 @@ export function parseIds(csv) {
 
 // A CONTACT'S ZONE — ONE rule for the whole system (Admin Contact List Zone filter + Zone column, Zone Contacts, the
 // Workspace pool, self-assign, designation-wise routing): the contact's OWN Zone; else the Zone of its District; else of
-// its Assembly; else of its Lok Sabha (location tree: assembly → district → Lok Sabha → Zone). Read from the contact row at
+// its Assembly; else (older rows only) of its stored Lok Sabha; else of its Block (location tree: block → assembly → district
+// → Zone; older districts still under a Lok Sabha are walked through it). Read from the contact row at
 // query time, so an edit moves the contact to the new Zone at once. `alias` "" = the bare `contacts` table.
 export function effectiveZoneSql(alias = "c") {
   const a = alias || "contacts";
@@ -49,7 +50,7 @@ export function effectiveZoneSql(alias = "c") {
 }
 
 // The Zone a location sits in, found by walking UP its real parent chain (up to 4 levels: ward → assembly → district →
-// Lok Sabha → Zone). The tree is not always complete: a district can hang DIRECTLY under its Zone (seeded "orphan"
+// Zone, or one more for an older district still under a Lok Sabha). The tree is not always complete: a district can hang DIRECTLY under its Zone (seeded "orphan"
 // districts, or a Lok Sabha that was never created), and an assembly / ward then also skips a level. The old fixed-shape
 // rule (district → Lok Sabha → Zone only) returned NO Zone for those, so their contacts vanished from Zone Contacts and the
 // Contact List's Zone filter while the caller still held and called them (My Calls). `p` = unique alias prefix.
@@ -106,9 +107,13 @@ export function buildRuleMatch(rule, alias = "c") {
              OR d.parent_id IN (SELECT ls.id FROM locations ls WHERE ls.type = 'lok_sabha' AND ls.parent_id = ?)))`;
     params.push(rule.zone_id, rule.zone_id);
   }
+  // Lok Sabha is no longer a political location: new / edited rules never carry it. A rule that ALREADY stores one keeps
+  // its meaning (contacts of the districts that were under that Lok Sabha) instead of silently widening to the whole
+  // state: those districts are now under their Zone, with the former Lok Sabha kept in lok_sabha_parent_id (or, before
+  // the hierarchy import, still as their parent).
   if (rule.lok_sabha_id) {
-    where += ` AND ${c}district_id IN (SELECT id FROM locations WHERE type = 'district' AND parent_id = ?)`;
-    params.push(rule.lok_sabha_id);
+    where += ` AND ${c}district_id IN (SELECT id FROM locations WHERE type = 'district' AND (parent_id = ? OR lok_sabha_parent_id = ?))`;
+    params.push(rule.lok_sabha_id, rule.lok_sabha_id);
   }
   if (rule.district_id) { where += ` AND ${c}district_id = ?`; params.push(rule.district_id); }
   if (rule.assembly_id) { where += ` AND ${c}assembly_id = ?`; params.push(rule.assembly_id); }

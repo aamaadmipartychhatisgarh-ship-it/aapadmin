@@ -7,7 +7,7 @@ import { fetchComparisonDataset, comparisonSummary, fetchComparisonPartyTotals, 
 export const dynamic = "force-dynamic";
 
 // GET /api/leader-assessment/comparison
-//   ?zone_id=&lok_sabha_id=&district_id=&assembly_id=  (each a comma list; §9)
+//   ?zone_id=&district_id=&assembly_id=                (each a comma list; §9; lok_sabha_id is ignored)
 //   &party=                                            (Current MLA's saved party)
 //   &category=SC|GEN                                   (assembly reservation category)
 //   &page=&pageSize=                                    (server-side pagination; §13)
@@ -28,7 +28,6 @@ export async function GET(req) {
     const { searchParams } = new URL(req.url);
     const filters = {
       zone_id: searchParams.get("zone_id"),
-      lok_sabha_id: searchParams.get("lok_sabha_id"),
       district_id: searchParams.get("district_id"),
       assembly_id: searchParams.get("assembly_id"),
       party: searchParams.get("party"),

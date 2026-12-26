@@ -1,0 +1,1281 @@
+{
+ "source": "Chhattisgarh Zone, District, Assembly Constituency & Block Directory (Chhattisgarh_Map.xlsx; Barsur added under DANTEWADA per the directory)",
+ "version": "2026-12-26",
+ "zones": [
+  {
+   "no": 1,
+   "name": "SURAJPUR ZONE 1",
+   "region": "North",
+   "districts": [
+    {
+     "name": "KORIYA",
+     "assemblies": [
+      {
+       "name": "MANENDRAGARH",
+       "blocks": [
+        "Manendragarh City",
+        "Chirmiri-Badi Bazar",
+        "Chirmiri-Godripara",
+        "Khadgawan",
+        "Ledri"
+       ],
+       "no": 1
+      },
+      {
+       "name": "Bharatpur Sonhat",
+       "blocks": [
+        "Bharatpur",
+        "Kotadol",
+        "Kunwarpur",
+        "Kelhari",
+        "Nagpur"
+       ],
+       "no": 2
+      },
+      {
+       "name": "BAIKUNTHPUR",
+       "blocks": [
+        "Baikunthpur",
+        "Patna",
+        "Sonhat",
+        "Shivpur-Charcha",
+        "Surmi"
+       ],
+       "no": 3
+      }
+     ],
+     "no": 1
+    },
+    {
+     "name": "SURAJPUR",
+     "assemblies": [
+      {
+       "name": "BHATGAON",
+       "blocks": [
+        "Biharpur",
+        "Odagi",
+        "Bhaiyathan",
+        "Bhatgao",
+        "Latori"
+       ],
+       "no": 4
+      },
+      {
+       "name": "PRATAPPUR",
+       "blocks": [
+        "Jarahi",
+        "Pratappur",
+        "Chalgali",
+        "Wadrafnagar",
+        "Raghunath Nagar"
+       ],
+       "no": 5
+      },
+      {
+       "name": "PREMNAGAR",
+       "blocks": [
+        "GANESHPUR",
+        "SURAJPUR",
+        "VISHRAMPUR",
+        "RAMANUJNAGAR",
+        "PREMNAGAR"
+       ],
+       "no": 6
+      }
+     ],
+     "no": 2
+    }
+   ]
+  },
+  {
+   "no": 2,
+   "name": "SARGUJA ZONE 2",
+   "region": "North",
+   "districts": [
+    {
+     "name": "SARGUJA",
+     "assemblies": [
+      {
+       "name": "AMBIKAPUR",
+       "blocks": [
+        "Ambikapur",
+        "Dandgaon",
+        "Udaipur",
+        "Lakhanpur",
+        "Sapna"
+       ],
+       "no": 7
+      },
+      {
+       "name": "LUNDRA",
+       "blocks": [
+        "Lundra",
+        "Dhaurpur",
+        "Parsa",
+        "Darima",
+        "Kunni"
+       ],
+       "no": 8
+      },
+      {
+       "name": "SITAPUR",
+       "blocks": [
+        "Sitapur",
+        "Mainpaat",
+        "Batauli",
+        "Boda",
+        "Damali"
+       ],
+       "no": 9
+      }
+     ],
+     "no": 3
+    },
+    {
+     "name": "BALRAMPUR-RAMANUJGANJ",
+     "assemblies": [
+      {
+       "name": "RAMANUJGANJ",
+       "blocks": [
+        "Ramanujganj",
+        "Balrampur",
+        "Ramchandrapur",
+        "Chalgali",
+        "Sanawal"
+       ],
+       "no": 10
+      },
+      {
+       "name": "SAMRI",
+       "blocks": [
+        "RAJPUR",
+        "BARIYON",
+        "SAMRI",
+        "SHANKARGADH",
+        "KUSMI"
+       ],
+       "no": 11
+      },
+      {
+       "name": "JASPUR",
+       "blocks": [
+        "Manora",
+        "Bageecha",
+        "Kunkuri",
+        "Pathalgaon",
+        "Jashpur"
+       ],
+       "no": 12
+      }
+     ],
+     "no": 4
+    }
+   ]
+  },
+  {
+   "no": 3,
+   "name": "RAIGARH ZONE 3",
+   "region": "North",
+   "districts": [
+    {
+     "name": "KUNKURI",
+     "assemblies": [
+      {
+       "name": "PATTHALGAON",
+       "blocks": [
+        "Tamta",
+        "Kilkila",
+        "Pathalgaon",
+        "Bagbhar",
+        "Ludeg"
+       ],
+       "no": 13
+      },
+      {
+       "name": "KUNKURI",
+       "blocks": [
+        "Farsabahar",
+        "Kunkuri",
+        "Duldula",
+        "Narayanpur",
+        "Bhilwa"
+       ],
+       "no": 14
+      },
+      {
+       "name": "LELUNGA",
+       "blocks": [
+        "Lailunga City",
+        "Mukdega",
+        "Kesla",
+        "Laripani",
+        "Tamnar"
+       ],
+       "no": 15
+      }
+     ],
+     "no": 5
+    },
+    {
+     "name": "RAIGARH",
+     "assemblies": [
+      {
+       "name": "RAIGARH",
+       "blocks": [
+        "Raigarh",
+        "Pussore",
+        "Jamgaon",
+        "Jorapali",
+        "Khairpur"
+       ],
+       "no": 16
+      },
+      {
+       "name": "DHARAMJAI GARH",
+       "blocks": [
+        "Gharghoda",
+        "Dharamjaigarh",
+        "Kapu",
+        "Sisringa",
+        "Chhal"
+       ],
+       "no": 17
+      },
+      {
+       "name": "KHARSIA",
+       "blocks": [
+        "Kharsia City",
+        "Mehka Mandal",
+        "Supa Mandal",
+        "Chaple Mandal",
+        "Jobhi Mandal"
+       ],
+       "no": 18
+      }
+     ],
+     "no": 6
+    }
+   ]
+  },
+  {
+   "no": 4,
+   "name": "KORBA ZONE 4",
+   "region": "North",
+   "districts": [
+    {
+     "name": "KORBA",
+     "assemblies": [
+      {
+       "name": "KORBA",
+       "blocks": [
+        "Balco",
+        "Kushmunda",
+        "Manikpur",
+        "Mp nagar",
+        "Ntpc darri"
+       ],
+       "no": 19
+      },
+      {
+       "name": "KATGHORA",
+       "blocks": [
+        "Katghora",
+        "Banki",
+        "Dipka",
+        "Hardibazar",
+        "Chhuri"
+       ],
+       "no": 20
+      },
+      {
+       "name": "PALITANAKHAR",
+       "blocks": [
+        "Pasan",
+        "Jatga",
+        "Chotia",
+        "Pali",
+        "Sutarra"
+       ],
+       "no": 21
+      }
+     ],
+     "no": 7
+    },
+    {
+     "name": "KOTA",
+     "assemblies": [
+      {
+       "name": "KOTA",
+       "blocks": [
+        "Kota",
+        "Ratanpur",
+        "Belghena",
+        "Gorela Pendra",
+        "Kenda"
+       ],
+       "no": 22
+      },
+      {
+       "name": "MARWAHI",
+       "blocks": [
+        "Kotmi",
+        "Basti Bagra",
+        "Marwahi",
+        "Pendra",
+        "Gaurela"
+       ],
+       "no": 23
+      },
+      {
+       "name": "LORMI",
+       "blocks": [
+        "Lalpur",
+        "Dindauri",
+        "Lormi Shahar",
+        "Bodsara",
+        "Kodvagodan-Khudiya"
+       ],
+       "no": 24
+      }
+     ],
+     "no": 8
+    }
+   ]
+  },
+  {
+   "no": 5,
+   "name": "JANJGIR-CHAMPA ZONE 5",
+   "region": "North",
+   "districts": [
+    {
+     "name": "SAKTI",
+     "assemblies": [
+      {
+       "name": "JAIJAIPUR",
+       "blocks": [
+        "Jaijaipur",
+        "Thathari",
+        "Hasaud",
+        "Bamhinidih",
+        "Chhapora"
+       ],
+       "no": 25
+      },
+      {
+       "name": "SAKTI",
+       "blocks": [
+        "Baradwar",
+        "Sakti",
+        "Nagarda",
+        "Seoni",
+        "Saragaon"
+       ],
+       "no": 26
+      },
+      {
+       "name": "PAMGARH",
+       "blocks": [
+        "Chandipara",
+        "Mulmula",
+        "Salkhan",
+        "Tanod",
+        "Kera"
+       ],
+       "no": 27
+      }
+     ],
+     "no": 9
+    },
+    {
+     "name": "JANJGIR-CHAMPA",
+     "assemblies": [
+      {
+       "name": "AKALTARA",
+       "blocks": [
+        "Akaltara",
+        "Tilai",
+        "Kotmisonar",
+        "Pahariya",
+        "Baloda / Pantora"
+       ],
+       "no": 28
+      },
+      {
+       "name": "JANJGIR-CHAMPA",
+       "blocks": [
+        "Janjgir Shahar",
+        "Champa Shahar",
+        "Semra Bhadesar",
+        "Nawagarh",
+        "Madwa Sarkho"
+       ],
+       "no": 29
+      },
+      {
+       "name": "RAMPUR",
+       "blocks": [
+        "Kartala",
+        "Kudmura",
+        "Ajgar Bahar",
+        "Urga",
+        "Barpali"
+       ],
+       "no": 30
+      }
+     ],
+     "no": 10
+    }
+   ]
+  },
+  {
+   "no": 6,
+   "name": "BILASPUR ZONE 6",
+   "region": "Central",
+   "districts": [
+    {
+     "name": "BILASPUR",
+     "assemblies": [
+      {
+       "name": "BILASPUR",
+       "blocks": [
+        "Torba",
+        "Manglas",
+        "Shahar",
+        "Anay Nagar",
+        "Gol Bazaar"
+       ],
+       "no": 31
+      },
+      {
+       "name": "TAKHATPUR",
+       "blocks": [
+        "Takhatpur",
+        "Sakri",
+        "Ganiyari",
+        "Chatona",
+        "Bilpan"
+       ],
+       "no": 32
+      },
+      {
+       "name": "BELTARA",
+       "blocks": [
+        "Beltara",
+        "Rajkishore Nagar",
+        "Bemangoyi",
+        "Dagniya ( Khera)",
+        "Semra"
+       ],
+       "no": 33
+      }
+     ],
+     "no": 11
+    },
+    {
+     "name": "MUNGELI",
+     "assemblies": [
+      {
+       "name": "MASTURI",
+       "blocks": [
+        "Sipat",
+        "Pachpedi",
+        "Malhar",
+        "Deori Khurd",
+        "Khamariya"
+       ],
+       "no": 34
+      },
+      {
+       "name": "MUNGELI",
+       "blocks": [
+        "Kanteli",
+        "Pandrabhatta",
+        "Mungeli Shahar",
+        "Jarhagaon",
+        "Selganga"
+       ],
+       "no": 35
+      },
+      {
+       "name": "BILHA",
+       "blocks": [
+        "Bilha",
+        "Bodhri",
+        "Tipra",
+        "Patharia",
+        "Barthori"
+       ],
+       "no": 36
+      }
+     ],
+     "no": 12
+    }
+   ]
+  },
+  {
+   "no": 7,
+   "name": "MAHASAMUND ZONE 7",
+   "region": "Central",
+   "districts": [
+    {
+     "name": "MAHASAMUND",
+     "assemblies": [
+      {
+       "name": "MAHASAMUND",
+       "blocks": [
+        "jhalap",
+        "khatti block",
+        "tumgaon block",
+        "pateva block",
+        "sirpur block"
+       ],
+       "no": 37
+      },
+      {
+       "name": "SARAIPALI",
+       "blocks": [
+        "bade sajapali",
+        "Chuipali",
+        "Saraipali",
+        "Kedua",
+        "Baloda"
+       ],
+       "no": 38
+      },
+      {
+       "name": "BASNA",
+       "blocks": [
+        "basna",
+        "pithora",
+        "sankra",
+        "jagdishpur",
+        "pirda"
+       ],
+       "no": 39
+      }
+     ],
+     "no": 13
+    },
+    {
+     "name": "SARANGARH-BILHAIGARH",
+     "assemblies": [
+      {
+       "name": "BHILAIGARH",
+       "blocks": [
+        "Sarsiwa",
+        "Bhatgaon",
+        "Bilaigarh",
+        "Bayan",
+        "Tundra"
+       ],
+       "no": 40
+      },
+      {
+       "name": "SARANGARH",
+       "blocks": [
+        "Koshir",
+        "Sarangarh",
+        "Paramkela",
+        "Gureli",
+        "Kanak Bira/Kerar"
+       ],
+       "no": 41
+      },
+      {
+       "name": "CHANDRAPUR",
+       "blocks": [
+        "Adhbhar",
+        "Chandrapur",
+        "Dabhara",
+        "Kotmi",
+        "Malkharoda"
+       ],
+       "no": 42
+      }
+     ],
+     "no": 14
+    }
+   ]
+  },
+  {
+   "no": 8,
+   "name": "KABIRDHAM ZONE 8",
+   "region": "Central",
+   "districts": [
+    {
+     "name": "BEMETARA",
+     "assemblies": [
+      {
+       "name": "BEMETARA",
+       "blocks": [
+        "Bemetara City",
+        "Bemetara Rural–North",
+        "Bemetara Rural–South",
+        "Bemetara–Nawagarh",
+        "Bemetara–Saja Border"
+       ],
+       "no": 43
+      },
+      {
+       "name": "NAWAGARH",
+       "blocks": [
+        "Nawagarh",
+        "Nandghat",
+        "Sambalpur–Maro Area",
+        "Andhiyarkhor–Dadhi Area",
+        "Balmund Area"
+       ],
+       "no": 44
+      },
+      {
+       "name": "SAJA",
+       "blocks": [
+        "Hat Ranka",
+        "Parpodi",
+        "Saja",
+        "Dhamdha",
+        "Devkar"
+       ],
+       "no": 45
+      }
+     ],
+     "no": 15
+    },
+    {
+     "name": "KABIRDHAM",
+     "assemblies": [
+      {
+       "name": "PANDRIYA",
+       "blocks": [
+        "Pandariya",
+        "Kunda",
+        "Kai-Kukdur",
+        "Indori",
+        "Bazar Charbhatha"
+       ],
+       "no": 46
+      },
+      {
+       "name": "KABIRDHAM",
+       "blocks": [
+        "Bodla",
+        "Kawardha",
+        "Lohara",
+        "Pipariya",
+        "Rengakhar"
+       ],
+       "no": 47
+      },
+      {
+       "name": "KHERAGARH",
+       "blocks": [
+        "SALHEWARA",
+        "GANDAI",
+        "CHHUIKHADAN",
+        "KHAIRAGARH",
+        "JAALBANDHA"
+       ],
+       "no": 48
+      }
+     ],
+     "no": 16
+    }
+   ]
+  },
+  {
+   "no": 9,
+   "name": "BALODA BAZAR ZONE 9",
+   "region": "Central",
+   "districts": [
+    {
+     "name": "AARANG",
+     "assemblies": [
+      {
+       "name": "AARANG",
+       "blocks": [
+        "aarang",
+        "chandrakuri",
+        "bhensa",
+        "mandir hasod",
+        "bhansoj"
+       ],
+       "no": 49
+      },
+      {
+       "name": "ABHANPUR",
+       "blocks": [
+        "Nayapara",
+        "Abhanpur South",
+        "Chhatera / Hasda",
+        "Uparwara",
+        "Abhanpur North"
+       ],
+       "no": 50
+      },
+      {
+       "name": "DHARSIWA",
+       "blocks": [
+        "Kharora",
+        "Mandar",
+        "Saragaon",
+        "Silyari",
+        "Dharsiwa"
+       ],
+       "no": 51
+      }
+     ],
+     "no": 17
+    },
+    {
+     "name": "BALODA BAZAR",
+     "assemblies": [
+      {
+       "name": "BALODABAZAR",
+       "blocks": [
+        "Baloda Bazar",
+        "Arjuni",
+        "suhela",
+        "hathban",
+        "silda"
+       ],
+       "no": 52
+      },
+      {
+       "name": "BHATAPARA",
+       "blocks": [
+        "Bhatapara City",
+        "Bhatapara Rural",
+        "Nipaniya",
+        "Karhibazar",
+        "Simga City"
+       ],
+       "no": 53
+      },
+      {
+       "name": "KASDOL",
+       "blocks": [
+        "kasdol",
+        "Arjuni",
+        "lawan",
+        "lahod",
+        "palari"
+       ],
+       "no": 54
+      }
+     ],
+     "no": 18
+    }
+   ]
+  },
+  {
+   "no": 10,
+   "name": "RAIPUR ZONE 10",
+   "region": "Central",
+   "districts": [
+    {
+     "name": "BHILAI NAGAR",
+     "assemblies": [
+      {
+       "name": "VAISHALI NAGAR",
+       "blocks": [
+        "Power House",
+        "Supela",
+        "Nehru Nagar",
+        "Kurud",
+        "Housing Board"
+       ],
+       "no": 55
+      },
+      {
+       "name": "BHILAI NAGAR",
+       "blocks": [
+        "Chhawani",
+        "Khursipar Old",
+        "New Khursipar",
+        "Sector",
+        "Hudco"
+       ],
+       "no": 56
+      },
+      {
+       "name": "AHIRWARA",
+       "blocks": [
+        "Ahiwara",
+        "Kumhari",
+        "Jamul",
+        "Dhamdha",
+        "Bori"
+       ],
+       "no": 57
+      }
+     ],
+     "no": 19
+    },
+    {
+     "name": "RAIPUR",
+     "assemblies": [
+      {
+       "name": "RAIPUR NORTH",
+       "blocks": [
+        "shankar nagar",
+        "teli bandha",
+        "pandri",
+        "civil line",
+        "modehapara"
+       ],
+       "no": 58
+      },
+      {
+       "name": "RAIPUR SOUTH",
+       "blocks": [
+        "civil line",
+        "maha maya",
+        "changorbhatta",
+        "sadar bazar",
+        "pach pedi naka"
+       ],
+       "no": 59
+      },
+      {
+       "name": "RAIPUR WEST",
+       "blocks": [
+        "gudiyari",
+        "raipura",
+        "tatibadh",
+        "kota",
+        "samta colnay"
+       ],
+       "no": 60
+      },
+      {
+       "name": "RAIPUR RURAL",
+       "blocks": [
+        "Sejbahar",
+        "Saddu",
+        "Birgaon",
+        "Mana",
+        "Kabir Nagar"
+       ],
+       "no": 61
+      }
+     ],
+     "no": 20
+    }
+   ]
+  },
+  {
+   "no": 11,
+   "name": "RAJNANDGAON ZONE 11",
+   "region": "South",
+   "districts": [
+    {
+     "name": "RAJNANDGAON",
+     "assemblies": [
+      {
+       "name": "RAJNANDGAON",
+       "blocks": [
+        "Ghumka",
+        "Mangtala somni",
+        "Rajnandgaon City",
+        "Thekua Bhsrregaon",
+        "Tumdibod"
+       ],
+       "no": 62
+      },
+      {
+       "name": "DONGARGAON",
+       "blocks": [
+        "Dongargaon City",
+        "Dongargaon Rural–North",
+        "Dongargaon Rural–South",
+        "Dongargaon–Kaurinbhatha",
+        "Dongargaon–Mardapoti"
+       ],
+       "no": 63
+      },
+      {
+       "name": "DONGARGARH",
+       "blocks": [
+        "Dongargarh City Block",
+        "Dongargarh Rural–North Block",
+        "Dongargarh Rural–South Block",
+        "Baghnadi–Bortalav Block",
+        "Mohara–Sewnikala Block"
+       ],
+       "no": 64
+      }
+     ],
+     "no": 21
+    },
+    {
+     "name": "MOHLAMANPUR",
+     "assemblies": [
+      {
+       "name": "MOHLA MAANPUR",
+       "blocks": [
+        "Mohla",
+        "Manpur",
+        "Khadgaon",
+        "Aundhi",
+        "Ambagarh Chowki"
+       ],
+       "no": 65
+      },
+      {
+       "name": "KHUJJI",
+       "blocks": [
+        "Khujji City",
+        "Khujji Rural–North",
+        "Khujji Rural–South",
+        "Chhuriya–East",
+        "Chhuriya–West"
+       ],
+       "no": 66
+      },
+      {
+       "name": "DONDILOHARA",
+       "blocks": [
+        "Dalli Rajhara",
+        "Rengadadwari",
+        "Loharamang Chua",
+        "Dondi Gudum",
+        "Kanka Par"
+       ],
+       "no": 67
+      }
+     ],
+     "no": 22
+    }
+   ]
+  },
+  {
+   "no": 12,
+   "name": "DURG ZONE 12",
+   "region": "South",
+   "districts": [
+    {
+     "name": "BALOD",
+     "assemblies": [
+      {
+       "name": "GUNDERDEHI",
+       "blocks": [
+        "Gunderdehi",
+        "Sikosa",
+        "Arjunda",
+        "Oteband",
+        "Dewari"
+       ],
+       "no": 68
+      },
+      {
+       "name": "SANJARI BALOD",
+       "blocks": [
+        "Gurur",
+        "Jannachpur",
+        "Sanaud",
+        "Karhibadar",
+        "Jhulmala - Ladabod"
+       ],
+       "no": 69
+      },
+      {
+       "name": "DHAMATRI",
+       "blocks": [
+        "dhamtari",
+        "chatti",
+        "dhamtari sahar",
+        "duban",
+        "Kurra"
+       ],
+       "no": 70
+      }
+     ],
+     "no": 23
+    },
+    {
+     "name": "DURG",
+     "assemblies": [
+      {
+       "name": "DURG CITY",
+       "blocks": [
+        "Durg North",
+        "Durg West",
+        "Durg East",
+        "Durg South",
+        "Durg Center"
+       ],
+       "no": 71
+      },
+      {
+       "name": "DURG RURAL",
+       "blocks": [
+        "Nagpura",
+        "Machandur",
+        "Anda",
+        "Anjora",
+        "Risali"
+       ],
+       "no": 72
+      },
+      {
+       "name": "PATAN",
+       "blocks": [
+        "Patan North",
+        "Patan south",
+        "Patan madhy",
+        "Patan west",
+        "Patan Middle"
+       ],
+       "no": 73
+      }
+     ],
+     "no": 24
+    }
+   ]
+  },
+  {
+   "no": 13,
+   "name": "GARIYABAND ZONE 13",
+   "region": "South",
+   "districts": [
+    {
+     "name": "BINDRANAVAGARH",
+     "assemblies": [
+      {
+       "name": "BINDRANAVAGARH",
+       "blocks": [
+        "mainpur",
+        "deobhog",
+        "jakharpara",
+        "amalipadar",
+        "rasela"
+       ],
+       "no": 74
+      },
+      {
+       "name": "SIHAWA",
+       "blocks": [
+        "Magarlod",
+        "Belar",
+        "Nagri Sankara",
+        "Borai",
+        "Pukrel"
+       ],
+       "no": 75
+      }
+     ],
+     "no": 25
+    },
+    {
+     "name": "GARIYABAND",
+     "assemblies": [
+      {
+       "name": "RAJIM",
+       "blocks": [
+        "chhura",
+        "Fingeshwar",
+        "gariyaband",
+        "Rajim",
+        "Panduka"
+       ],
+       "no": 76
+      },
+      {
+       "name": "KURUD",
+       "blocks": [
+        "kareli badi block",
+        "nari block",
+        "kurud block",
+        "Bhakhara Block",
+        "Sirri Block"
+       ],
+       "no": 77
+      },
+      {
+       "name": "KHALLARI",
+       "blocks": [
+        "bhurkoni",
+        "komakhan",
+        "khallari",
+        "bokramuda",
+        "bag bahara"
+       ],
+       "no": 78
+      }
+     ],
+     "no": 26
+    }
+   ]
+  },
+  {
+   "no": 14,
+   "name": "KANKER ZONE 14",
+   "region": "South",
+   "districts": [
+    {
+     "name": "KANKER",
+     "assemblies": [
+      {
+       "name": "ANTAGARH",
+       "blocks": [
+        "Antagarh",
+        "Koilibeda",
+        "Ambega",
+        "Pakhanjur",
+        "Bande"
+       ],
+       "no": 79
+      },
+      {
+       "name": "BHANUPRATAPPUR",
+       "blocks": [
+        "Bhanupratappur",
+        "Korar",
+        "Durgukondal",
+        "Damkasa",
+        "Charaama"
+       ],
+       "no": 80
+      },
+      {
+       "name": "KANKER",
+       "blocks": [
+        "Kanker",
+        "Dudhawa",
+        "Narharpur",
+        "Sarona",
+        "Peethaapaal"
+       ],
+       "no": 81
+      }
+     ],
+     "no": 27
+    },
+    {
+     "name": "NARAYANPUR",
+     "assemblies": [
+      {
+       "name": "NARAYANPUR",
+       "blocks": [
+        "Narayanpur",
+        "Orcha",
+        "Mardapal",
+        "Bhanpuri",
+        "Kohkameta"
+       ],
+       "no": 82
+      },
+      {
+       "name": "KONDAGAON",
+       "blocks": [
+        "Kondagaon",
+        "Maakdi",
+        "Bijapur",
+        "Heerapur",
+        "Bade Kanera"
+       ],
+       "no": 83
+      },
+      {
+       "name": "KESHKAL",
+       "blocks": [
+        "Bade Dongar",
+        "Keshkal",
+        "Bade Rajpur",
+        "Farasgaon",
+        "Dhaora"
+       ],
+       "no": 84
+      }
+     ],
+     "no": 28
+    }
+   ]
+  },
+  {
+   "no": 15,
+   "name": "BASTAR ZONE 15",
+   "region": "South",
+   "districts": [
+    {
+     "name": "DANTEWADA",
+     "assemblies": [
+      {
+       "name": "BIJAPUR",
+       "blocks": [
+        "Bijapur",
+        "Bhopalpatnam",
+        "Usoor",
+        "Bhairamgarh",
+        "Kutru"
+       ],
+       "no": 85
+      },
+      {
+       "name": "DANTEWADA",
+       "blocks": [
+        "Dantewada",
+        "Geedam",
+        "Katekalyan",
+        "kuakonda",
+        "Barsur"
+       ],
+       "no": 86
+      },
+      {
+       "name": "SUKMA",
+       "blocks": [
+        "Sukma",
+        "Dornapal",
+        "Jagargunda",
+        "Konta",
+        "Chhindgarh"
+       ],
+       "no": 87
+      }
+     ],
+     "no": 29
+    },
+    {
+     "name": "BASTAR",
+     "assemblies": [
+      {
+       "name": "BASTAR",
+       "blocks": [
+        "Bastar",
+        "Gilora",
+        "Karpawan",
+        "Malpawan",
+        "Narpawan"
+       ],
+       "no": 88
+      },
+      {
+       "name": "CHITRAKUT",
+       "blocks": [
+        "Baspanar",
+        "Chaukapal",
+        "Darba",
+        "Laundiguda",
+        "Usribeda"
+       ],
+       "no": 89
+      },
+      {
+       "name": "JAGDALPUR",
+       "blocks": [
+        "A 24 Ward",
+        "B 24 Ward",
+        "Darbha",
+        "Naangpur",
+        "Nagarmar"
+       ],
+       "no": 90
+      }
+     ],
+     "no": 30
+    }
+   ]
+  }
+ ]
+}

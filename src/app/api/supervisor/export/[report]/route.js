@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions, isSupervisor } from "@/lib/auth";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { callsUnion, CALL_TYPE_SPLIT } from "@/lib/allCalls";
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
 import { renderToBuffer } from "@/lib/pdf/render";
@@ -37,11 +38,8 @@ function districtScopeWhere(user) {
   if (role === ROLES.ZONE_ADMIN) {
     if (!user.scope_zone_id) return { where: "AND 1 = 0", params: [] };
     return {
-      where: `AND l.id IN (
-        SELECT d.id FROM locations d
-        JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-        WHERE ls.parent_id = ?
-      )`,
+      // districts of the zone (directly under it, or under one of its older Lok Sabhas)
+      where: `AND ${districtZoneSql("l.id")} = ?`,
       params: [user.scope_zone_id],
     };
   }

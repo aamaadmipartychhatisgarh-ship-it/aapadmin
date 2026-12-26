@@ -4,6 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { isOversight } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
+import { liveSql } from "@/lib/politicalHierarchy";
+import { locationOrderSql } from "@/lib/locationOrder";
 import * as XLSX from "xlsx";
 import { CONTACT_FIELDS } from "@/lib/contactFieldConfig";
 import { listWings } from "@/lib/wingDesignations";
@@ -28,7 +30,7 @@ export async function GET() {
   const help = [
     ["Import / Import Edit — how it works"],
     ["Matching", "Import Edit updates EXISTING contacts only (never creates one): by Contact ID when that column is present, otherwise by Mobile Number (last 10 digits; a number shared by several contacts is skipped). Import Excel adds NEW contacts and skips numbers that already exist."],
-    ["Blank cell", "Leaves that field exactly as it is. A blank never erases a photo, address, designation, Wing, Zone, District, Assembly, Block, Lok Sabha or anything else."],
+    ["Blank cell", "Leaves that field exactly as it is. A blank never erases a photo, address, designation, Wing, Zone, District, Assembly, Block or anything else."],
     ["[clear]", "Type [clear] in Address, Village/City, Pincode, Remarks/Notes, Qualification or Vehicle to deliberately empty that field (the preview asks you to confirm)."],
     ["Only include", "Delete the columns you do not want to change; only the columns present in the file are read."],
     ["", ""],
@@ -38,8 +40,9 @@ export async function GET() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(help), "Instructions");
   const [wings, zones, districts] = await Promise.all([
     listWings().catch(() => []),
-    query("SELECT name FROM locations WHERE type = 'zone' ORDER BY name").catch(() => []),
-    query("SELECT name FROM locations WHERE type = 'district' ORDER BY name").catch(() => []),
+    // Live Master Data only (legacy rows of the replaced structure are not offered), in the Master sequence.
+    query(`SELECT name FROM locations WHERE type = 'zone' AND ${liveSql()} ORDER BY ${locationOrderSql()}`).catch(() => []),
+    query(`SELECT name FROM locations WHERE type = 'district' AND ${liveSql()} ORDER BY ${locationOrderSql()}`).catch(() => []),
   ]);
   const cols = [
     ["Wing", ...wings.filter((w) => w.enabled == null || Number(w.enabled) === 1).map((w) => w.name)],

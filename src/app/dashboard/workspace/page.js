@@ -104,7 +104,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   const [queue, setQueue] = useState({ assigned: [], assigned_total: 0, scheduled: [], pool_count: 0, home_district: null, active_lock: null });
   // Queue search / hierarchical geography + designation filters. Zone is not a
   // dropdown — it's the caller's own zone (shown in Your Queue) and auto-scopes
-  // the Lok Sabha list.
+  // the District list (Zone → District → Assembly).
   // Caller filters PERSIST across refresh / remount / starting a call (stored
   // per-browser), so the selected dataset is never silently reset — they change only
   // when the caller edits a filter or clears it.
@@ -117,7 +117,6 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   // Multi-select filters — each holds an array of selected ids ([] = All). They start
   // empty (so SSR and the first client render match — no hydration mismatch) and are
   // hydrated from localStorage in a mount effect below.
-  const [qLokSabha, setQLokSabha] = useState([]);
   const [qDistrict, setQDistrict] = useState([]);
   const [qAssembly, setQAssembly] = useState([]);
   const [qDesignation, setQDesignation] = useState([]);
@@ -168,8 +167,9 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   const [savingWorkerStatus, setSavingWorkerStatus] = useState(false);
   const [statuses, setStatuses] = useState([]);
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
+  // The caller's own Zone's Districts (directly under the Zone, or older ones via a legacy Lok Sabha) — the District filter.
+  const [zoneDistricts, setZoneDistricts] = useState(null);
   const [assemblies, setAssemblies] = useState([]);
   const [designations, setDesignations] = useState([]);
   const [wingOptions, setWingOptions] = useState([]);
@@ -241,12 +241,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   const [editing, setEditing] = useState(false);
   const [edit, setEdit] = useState(initialEdit());
   const [editSaving, setEditSaving] = useState(false);
-  // Cascading location options for the edit form (zone → lok sabha; district →
-  // assembly). Block/Ward is a free-text field, not a cascade.
-  const [editLokSabhas, setEditLokSabhas] = useState([]);
-  const [editAssemblies, setEditAssemblies] = useState([]);
-  // Block dropdown: ONLY the Blocks of the selected Assembly (Master Data → Assembly-wise Blocks). null = loading.
-  const [editBlocks, setEditBlocks] = useState([]);
+  // The edit form's Zone → District → Assembly → Block cascade lives in <PoliticalLocationFields>.
 
   useEffect(() => {
     // Apply this caller's standing assignment rules (reclaim stale + top up to
@@ -256,7 +251,6 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     fetch("/api/statuses").then((r) => r.json()).then((d) => setStatuses(d.statuses || []));
     fetch("/api/workspace/active-status").then((r) => r.json()).then((d) => setActiveStatus(d.active_status || null)).catch(() => {});
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
-    fetch("/api/locations?type=lok_sabha&include_legacy=1").then((r) => r.json()).then((d) => setLokSabhas(d.locations || []));
     // include_legacy: a caller still on an older Zone keeps that Zone's District filter.
     fetch("/api/locations?type=district&include_legacy=1").then((r) => r.json()).then((d) => setDistricts(d.locations || []));
     fetch("/api/locations?type=assembly").then((r) => r.json()).then((d) => setAssemblies(d.locations || []));
@@ -296,28 +290,6 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Lok Sabha is the COMPLETE master list, independent of the chosen Zone — a
-  // user's zone must not hide any Lok Sabha. Loaded once; District still cascades
-  // from the district list, so this only widens the Lok Sabha choices.
-  useEffect(() => {
-    fetch("/api/locations?type=lok_sabha").then((r) => r.json()).then((d) => setEditLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
-  }, []);
-  // Assembly options follow the chosen district.
-  useEffect(() => {
-    if (!edit.district_id) { setEditAssemblies([]); return; }
-    fetch(`/api/locations?parent_id=${edit.district_id}`).then((r) => r.json()).then((d) => setEditAssemblies(d.locations || []));
-  }, [edit.district_id]);
-  // Block options follow the chosen Assembly (re-read whenever the Assembly changes; never another Assembly's blocks).
-  useEffect(() => {
-    if (!edit.assembly_id) { setEditBlocks([]); return undefined; }
-    let alive = true;
-    setEditBlocks(null);
-    fetch(`/api/assemblies/${edit.assembly_id}/blocks`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : { blocks: [] }))
-      .then((d) => { if (alive) setEditBlocks((d.blocks || []).filter((b) => b.status !== "inactive")); })
-      .catch(() => { if (alive) setEditBlocks([]); });
-    return () => { alive = false; };
-  }, [edit.assembly_id]);
 
   // Restore active lock if the user reloaded mid-call
   useEffect(() => {
@@ -388,7 +360,6 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
       address: active.address || "",
       designation_id: active.designation_id || "",
       zone_id: active.zone_id || "",
-      lok_sabha_id: active.lok_sabha_id || "",
       district_id: active.district_id || "",
       assembly_id: active.assembly_id || "",
       ward_name: active.ward_name || "",
@@ -425,7 +396,6 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     if (!silent) setLoading(true);
     const params = new URLSearchParams();
     if (qSearch.trim()) params.set("search", qSearch.trim());
-    if (qLokSabha.length) params.set("lok_sabha_id", qLokSabha.join(","));
     if (qDistrict.length) params.set("district_id", qDistrict.join(","));
     if (qAssembly.length) params.set("assembly_id", qAssembly.join(","));
     const desigParam = effectiveDesignationParam();
@@ -458,31 +428,29 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     const t = setTimeout(() => loadQueue(), 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qSearch, qLokSabha.join(","), qDistrict.join(","), qAssembly.join(","), qDesignation.join(","), qWing.join(","), qCallHistory, designations.length]);
+  }, [qSearch, qDistrict.join(","), qAssembly.join(","), qDesignation.join(","), qWing.join(","), qCallHistory, designations.length]);
 
   // Cascade pruning: when a parent's selection changes, drop any child selection
   // that no longer belongs to a selected parent ([] parent = "All" → no pruning).
   useEffect(() => {
-    if (!qLokSabha.length) return;
+    if (!qDistrict.length) return;
     // Don't prune while the option list is still loading/empty — otherwise a valid
     // child selection would be wiped the moment the queue (and its scoped options)
     // is refreshed, e.g. right after starting a call.
-    if (!districts.length) return;
-    const ok = new Set(districts.filter((d) => qLokSabha.map(String).includes(String(d.parent_id))).map((d) => String(d.id)));
-    setQDistrict((prev) => { const nx = prev.filter((id) => ok.has(String(id))); return nx.length === prev.length ? prev : nx; });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qLokSabha.join(",")]);
-  useEffect(() => {
-    if (!qDistrict.length && !qLokSabha.length) return;
-    if (!assemblies.length) return; // same guard — never prune against an empty list
-    const dLS = {}; districts.forEach((d) => { dLS[d.id] = d.parent_id; });
-    const ok = new Set(assemblies.filter((a) =>
-      qDistrict.length ? qDistrict.map(String).includes(String(a.parent_id))
-        : qLokSabha.map(String).includes(String(dLS[a.parent_id]))
-    ).map((a) => String(a.id)));
+    if (!assemblies.length) return;
+    const ok = new Set(assemblies.filter((a) => qDistrict.map(String).includes(String(a.parent_id))).map((a) => String(a.id)));
     setQAssembly((prev) => { const nx = prev.filter((id) => ok.has(String(id))); return nx.length === prev.length ? prev : nx; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qLokSabha.join(","), qDistrict.join(",")]);
+  }, [qDistrict.join(",")]);
+  // District filter follows the caller's Zone (Zone → District): the Zone's own Districts from Master Data.
+  useEffect(() => {
+    const z = queue.zone_id;
+    if (!z) { setZoneDistricts(null); return undefined; }
+    let alive = true;
+    fetch(`/api/locations?type=district&zone_id=${z}&include_legacy=1`).then((r) => (r.ok ? r.json() : { locations: [] }))
+      .then((d) => { if (alive) setZoneDistricts(d.locations || []); }).catch(() => {});
+    return () => { alive = false; };
+  }, [queue.zone_id]);
 
   // Hydrate saved filters AFTER mount (not in the useState initializer) so the first
   // client render matches the server HTML. Runs once; marks hydrated so the persist
@@ -490,7 +458,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   useEffect(() => {
     if (filtersHydrated.current) return;
     const s = loadWsFilters();
-    if (Array.isArray(s.lok_sabha) && s.lok_sabha.length) setQLokSabha(s.lok_sabha);
+    // (An older saved `lok_sabha` key is ignored — Lok Sabha is no longer a political location filter.)
     if (Array.isArray(s.district) && s.district.length) setQDistrict(s.district);
     if (Array.isArray(s.assembly) && s.assembly.length) setQAssembly(s.assembly);
     if (Array.isArray(s.designation) && s.designation.length) setQDesignation(s.designation.filter((x) => x !== "none"));
@@ -507,12 +475,12 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     if (typeof window === "undefined" || !filtersHydrated.current) return;
     try {
       window.localStorage.setItem(WS_FILTER_KEY, JSON.stringify({
-        lok_sabha: qLokSabha, district: qDistrict, assembly: qAssembly,
+        district: qDistrict, assembly: qAssembly,
         designation: qDesignation, wing: qWing, call_history: qCallHistory, queue_tab: queueTab,
       }));
     } catch { /* ignore quota/private-mode */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qLokSabha.join(","), qDistrict.join(","), qAssembly.join(","), qDesignation.join(","), qWing.join(","), qCallHistory, queueTab]);
+  }, [qDistrict.join(","), qAssembly.join(","), qDesignation.join(","), qWing.join(","), qCallHistory, queueTab]);
 
   // Derive the Edit Details Wing + Designation rows from the opened contact (re-derived when another contact opens).
   useEffect(() => {
@@ -543,7 +511,6 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   function currentQueueFilters() {
     return {
       search: qSearch.trim() || undefined,
-      lok_sabha_id: qLokSabha.length ? qLokSabha.join(",") : undefined,
       district_id: qDistrict.length ? qDistrict.join(",") : undefined,
       assembly_id: qAssembly.length ? qAssembly.join(",") : undefined,
       designation_id: effectiveDesignationParam() || undefined,
@@ -750,7 +717,6 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         contact_id: active.id,
         designation_id: active.designation_id,
         zone_id: active.zone_id,
-        lok_sabha_id: active.lok_sabha_id,
         district_id: active.district_id,
         assembly_id: active.assembly_id,
         ward_id: active.ward_id,
@@ -889,7 +855,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
           ...workerProfileChanges(edit, active),   // only the profile fields really changed are sent
           address_prev: active.address || "",
           // The locations this contact was opened with: a blank never clears a saved location unless it was there to remove.
-          location_prev: { zone_id: active.zone_id || "", lok_sabha_id: active.lok_sabha_id || "", district_id: active.district_id || "",
+          location_prev: { zone_id: active.zone_id || "", district_id: active.district_id || "",
                            assembly_id: active.assembly_id || "", ward_id: active.ward_id || "", ward_name: active.ward_name || "" },
           ...(dwRows && dwPrev ? { designation_rows: normalizeRows(dwRows), designation_rows_prev: dwPrev } : {}),
         }),
@@ -917,7 +883,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         district_name: districtName,
         ward_name: edit.ward_name || null,
         // The saved locations as the server kept them (a blank never clears a retained location).
-        ...(srv.id ? { zone_id: srv.zone_id ?? "", lok_sabha_id: srv.lok_sabha_id ?? "", district_id: srv.district_id ?? "", assembly_id: srv.assembly_id ?? "",
+        ...(srv.id ? { zone_id: srv.zone_id ?? "", district_id: srv.district_id ?? "", assembly_id: srv.assembly_id ?? "",
                        ward_id: srv.ward_id ?? null, ward_name: srv.ward_name || null, district_name: srv.district_name || null } : {}),
         designation_id: keptDesignation.designation_id ?? (dwRows ? (fromServer.designation_id ?? null) : (edit.designation_id || null)),
       });
@@ -965,24 +931,14 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
   // Hierarchical filter options, cascaded from the location tree (parent_id).
   // The zone is the caller's own zone (from Your Queue), applied automatically.
   const callerZone = queue.zone_id;
-  const lsZone = {}; lokSabhas.forEach((l) => { lsZone[l.id] = l.parent_id; });
-  const distLS = {}; districts.forEach((d) => { distLS[d.id] = d.parent_id; });
-  const eq = (a, b) => String(a) === String(b);
+  // Zone → District → Assembly: District = the caller's Zone's Districts (Master Data, incl. an older District still in
+  // that Zone), or every live District when the caller has no Zone; Assembly = the selected Districts' Assemblies, else
+  // the Assemblies of the offered Districts.
   const has = (arr, v) => arr.map(String).includes(String(v));
-  // Lok Sabha is the COMPLETE master list for every user — the caller's assigned
-  // zone must NOT hide any Lok Sabha (only Lok Sabha; District/Assembly keep their
-  // existing zone scoping below). Selecting one still filters the assigned list.
-  const lokSabhaOptions = lokSabhas.filter((l) => l.status !== "legacy");   // older Lok Sabhas only map districts to Zones
-  // A District's Zone: its parent Zone (Zone → District) or, for older data, its Lok Sabha's Zone.
-  const zoneOfDistrictId = (did) => { const p = distLS[did]; return lsZone[p] !== undefined ? lsZone[p] : p; };
-  const districtOptions = (qLokSabha.length
-    ? districts.filter((d) => has(qLokSabha, d.parent_id))
-    : callerZone ? districts.filter((d) => eq(zoneOfDistrictId(d.id), callerZone)) : districts)
-    .filter((d) => d.status !== "legacy" || (callerZone && eq(zoneOfDistrictId(d.id), callerZone)));
+  const districtOptions = callerZone ? (zoneDistricts || []) : districts.filter((d) => d.status !== "legacy");
   const assemblyOptions = qDistrict.length
     ? assemblies.filter((a) => has(qDistrict, a.parent_id))
-    : qLokSabha.length ? assemblies.filter((a) => has(qLokSabha, distLS[a.parent_id]))
-    : callerZone ? assemblies.filter((a) => eq(zoneOfDistrictId(a.parent_id), callerZone)) : assemblies;
+    : callerZone ? assemblies.filter((a) => has(districtOptions.map((d) => d.id), a.parent_id)) : assemblies;
 
   // Designation options include a synthetic "No Designation" entry so it can be
   // selected/deselected like any other option in the multi-select.
@@ -1136,7 +1092,6 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
               )}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              {(lokSabhaOptions.length > 0 || qLokSabha.length > 0) && <MultiSelect options={lokSabhaOptions} value={qLokSabha} onChange={setQLokSabha} allLabel="All Lok Sabhas" />}
               <MultiSelect options={districtOptions} value={qDistrict} onChange={setQDistrict} allLabel="All Districts" />
               <MultiSelect options={assemblyOptions} value={qAssembly} onChange={setQAssembly} allLabel="All Assemblies" />
               {/* Designations: pick ONE OR MORE (the dropdown stays open while ticking). The selection is the calling context —
@@ -1173,10 +1128,10 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
             </select>
           </div>
 
-          {!loading && (queue.assigned_all_total ?? 0) > (queue.assigned_total ?? 0) && (qSearch.trim() || qLokSabha.length || qDistrict.length || qAssembly.length || qDesignation.length || qWing.length || qCallHistory) && (
+          {!loading && (queue.assigned_all_total ?? 0) > (queue.assigned_total ?? 0) && (qSearch.trim() || qDistrict.length || qAssembly.length || qDesignation.length || qWing.length || qCallHistory) && (
             <div data-testid="filters-hiding" className="mb-2 flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-900">
               <span>{queue.assigned_all_total - (queue.assigned_total ?? 0)} of your {queue.assigned_all_total} assigned contacts are hidden by the filters above.</span>
-              <button onClick={() => { setQSearch(""); setQLokSabha([]); setQDistrict([]); setQAssembly([]); setQDesignation([]); setQWing([]); setQCallHistory(""); }} data-testid="clear-all-filters" className="shrink-0 font-semibold text-[#164FA3] border border-[#164FA3]/30 hover:bg-blue-100 rounded px-2 py-1">Clear filters</button>
+              <button onClick={() => { setQSearch(""); setQDistrict([]); setQAssembly([]); setQDesignation([]); setQWing([]); setQCallHistory(""); }} data-testid="clear-all-filters" className="shrink-0 font-semibold text-[#164FA3] border border-[#164FA3]/30 hover:bg-blue-100 rounded px-2 py-1">Clear filters</button>
             </div>
           )}
 
@@ -1184,7 +1139,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
             <div className="text-gray-400 text-sm">Loading…</div>
           ) : queue.assigned.length === 0 ? (
             <div className="text-gray-400 text-sm">
-              {qDesignation.length ? "No more calls are available for this designation." : qSearch || qLokSabha.length || qDistrict.length || qAssembly.length || qWing.length || qCallHistory ? "No assigned contacts match your search/filters." : "Nothing due today. Click Start Next Call to pull from the pool."}
+              {qDesignation.length ? "No more calls are available for this designation." : qSearch || qDistrict.length || qAssembly.length || qWing.length || qCallHistory ? "No assigned contacts match your search/filters." : "Nothing due today. Click Start Next Call to pull from the pool."}
             </div>
           ) : (
             <>
@@ -1419,7 +1374,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                     <div className="bg-white rounded-lg p-2 text-gray-900" data-testid="edit-location">
                       <PoliticalLocationFields value={edit} testIdPrefix="edit" blockValueKind="name"
                         names={{ zone: active?.zone_name, district: active?.district_name, assembly: active?.assembly_name }}
-                        onChange={(patch) => setEdit((e) => ({ ...e, ...patch }))} />
+                        onChange={({ lok_sabha_id: _ls, ...patch }) => setEdit((e) => ({ ...e, ...patch }))} />
                     </div>
                   </div>
                 </div>
@@ -2128,7 +2083,7 @@ function initialForm() {
 function initialEdit() {
   return {
     person_name: "", phone_number: "", address: "", designation_id: "",
-    zone_id: "", lok_sabha_id: "", district_id: "", assembly_id: "", ward_name: "",
+    zone_id: "", district_id: "", assembly_id: "", ward_name: "",
   };
 }
 

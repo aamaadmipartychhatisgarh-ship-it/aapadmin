@@ -133,19 +133,21 @@ function LastKnown() {
 }
 
 const FIELD_LABEL = { person_name: "Name", phone_number: "Mobile", photo_url: "Photo", assembly_id: "Assembly", designation_id: "Designation",
-  designation_ids: "Designations", zone_id: "Zone", lok_sabha_id: "Lok Sabha", district_id: "District", ward_id: "Block", booth_id: "Booth",
+  designation_ids: "Designations", zone_id: "Zone", district_id: "District", ward_id: "Block", booth_id: "Booth",
   is_wrong_number: "Wrong Number", approval_status: "Status" };
 const ACTION_LABEL = { "contact.change": "Edited", "contact.update": "Edited", "contact.photo_remove": "Photo removed", "contact.photo_set": "Photo changed",
   "contact.delete": "Deleted", "contact.restore": "Restored" };
+// Fields no longer shown as a political location (older history entries may still carry them).
+const HIDDEN_FIELDS = new Set(["lok_sabha_id"]);
 const fmtVal = (k, v) => (v == null || v === "" ? "(blank)" : k === "photo_url" ? "photo" : String(v));
 
 function historyText(h) {
   const d = h.details || {};
   if (h.action === "contact.change" && d.changes) {
-    return Object.entries(d.changes).map(([k, c]) => `${FIELD_LABEL[k] || k}: ${fmtVal(k, c.from)} → ${fmtVal(k, c.to)}`).join("; ");
+    return Object.entries(d.changes).filter(([k]) => !HIDDEN_FIELDS.has(k)).map(([k, c]) => `${FIELD_LABEL[k] || k}: ${fmtVal(k, c.from)} → ${fmtVal(k, c.to)}`).join("; ");
   }
-  if (h.action === "contact.update" && Array.isArray(d.fields)) return `fields: ${d.fields.join(", ")}`;
-  if (h.action === "contact.restore" && d.restored) return Object.keys(d.restored).map((k) => FIELD_LABEL[k] || k).join(", ");
+  if (h.action === "contact.update" && Array.isArray(d.fields)) return `fields: ${d.fields.filter((k) => !HIDDEN_FIELDS.has(k)).join(", ")}`;
+  if (h.action === "contact.restore" && d.restored) return Object.keys(d.restored).filter((k) => !HIDDEN_FIELDS.has(k)).map((k) => FIELD_LABEL[k] || k).join(", ");
   if (d.via) return String(d.via).replace(/_/g, " ");
   return "";
 }

@@ -1,5 +1,7 @@
 import { query, getPool } from "@/lib/db";
 import { ensureBlockColumns } from "@/lib/politicalLocation";
+import { ensureLocationSortOrder } from "@/lib/locationOrder";
+import BUNDLED from "@/data/chhattisgarh-political-hierarchy.json";
 
 // POLITICAL AREA HIERARCHY — Zone → District → Assembly → Block (all rows of `locations`):
 //   district.parent_id = zone.id · assembly.parent_id = district.id · block (type 'ward').parent_id = assembly.id
@@ -10,7 +12,7 @@ import { ensureBlockColumns } from "@/lib/politicalLocation";
 export const LEGACY = "legacy";
 export const HIERARCHY_TYPES = ["zone", "district", "assembly", "ward"];
 export const PARENT_OF = { district: "zone", assembly: "district", ward: "assembly" };
-export const TYPE_LABEL = { zone: "Zone", district: "District", assembly: "Assembly", ward: "Block", lok_sabha: "Lok Sabha" };
+export const TYPE_LABEL = { zone: "Zone", district: "District", assembly: "Assembly", ward: "Block" };
 
 // Comparison key: case / spaces / punctuation ignored ("BALODA BAZAR" = "Baloda-Bazar"). Never stored.
 export const nameKey = (s) => String(s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9\u0900-\u097f]/g, "");
@@ -40,7 +42,7 @@ const DISTRICT_ALIASES = {
 let schemaReady = false;
 export async function ensureHierarchySchema() {
   if (schemaReady) return;
-  await ensureBlockColumns();
+  await hierarchyColumns();
   // Backup of a contact's location before the explicit "re-map contacts" action (so it can be reviewed / undone).
   await query(`CREATE TABLE IF NOT EXISTS contact_location_backup (
       id INT AUTO_INCREMENT PRIMARY KEY, contact_id INT NOT NULL, zone_id INT NULL, lok_sabha_id INT NULL, district_id INT NULL,
@@ -52,13 +54,21 @@ export async function ensureHierarchySchema() {
 // SQL: the location is offered in dropdowns (not removed, not legacy).
 export const liveSql = (alias = "") => `COALESCE(${alias ? `${alias}.` : ""}status,'active') NOT IN ('removed','${LEGACY}')`;
 
+// SQL expression: the Zone id of the District whose id is `distExpr` — its parent when that is a Zone (the
+// hierarchy), else the parent's parent (older data: District under a Lok Sabha). Never assumes a Lok Sabha level.
+export const districtZoneSql = (distExpr) =>
+  `(SELECT CASE WHEN zp.type = 'zone' THEN zp.id WHEN zp.type = 'lok_sabha' THEN zp.parent_id END FROM locations zd JOIN locations zp ON zp.id = zd.parent_id WHERE zd.id = ${distExpr})`;
+// SQL expression: the Lok Sabha a District belonged to (party Lok Sabha level only — not a political location).
+export const districtLokSabhaSql = (distExpr) =>
+  `(SELECT COALESCE(ld.lok_sabha_parent_id, CASE WHEN lp.type = 'lok_sabha' THEN lp.id END) FROM locations ld LEFT JOIN locations lp ON lp.id = ld.parent_id WHERE ld.id = ${distExpr})`;
+
 // Districts of a Zone: directly under it (new hierarchy), or under one of its Lok Sabhas (older data).
 export async function districtsOfZone(zoneId, { includeLegacy = false } = {}) {
   return query(
     `SELECT d.id, d.type, d.name, d.parent_id, COALESCE(d.status,'active') AS status FROM locations d
       LEFT JOIN locations p ON p.id = d.parent_id
      WHERE d.type = 'district' AND (d.parent_id = ? OR (p.type = 'lok_sabha' AND p.parent_id = ?))${includeLegacy ? "" : ` AND ${liveSql("d")}`}
-     ORDER BY d.name`, [zoneId, zoneId]);
+     ORDER BY (d.sort_order IS NULL), d.sort_order, d.name`, [zoneId, zoneId]);
 }
 
 // The Zone a district belongs to (direct parent, or via a Lok Sabha).
@@ -106,130 +116,314 @@ export async function duplicateLocation(type, name, parentId, exceptId = null) {
   return rows.find((r) => nameKey(r.name) === key && Number(r.id) !== Number(exceptId)) || null;
 }
 
-// ---- Import from the Zone / District / Vidhansabha / Block sheet ----
-// rows: [{ zone, district, assembly, block }]. Returns the plan; with apply = true it is written in one transaction.
-//   matched records keep their id and name (only their parent is set); new ones are created; nothing is deleted.
-//   Zones / Lok Sabhas / Districts that are not in the sheet are marked 'legacy' (hidden from dropdowns).
-export async function importHierarchy(rawRows, { apply = false, userId = null } = {}) {
-  await ensureHierarchySchema();
-  const rows = rawRows.map((r) => ({ zone: String(r.zone || "").trim(), district: String(r.district || "").trim(), assembly: String(r.assembly || "").trim(), block: String(r.block || "").trim() }))
-    .filter((r) => r.zone && r.district && r.assembly);
-  if (!rows.length) return { error: "No rows with Zone, District and Vidhansabha were found." };
-  // A district / assembly must sit under ONE parent in the sheet.
-  const parentOf = new Map(); const conflicts = [];
-  for (const r of rows) {
-    for (const [k, p, label] of [[`d:${nameKey(r.district)}`, nameKey(r.zone), `District ${r.district}`], [`a:${nameKey(r.assembly)}`, nameKey(r.district), `Assembly ${r.assembly}`]]) {
-      if (parentOf.has(k) && parentOf.get(k) !== p) conflicts.push(`${label} appears under two different parents.`);
-      else parentOf.set(k, p);
-    }
-  }
-  if (conflicts.length) return { error: [...new Set(conflicts)].slice(0, 10).join(" ") };
+// ---- The Excel directory is the single source of truth for the political hierarchy ----
+// Tree shape (src/data/chhattisgarh-political-hierarchy.json and any uploaded sheet):
+//   { zones: [{ no, name, region, districts: [{ no, name, assemblies: [{ no, name, blocks: [name…] }] }] }] }
+// Names are stored EXACTLY as in the Excel (only surrounding / doubled spaces tidied); sort_order = the Excel sequence
+// (Zone no., District no., Assembly no., Block position); a Zone's "{NORTH}" becomes its region (category).
+export const BUNDLED_TREE = BUNDLED;
+export const HIERARCHY_MIGRATION = "cg-political-hierarchy-2026-12";
+const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+const titleWord = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : "");
 
-  const all = await query("SELECT id, type, name, parent_id, COALESCE(status,'active') AS status FROM locations WHERE type IN ('zone','lok_sabha','district','assembly','ward')");
-  const ofType = (t) => all.filter((l) => l.type === t);
-  const find = (t, name, aliases, extra = () => true) => {
-    const keys = [nameKey(name), ...(aliases?.[nameKey(name)] || []).map(nameKey)];
+// Uploaded rows ({ zone, district, assembly, block }) → tree. Returns { tree } or { error }.
+export function treeFromRows(rows) {
+  const zones = []; const zBy = new Map(), dBy = new Map(), aBy = new Map(); const errors = [];
+  let dn = 0, an = 0;
+  for (const r of rows) {
+    const zraw = clean(r.zone), dName = clean(r.district), aName = clean(r.assembly), bName = clean(r.block);
+    if (!zraw || !dName || !aName) continue;
+    const m = zraw.match(/^(.*?)\s*\{\s*([^}]*?)\s*\}\s*$/);
+    const zName = clean(m ? m[1] : zraw), region = titleWord(m ? m[2] : "");
+    let Z = zBy.get(nameKey(zName));
+    if (!Z) { Z = { no: zones.length + 1, name: zName, region, districts: [] }; zones.push(Z); zBy.set(nameKey(zName), Z); }
+    let D = dBy.get(nameKey(dName));
+    if (D && D._zone !== Z) errors.push(`District ${dName} appears under two Zones.`);
+    if (!D) { D = { no: ++dn, name: dName, assemblies: [], _zone: Z }; Z.districts.push(D); dBy.set(nameKey(dName), D); }
+    let A = aBy.get(nameKey(aName));
+    if (A && A._district !== D) errors.push(`Assembly ${aName} appears under two Districts.`);
+    if (!A) { A = { no: ++an, name: aName, blocks: [], _district: D }; D.assemblies.push(A); aBy.set(nameKey(aName), A); }
+    if (bName && !A.blocks.some((b) => nameKey(b) === nameKey(bName))) A.blocks.push(bName);
+  }
+  if (errors.length) return { error: [...new Set(errors)].slice(0, 10).join(" ") };
+  if (!zones.length) return { error: "No rows with Zone, District and Vidhansabha were found." };
+  for (const z of zones) for (const d of z.districts) { delete d._zone; for (const a of d.assemblies) delete a._district; }
+  return { tree: { zones } };
+}
+
+// Plan: match every Excel location to an existing record (same name / known spelling) so ids — and every record that
+// points at them — are kept; the rest are new. Everything not in the Excel is hidden (status 'legacy'), never deleted.
+function planTree(tree, all) {
+  const used = new Set();
+  const pick = (cands) => cands.sort((x, y) => (x.status === "active" ? 0 : 1) - (y.status === "active" ? 0 : 1) || x.id - y.id)[0] || null;
+  const find = (type, keys, extra = () => true) => {
     for (const k of keys) {
-      const hit = ofType(t).filter((l) => nameKey(l.name) === k && extra(l))
-        .sort((x, y) => (x.status === "active" ? -1 : 1) - (y.status === "active" ? -1 : 1))[0];
-      if (hit) return hit;
+      const hit = pick(all.filter((l) => l.type === type && !used.has(l.id) && nameKey(l.name) === k && extra(l)));
+      if (hit) { used.add(hit.id); return hit; }
     }
     return null;
   };
-
   const plan = { zones: [], districts: [], assemblies: [], blocks: [] };
-  const zoneMap = new Map(), distMap = new Map(), asmMap = new Map();
-  for (const r of rows) {
-    const zk = nameKey(r.zone);
-    if (!zoneMap.has(zk)) { const hit = find("zone", r.zone); const e = { name: hit ? hit.name : displayName(r.zone), sheet: r.zone, id: hit?.id || null }; zoneMap.set(zk, e); plan.zones.push(e); }
-    const dk = nameKey(r.district);
-    if (!distMap.has(dk)) { const hit = find("district", r.district, DISTRICT_ALIASES); const e = { name: hit ? hit.name : displayName(r.district), sheet: r.district, id: hit?.id || null, zone: zk, from_parent: hit?.parent_id || null }; distMap.set(dk, e); plan.districts.push(e); }
-    const ak = nameKey(r.assembly);
-    if (!asmMap.has(ak)) { const hit = find("assembly", r.assembly, ASSEMBLY_ALIASES); const e = { name: hit ? hit.name : displayName(r.assembly), sheet: r.assembly, id: hit?.id || null, district: dk, from_parent: hit?.parent_id || null, blocks: new Map() }; asmMap.set(ak, e); plan.assemblies.push(e); }
-    if (r.block) {
-      const a = asmMap.get(ak); const bk = nameKey(r.block);
-      if (!a.blocks.has(bk)) {
-        const hit = a.id ? ofType("ward").find((w) => Number(w.parent_id) === Number(a.id) && nameKey(w.name) === bk) : null;
-        const e = { name: hit ? hit.name : displayName(r.block), sheet: r.block, id: hit?.id || null, assembly: ak, reactivate: !!(hit && hit.status !== "active") };
-        a.blocks.set(bk, e); plan.blocks.push(e);
+  for (const z of tree.zones) {
+    const zh = find("zone", [nameKey(z.name), nameKey(`${z.name} ${z.region}`)]);
+    const ze = { ...z, id: zh?.id || null, old_name: zh?.name || null };
+    plan.zones.push(ze);
+    for (const d of z.districts) {
+      const dk = nameKey(d.name);
+      const dh = find("district", [dk, ...(DISTRICT_ALIASES[dk] || []).map(nameKey)]);
+      const de = { no: d.no, name: d.name, zone: ze, id: dh?.id || null, old_name: dh?.name || null };
+      plan.districts.push(de);
+      for (const a of d.assemblies) {
+        const ak = nameKey(a.name);
+        const ah = find("assembly", [ak, ...(ASSEMBLY_ALIASES[ak] || []).map(nameKey)]);
+        const ae = { no: a.no, name: a.name, district: de, id: ah?.id || null, old_name: ah?.name || null, old_parent: ah?.parent_id ?? null, blocks: [] };
+        plan.assemblies.push(ae);
+        a.blocks.forEach((bName, i) => {
+          const bh = ae.id ? find("ward", [nameKey(bName)], (w) => Number(w.parent_id) === Number(ae.id)) : null;
+          const be = { no: i + 1, name: bName, assembly: ae, id: bh?.id || null, old_name: bh?.name || null };
+          ae.blocks.push(be); plan.blocks.push(be);
+        });
       }
     }
   }
-  const keepZone = new Set(plan.zones.filter((z) => z.id).map((z) => Number(z.id)));
-  const keepDist = new Set(plan.districts.filter((d) => d.id).map((d) => Number(d.id)));
-  const legacy = all.filter((l) => l.status === "active" && ((l.type === "zone" && !keepZone.has(Number(l.id))) || l.type === "lok_sabha" || (l.type === "district" && !keepDist.has(Number(l.id)))));
-  const otherAssemblies = ofType("assembly").filter((l) => l.status === "active" && !plan.assemblies.some((a) => Number(a.id) === Number(l.id)));
+  const legacy = all.filter((l) => ["zone", "lok_sabha", "district", "assembly", "ward"].includes(l.type) && !used.has(l.id) && l.status !== LEGACY && l.status !== "removed");
+  return { plan, legacy };
+}
+
+async function hierarchyColumns() {
+  await ensureBlockColumns();
+  await ensureLocationSortOrder();
+  const cols = await query("SHOW COLUMNS FROM locations LIKE 'region'");
+  if (!cols.length) await query("ALTER TABLE locations ADD COLUMN region VARCHAR(32) NULL");
+  const lsCol = await query("SHOW COLUMNS FROM locations LIKE 'lok_sabha_parent_id'");
+  if (!lsCol.length) await query("ALTER TABLE locations ADD COLUMN lok_sabha_parent_id INT NULL");
+}
+export { hierarchyColumns as ensureRegionColumn };
+
+// Records that carry a political location (each column set present on this deployment).
+const LOCATION_TABLES = ["contacts", "unfiltered_contacts", "workers", "influencers"];
+async function tableLocationColumns(table) {
+  const rows = await query(`SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+     AND COLUMN_NAME IN ('zone_id','lok_sabha_id','district_id','assembly_id','ward_id')`, [table]);
+  return new Set(rows.map((r) => r.c));
+}
+
+// Districts whose earlier Assemblies all stayed with them: a record that has only such a District (no Assembly) is
+// safely given that District's new Zone. A District that lost Assemblies to another District is "changed": its
+// Assembly-less records cannot be placed without guessing and are listed for review instead.
+function changedDistricts(plan, beforeParents) {
+  const changed = new Set();
+  const newParent = new Map(plan.assemblies.filter((a) => a.id).map((a) => [Number(a.id), Number(a.district.id)]));
+  for (const [asmId, oldDist] of beforeParents) {
+    if (oldDist == null) continue;
+    if (newParent.get(asmId) !== oldDist) changed.add(oldDist);
+  }
+  return changed;
+}
+
+async function ensureMigrationTables() {
+  await query(`CREATE TABLE IF NOT EXISTS location_migrations (
+      id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(64) NOT NULL, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      applied_by INT NULL, summary LONGTEXT NULL, KEY (name))`);
+  await query(`CREATE TABLE IF NOT EXISTS location_mapping_backup (
+      id INT AUTO_INCREMENT PRIMARY KEY, migration_id INT NULL, tbl VARCHAR(32) NOT NULL, record_id INT NOT NULL,
+      zone_id INT NULL, lok_sabha_id INT NULL, district_id INT NULL, assembly_id INT NULL, ward_id INT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, KEY (tbl, record_id))`);
+}
+
+// rawRows from an uploaded sheet, or { tree } (the bundled Excel). apply=false → preview only.
+export async function importHierarchy(input, { apply = false, userId = null, migration = "manual-import" } = {}) {
+  await ensureHierarchySchema();
+  await hierarchyColumns();
+  let tree = input?.zones ? input : null;
+  if (!tree) { const t = treeFromRows(input || []); if (t.error) return { error: t.error }; tree = t.tree; }
+  const all = await query("SELECT id, type, name, parent_id, COALESCE(status,'active') AS status FROM locations WHERE type IN ('zone','lok_sabha','district','assembly','ward')");
+  const { plan, legacy } = planTree(tree, all);
+  const cnt = (list) => ({ total: list.length, new: list.filter((x) => !x.id).length, matched: list.filter((x) => x.id).length, renamed: list.filter((x) => x.id && x.old_name !== x.name).length });
   const summary = {
-    zones: { total: plan.zones.length, new: plan.zones.filter((x) => !x.id).length },
-    districts: { total: plan.districts.length, new: plan.districts.filter((x) => !x.id).length, moved: plan.districts.filter((x) => x.id).length },
-    assemblies: { total: plan.assemblies.length, new: plan.assemblies.filter((x) => !x.id).length, matched: plan.assemblies.filter((x) => x.id).length },
-    blocks: { total: plan.blocks.length, new: plan.blocks.filter((x) => !x.id).length, matched: plan.blocks.filter((x) => x.id).length },
-    legacy: { zones: legacy.filter((l) => l.type === "zone").length, lok_sabhas: legacy.filter((l) => l.type === "lok_sabha").length, districts: legacy.filter((l) => l.type === "district").length },
-    assemblies_not_in_sheet: otherAssemblies.map((l) => l.name),
+    zones: cnt(plan.zones), districts: cnt(plan.districts), assemblies: cnt(plan.assemblies), blocks: cnt(plan.blocks),
+    hidden: ["zone", "lok_sabha", "district", "assembly", "ward"].reduce((o, t) => ({ ...o, [t]: legacy.filter((l) => l.type === t).length }), {}),
+    assemblies_not_in_sheet: legacy.filter((l) => l.type === "assembly").map((l) => l.name),
   };
   const preview = {
     summary,
-    zones: plan.zones.map((z) => ({ sheet: z.sheet, name: z.name, status: z.id ? "existing" : "new" })),
-    districts: plan.districts.map((d) => ({ sheet: d.sheet, name: d.name, zone: zoneMap.get(d.zone).name, status: d.id ? "existing" : "new" })),
-    assemblies: plan.assemblies.map((a) => ({ sheet: a.sheet, name: a.name, district: distMap.get(a.district).name, status: a.id ? "existing" : "new", blocks: a.blocks.size })),
+    zones: plan.zones.map((z) => ({ no: z.no, name: z.name, region: z.region, status: z.id ? (z.old_name !== z.name ? `existing (was ${z.old_name})` : "existing") : "new" })),
+    districts: plan.districts.map((d) => ({ no: d.no, name: d.name, zone: d.zone.name, status: d.id ? (d.old_name !== d.name ? `existing (was ${d.old_name})` : "existing") : "new" })),
+    assemblies: plan.assemblies.map((a) => ({ no: a.no, name: a.name, district: a.district.name, status: a.id ? (a.old_name !== a.name ? `existing (was ${a.old_name})` : "existing") : "new", blocks: a.blocks.length })),
   };
   if (!apply) return { preview };
 
+  await ensureMigrationTables();
+  const beforeParents = new Map(all.filter((l) => l.type === "assembly").map((l) => [Number(l.id), l.parent_id == null ? null : Number(l.parent_id)]));
   const conn = await getPool().getConnection();
+  let mapping;
   try {
     await conn.beginTransaction();
-    const ins = async (type, name, parent) => (await conn.execute("INSERT INTO locations (type, name, parent_id, status) VALUES (?, ?, ?, 'active')", [type, name, parent]))[0].insertId;
-    for (const z of plan.zones) {
-      if (!z.id) z.id = await ins("zone", z.name, null);
-      else await conn.execute("UPDATE locations SET status = 'active', parent_id = NULL WHERE id = ?", [z.id]);
-    }
-    for (const d of plan.districts) {
-      const zid = zoneMap.get(d.zone).id;
-      if (!d.id) d.id = await ins("district", d.name, zid);
-      else await conn.execute("UPDATE locations SET parent_id = ?, status = 'active' WHERE id = ?", [zid, d.id]);
-    }
+    // Remember each District's former Lok Sabha (Lok Sabha-level party posts — designations, vacancies, approvals —
+    // still group Districts by it) before Districts move directly under their Zone.
+    await conn.query(`UPDATE locations d JOIN locations p ON p.id = d.parent_id AND p.type = 'lok_sabha'
+                         SET d.lok_sabha_parent_id = p.id WHERE d.type = 'district' AND d.lok_sabha_parent_id IS NULL`);
+    const ins = async (type, name, parent, order, region = null) =>
+      (await conn.execute("INSERT INTO locations (type, name, parent_id, status, sort_order, region) VALUES (?, ?, ?, 'active', ?, ?)", [type, name, parent, order, region]))[0].insertId;
+    const upd = (id, name, parent, order, region = null) =>
+      conn.execute("UPDATE locations SET name = ?, parent_id = ?, status = 'active', sort_order = ?, region = ? WHERE id = ?", [name, parent, order, region, id]);
+    for (const z of plan.zones) { if (z.id) await upd(z.id, z.name, null, z.no, z.region || null); else z.id = await ins("zone", z.name, null, z.no, z.region || null); }
+    for (const d of plan.districts) { if (d.id) await upd(d.id, d.name, d.zone.id, d.no); else d.id = await ins("district", d.name, d.zone.id, d.no); }
     for (const a of plan.assemblies) {
-      const did = distMap.get(a.district).id;
-      if (!a.id) a.id = await ins("assembly", a.name, did);
-      else await conn.execute("UPDATE locations SET parent_id = ?, status = 'active' WHERE id = ?", [did, a.id]);
-      for (const b of a.blocks.values()) {
-        if (!b.id) b.id = await ins("ward", b.name, a.id);
-        else if (b.reactivate) await conn.execute("UPDATE locations SET status = 'active' WHERE id = ?", [b.id]);
-      }
+      if (a.id) await upd(a.id, a.name, a.district.id, a.no); else a.id = await ins("assembly", a.name, a.district.id, a.no);
+      for (const b of a.blocks) { if (b.id) await upd(b.id, b.name, a.id, b.no); else b.id = await ins("ward", b.name, a.id, b.no); }
     }
-    // Older Zones / Lok Sabhas / Districts and Assemblies that are not in the sheet: hidden from the dropdowns, never
-    // deleted — contacts that still point at them keep (and show) them until their location is edited.
-    const hide = [...legacy, ...otherAssemblies];
-    if (hide.length) await conn.query(`UPDATE locations SET status = '${LEGACY}' WHERE id IN (${hide.map((l) => Number(l.id)).join(",")})`);
+    if (legacy.length) await conn.query(`UPDATE locations SET status = '${LEGACY}' WHERE id IN (${legacy.map((l) => Number(l.id)).join(",")})`);
+    const changed = [...changedDistricts(plan, beforeParents)].filter((id) => plan.districts.some((d) => Number(d.id) === id));
+    const [mig] = await conn.execute("INSERT INTO location_migrations (name, applied_by, summary) VALUES (?, ?, ?)", [migration, userId, JSON.stringify({ ...summary, changed_districts: changed })]);
+    mapping = await mapRecords(conn, { migrationId: mig.insertId, changedDistricts: changed });
+    await conn.execute("UPDATE location_migrations SET summary = ? WHERE id = ?", [JSON.stringify({ ...summary, changed_districts: changed, mapped: mapping }), mig.insertId]);
     await conn.commit();
   } catch (e) { await conn.rollback(); throw e; } finally { conn.release(); }
-  return { applied: true, preview, userId };
+  return { applied: true, preview, mapping, userId };
 }
 
-// RE-MAP CONTACTS (explicit Admin action, never automatic): a contact whose Assembly is in the new hierarchy gets that
-// Assembly's District and Zone (and its old Lok Sabha cleared). The previous values are kept in contact_location_backup.
+// Map stored references onto the new hierarchy — only where it is certain:
+//   • a record whose Assembly is in the Excel gets that Assembly's District and Zone;
+//   • a record with no Assembly but a District that is in the Excel and kept all its Assemblies gets that District's Zone.
+// The Lok Sabha reference is left as it is. Old values go to location_mapping_backup first. Anything
+// else (an Assembly / Block not in the Excel, an older Zone or Lok Sabha only, a District that was split) is left as
+// it is and listed in the review report (locationReview).
+async function mapRecords(conn, { migrationId, changedDistricts: changed }) {
+  const out = {};
+  const changedList = changed.length ? changed.join(",") : "0";
+  for (const t of LOCATION_TABLES) {
+    const [[exists]] = await conn.query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", [t]);
+    if (!Number(exists.n)) continue;
+    const cols = await tableLocationColumns(t);
+    if (!cols.has("zone_id") || !cols.has("district_id")) continue;
+    const ls = cols.has("lok_sabha_id"), asm = cols.has("assembly_id"), ward = cols.has("ward_id");
+    const bcols = ["zone_id", "lok_sabha_id", "district_id", "assembly_id", "ward_id"];
+    const sel = bcols.map((c) => (cols.has(c) ? `r.${c}` : "NULL")).join(", ");
+    // lok_sabha_id is kept as it is (no longer a location, but Lok Sabha-level party posts still read it).
+    const lsDiff = "", lsSet = "";
+    void ls;
+    let n1 = 0, n2 = 0;
+    if (asm) {
+      const from = `${t} r JOIN locations a ON a.id = r.assembly_id AND a.type = 'assembly' AND ${liveSql("a")}
+          JOIN locations d ON d.id = a.parent_id AND d.type = 'district' AND ${liveSql("d")}
+          JOIN locations z ON z.id = d.parent_id AND z.type = 'zone' AND ${liveSql("z")}`;
+      const where = `((r.zone_id <=> z.id) = 0 OR (r.district_id <=> d.id) = 0${lsDiff})`;
+      await conn.query(`INSERT INTO location_mapping_backup (migration_id, tbl, record_id, ${bcols.join(", ")}) SELECT ?, ?, r.id, ${sel} FROM ${from} WHERE ${where}`, [migrationId, t]);
+      const [res] = await conn.query(`UPDATE ${from} SET r.zone_id = z.id, r.district_id = d.id${lsSet} WHERE ${where}`);
+      n1 = res.affectedRows;
+    }
+    {
+      const from = `${t} r JOIN locations d ON d.id = r.district_id AND d.type = 'district' AND ${liveSql("d")}
+          JOIN locations z ON z.id = d.parent_id AND z.type = 'zone' AND ${liveSql("z")}`;
+      const where = `${asm ? "r.assembly_id IS NULL AND " : ""}d.id NOT IN (${changedList}) AND ((r.zone_id <=> z.id) = 0${lsDiff})`;
+      await conn.query(`INSERT INTO location_mapping_backup (migration_id, tbl, record_id, ${bcols.join(", ")}) SELECT ?, ?, r.id, ${sel} FROM ${from} WHERE ${where}`, [migrationId, t]);
+      const [res] = await conn.query(`UPDATE ${from} SET r.zone_id = z.id${lsSet} WHERE ${where}`);
+      n2 = res.affectedRows;
+    }
+    out[t] = { by_assembly: n1, by_district: n2 };
+    void ward;
+  }
+  return out;
+}
+
+// One-time switch to the bundled Excel hierarchy (runs on the first request after deploy; idempotent, guarded by
+// location_migrations and a DB lock so two servers never run it together). Failures are logged, never thrown.
+let applyPromise = null;
+export function ensureBundledHierarchy() {
+  if (!applyPromise) applyPromise = (async () => {
+    try {
+      await ensureMigrationTables();
+      const done = await query("SELECT id FROM location_migrations WHERE name = ? LIMIT 1", [HIERARCHY_MIGRATION]);
+      if (done.length) return;
+      const [lock] = await query("SELECT GET_LOCK('cg_political_hierarchy', 30) AS ok");
+      if (!Number(lock?.ok)) return;
+      try {
+        const again = await query("SELECT id FROM location_migrations WHERE name = ? LIMIT 1", [HIERARCHY_MIGRATION]);
+        if (!again.length) {
+          // The apply is one transaction; a deadlock / lock wait (e.g. with start-up index building on the same tables)
+          // rolls it back completely, so it is simply retried a few times.
+          for (let attempt = 1; ; attempt += 1) {
+            try {
+              // eslint-disable-next-line no-await-in-loop
+              const r = await importHierarchy(BUNDLED_TREE, { apply: true, migration: HIERARCHY_MIGRATION });
+              console.log("[politicalHierarchy] applied the Excel hierarchy:", JSON.stringify(r.preview?.summary), JSON.stringify(r.mapping));
+              break;
+            } catch (e) {
+              const retryable = ["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"].includes(e?.code) || /deadlock|lock wait/i.test(e?.message || "");
+              if (!retryable || attempt >= 5) throw e;
+              console.warn(`[politicalHierarchy] apply attempt ${attempt} hit a lock; retrying`);
+              // eslint-disable-next-line no-await-in-loop
+              await new Promise((res) => setTimeout(res, 1500 * attempt));
+            }
+          }
+        }
+      } finally { await query("SELECT RELEASE_LOCK('cg_political_hierarchy')"); }
+    } catch (e) {
+      console.error("[politicalHierarchy] bundled hierarchy not applied:", e?.sqlMessage || e?.message || e);
+      applyPromise = null; // try again on a later request
+    }
+  })();
+  return applyPromise;
+}
+
+// REVIEW REPORT — stored references that could not be placed in the new hierarchy (nothing is changed by this).
+// reason: assembly_hidden | block_hidden | district_split | district_hidden | zone_only | lok_sabha_only
+export async function locationReview({ limit = 500 } = {}) {
+  await ensureMigrationTables();
+  const [last] = await query("SELECT summary FROM location_migrations ORDER BY id DESC LIMIT 1");
+  let changed = [];
+  try { changed = (JSON.parse(last?.summary || "{}").changed_districts || []).map(Number).filter(Boolean); } catch { /* none */ }
+  const out = { counts: {}, rows: [] };
+  for (const t of LOCATION_TABLES) {
+    const [ex] = await query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", [t]);
+    if (!Number(ex.n)) continue;
+    const cols = await tableLocationColumns(t);
+    if (!cols.has("zone_id") || !cols.has("district_id")) continue;
+    // Name / mobile columns differ per table (contacts: person_name / phone_number, workers: name / mobile, …).
+    const all = new Set((await query("SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", [t])).map((x) => x.c));
+    const pick = (...c) => c.find((x) => all.has(x));
+    const nameCol = pick("person_name", "name") ? `r.${pick("person_name", "name")}` : "NULL";
+    const phoneCol = pick("phone_number", "mobile", "phone") ? `r.${pick("phone_number", "mobile", "phone")}` : "NULL";
+    const j = (c, al) => (cols.has(c) ? `LEFT JOIN locations ${al} ON ${al}.id = r.${c}` : "");
+    const st = (al, c) => (cols.has(c) ? `COALESCE(${al}.status,'active')` : "'none'");
+    const reason = `CASE
+        WHEN ${cols.has("assembly_id") ? "r.assembly_id IS NOT NULL AND " + st("a", "assembly_id") + " IN ('legacy','removed')" : "0"} THEN 'assembly_hidden'
+        WHEN ${cols.has("ward_id") ? "r.ward_id IS NOT NULL AND " + st("w", "ward_id") + " IN ('legacy','removed')" : "0"} THEN 'block_hidden'
+        WHEN ${cols.has("assembly_id") ? "r.assembly_id IS NULL AND " : ""}r.district_id IS NOT NULL AND ${st("d", "district_id")} = 'legacy' THEN 'district_hidden'
+        WHEN ${cols.has("assembly_id") ? "r.assembly_id IS NULL AND " : ""}r.district_id IN (${changed.length ? changed.join(",") : 0}) THEN 'district_split'
+        WHEN r.district_id IS NULL ${cols.has("assembly_id") ? "AND r.assembly_id IS NULL" : ""} AND r.zone_id IS NOT NULL AND ${st("z", "zone_id")} = 'legacy' THEN 'zone_only'
+        WHEN r.district_id IS NULL ${cols.has("assembly_id") ? "AND r.assembly_id IS NULL" : ""} AND r.zone_id IS NULL ${cols.has("lok_sabha_id") ? "AND r.lok_sabha_id IS NOT NULL" : "AND 0"} THEN 'lok_sabha_only'
+      END`;
+    const base = `FROM ${t} r ${j("zone_id", "z")} ${j("district_id", "d")} ${j("assembly_id", "a")} ${j("ward_id", "w")} ${j("lok_sabha_id", "l")}`;
+    const counts = await query(`SELECT reason, COUNT(*) AS n FROM (SELECT ${reason} AS reason ${base}) x WHERE reason IS NOT NULL GROUP BY reason`);
+    out.counts[t] = Object.fromEntries(counts.map((c) => [c.reason, Number(c.n)]));
+    const rows = await query(`SELECT * FROM (SELECT '${t}' AS tbl, r.id, ${nameCol} AS name, ${phoneCol} AS phone, ${reason} AS reason,
+        z.name AS zone_name, d.name AS district_name, ${cols.has("assembly_id") ? "a.name" : "NULL"} AS assembly_name,
+        ${cols.has("ward_id") ? "w.name" : "NULL"} AS block_name, ${cols.has("lok_sabha_id") ? "l.name" : "NULL"} AS lok_sabha_name ${base}) x
+       WHERE reason IS NOT NULL ORDER BY id LIMIT ${Math.max(1, Math.min(Number(limit) || 500, 20000))}`);
+    out.rows.push(...rows);
+  }
+  out.total = Object.values(out.counts).reduce((s, c) => s + Object.values(c).reduce((a, b) => a + b, 0), 0);
+  out.last_migration = last ? JSON.parse(last.summary || "{}") : null;
+  return out;
+}
+
+// Older explicit re-map action — now the same certain-only mapping as the import (kept for the Master Data button).
 export async function remapContacts({ apply = false, userId = null } = {}) {
   await ensureHierarchySchema();
-  const base = `FROM contacts c
-      JOIN locations a ON a.id = c.assembly_id AND a.type = 'assembly'
-      JOIN locations d ON d.id = a.parent_id AND d.type = 'district' AND ${liveSql("d")}
-      JOIN locations z ON z.id = d.parent_id AND z.type = 'zone' AND ${liveSql("z")}
-     WHERE (c.zone_id <=> z.id) = 0 OR (c.district_id <=> d.id) = 0 OR c.lok_sabha_id IS NOT NULL`;
-  const [{ n }] = await query(`SELECT COUNT(*) AS n ${base}`);
-  if (!apply) return { contacts: Number(n) };
+  await ensureMigrationTables();
+  if (!apply) { const r = await locationReview({ limit: 1 }); return { contacts: r.total }; }
+  const [last] = await query("SELECT summary FROM location_migrations ORDER BY id DESC LIMIT 1");
+  let changed = [];
+  try { changed = (JSON.parse(last?.summary || "{}").changed_districts || []).map(Number).filter(Boolean); } catch { /* none */ }
   const conn = await getPool().getConnection();
   try {
     await conn.beginTransaction();
-    await conn.execute(`INSERT INTO contact_location_backup (contact_id, zone_id, lok_sabha_id, district_id, assembly_id, ward_id, remapped_by)
-                        SELECT c.id, c.zone_id, c.lok_sabha_id, c.district_id, c.assembly_id, c.ward_id, ? ${base}`, [userId]);
-    const [res] = await conn.execute(`UPDATE contacts c
-        JOIN locations a ON a.id = c.assembly_id AND a.type = 'assembly'
-        JOIN locations d ON d.id = a.parent_id AND d.type = 'district' AND ${liveSql("d")}
-        JOIN locations z ON z.id = d.parent_id AND z.type = 'zone' AND ${liveSql("z")}
-         SET c.zone_id = z.id, c.district_id = d.id, c.lok_sabha_id = NULL
-       WHERE (c.zone_id <=> z.id) = 0 OR (c.district_id <=> d.id) = 0 OR c.lok_sabha_id IS NOT NULL`);
+    const [mig] = await conn.execute("INSERT INTO location_migrations (name, applied_by, summary) VALUES ('manual-remap', ?, ?)", [userId, JSON.stringify({ changed_districts: changed })]);
+    const mapping = await mapRecords(conn, { migrationId: mig.insertId, changedDistricts: changed });
     await conn.commit();
-    return { applied: true, contacts: res.affectedRows };
+    return { applied: true, mapping, contacts: Object.values(mapping).reduce((s, m) => s + m.by_assembly + m.by_district, 0) };
   } catch (e) { await conn.rollback(); throw e; } finally { conn.release(); }
 }
 

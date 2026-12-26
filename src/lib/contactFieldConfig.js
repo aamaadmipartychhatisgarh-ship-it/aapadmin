@@ -20,8 +20,8 @@ export const CONTACT_FIELDS = [
   { key: "designation", label: "Designation", aliases: ["designation", "designations", "position", "role"], sample: "President", note: "Existing designation name(s) from Master Data; several separated by ; or |. The contact's designation set becomes exactly this list. Blank = unchanged." },
   { key: "wing", label: "Wing", aliases: ["wing", "wings"], sample: "Main Organisation", note: "The Wing of EACH designation, in the same order (\"Main Organisation\" or a Master Data Wing). Needs the Designation column. Blank = unchanged." },
   { key: "zone", label: "Zone", aliases: ["zone"], sample: "Raipur Zone", note: "Existing Zone name. Blank = unchanged." },
-  { key: "lok_sabha", label: "Lok Sabha", aliases: ["lok sabha", "lok_sabha", "loksabha", "lok sabha constituency", "parliament"], sample: "Raipur", note: "Existing Lok Sabha name (must belong to the Zone). Blank = unchanged." },
-  { key: "district", label: "District", aliases: ["district", "jila", "zila"], sample: "Raipur", note: "Existing District name. Blank = unchanged." },
+  // (No Lok Sabha field: Lok Sabha is no longer a political location — Zone → District → Assembly → Block.)
+  { key: "district", label: "District", aliases: ["district", "jila", "zila"], sample: "Raipur", note: "Existing District name (must belong to the Zone). Blank = unchanged." },
   { key: "assembly", label: "Assembly", aliases: ["assembly", "vidhansabha", "vidhan sabha", "assembly constituency"], sample: "Abhanpur", note: "Existing Assembly name (must belong to the District). Blank = unchanged." },
   { key: "block", label: "Block", aliases: ["block", "mandal", "ward"], sample: "Abhanpur Block A", note: "Existing Block of the contact's Assembly. Blank = unchanged." },
   { key: "photo_url", label: "Photo URL", aliases: ["photo url", "photo_url", "photo"], sample: "/uploads/xxxxxxxx.jpg", note: "An uploaded photo's path (as exported). Only replaces the photo; blank never removes it." },

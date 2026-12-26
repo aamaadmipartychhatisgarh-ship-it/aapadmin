@@ -1,3 +1,5 @@
+import { districtZoneSql } from "@/lib/politicalHierarchy";
+
 // Dedicated scoping for the Supervisor Contacts Distribution module ONLY.
 // scopeFilterSync (permissions.js) intentionally treats `supervisor` as
 // "sees everything" — every existing Supervisor page (Caller Performance,
@@ -11,14 +13,14 @@
 // specific wins (assembly > district > zone).
 
 // Territory scope for the `contacts` table. Contacts in this deployment are
-// keyed almost entirely by district_id — zone_id / lok_sabha_id / assembly_id
+// keyed almost entirely by district_id — zone_id / assembly_id
 // are largely unpopulated — so EVERY tier resolves to a district_id clause.
 // Keying a zone-assigned supervisor on the (empty) zone_id was the bug behind
 // "Supervisor sees 0 contacts": their zone is full of contacts, but every one
 // carries only district_id, so `c.zone_id = <zone>` matched nothing. Resolving
 // the zone down to its districts fixes it. Precedence: assembly > district >
 // zone (most specific wins).
-// Assigned Lok Sabhas / Districts (User Management) widen a supervisor's area to EXACTLY those districts (plus their own
+// Assigned Districts (User Management; older users may still carry a Lok Sabha list) widen a supervisor's area to EXACTLY those districts (plus their own
 // District): district ids, or null when none are assigned.
 function assignedDistricts(user) {
   const t = user?.territory;
@@ -26,6 +28,9 @@ function assignedDistricts(user) {
   return [...new Set([...(user.home_district_id ? [Number(user.home_district_id)] : []), ...(t.all || []).map(Number)])].filter((n) => n > 0);
 }
 const ph = (ids) => ids.map(() => "?").join(",");
+// Districts of a Zone (bound twice): directly under it, or under one of its older Lok Sabhas.
+const ZONE_DISTRICTS_SQL = `SELECT d.id FROM locations d LEFT JOIN locations p ON p.id = d.parent_id
+   WHERE d.type = 'district' AND (d.parent_id = ? OR (p.type = 'lok_sabha' AND p.parent_id = ?))`;
 
 export function supervisorScopeFilter(user, alias = "") {
   const tag = alias ? `${alias}.` : "";
@@ -46,11 +51,9 @@ export function supervisorScopeFilter(user, alias = "") {
   if (user?.scope_zone_id) {
     return {
       where: `AND ${tag}district_id IN (
-        SELECT d.id FROM locations d
-        JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-        WHERE ls.parent_id = ?
+        ${ZONE_DISTRICTS_SQL}
       )`,
-      params: [user.scope_zone_id],
+      params: [user.scope_zone_id, user.scope_zone_id],
     };
   }
   // No territory configured → full oversight, consistent with scopeFilterSync's
@@ -83,11 +86,9 @@ export function supervisorCallerScopeFilter(user, alias = "") {
   if (user?.scope_zone_id) {
     return {
       where: `AND ${tag}home_district_id IN (
-        SELECT d.id FROM locations d
-        JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-        WHERE ls.parent_id = ?
+        ${ZONE_DISTRICTS_SQL}
       )`,
-      params: [user.scope_zone_id],
+      params: [user.scope_zone_id, user.scope_zone_id],
     };
   }
   // No territory configured → all callers (full oversight), mirroring
@@ -108,24 +109,22 @@ export function supervisorHasScope(user) {
 export async function supervisorTerritory(user, query) {
   if (!supervisorHasScope(user)) return null;
 
-  // Several assigned districts / Lok Sabhas → nothing is pre-locked (the supervisor picks among them); the server filter
+  // Several assigned districts → nothing is pre-locked (the supervisor picks among them); the server filter
   // above keeps them inside their districts.
   const many = assignedDistricts(user);
   if (many && many.length > 1) {
     const rows = await query(`SELECT id, name FROM locations WHERE id IN (${ph(many)}) ORDER BY name`, many);
-    return { level: "multi", zone: null, lok_sabha: null, district: null, assembly: null, districts: rows.map((r) => ({ id: r.id, name: r.name })) };
+    return { level: "multi", zone: null, district: null, assembly: null, districts: rows.map((r) => ({ id: r.id, name: r.name })) };
   }
 
   if (user.scope_assembly_id) {
     const rows = await query(
       `SELECT a.id AS assembly_id, a.name AS assembly_name,
               d.id AS district_id, d.name AS district_name,
-              ls.id AS lok_sabha_id, ls.name AS lok_sabha_name,
               z.id AS zone_id, z.name AS zone_name
          FROM locations a
          LEFT JOIN locations d ON d.id = a.parent_id
-         LEFT JOIN locations ls ON ls.id = d.parent_id
-         LEFT JOIN locations z ON z.id = ls.parent_id
+         LEFT JOIN locations z ON z.id = ${districtZoneSql("d.id")}
         WHERE a.id = ?`,
       [user.scope_assembly_id]
     );
@@ -134,7 +133,6 @@ export async function supervisorTerritory(user, query) {
     return {
       level: "assembly",
       zone: r.zone_id ? { id: r.zone_id, name: r.zone_name } : null,
-      lok_sabha: r.lok_sabha_id ? { id: r.lok_sabha_id, name: r.lok_sabha_name } : null,
       district: r.district_id ? { id: r.district_id, name: r.district_name } : null,
       assembly: { id: r.assembly_id, name: r.assembly_name },
     };
@@ -143,11 +141,9 @@ export async function supervisorTerritory(user, query) {
   if (user.home_district_id) {
     const rows = await query(
       `SELECT d.id AS district_id, d.name AS district_name,
-              ls.id AS lok_sabha_id, ls.name AS lok_sabha_name,
               z.id AS zone_id, z.name AS zone_name
          FROM locations d
-         LEFT JOIN locations ls ON ls.id = d.parent_id
-         LEFT JOIN locations z ON z.id = ls.parent_id
+         LEFT JOIN locations z ON z.id = ${districtZoneSql("d.id")}
         WHERE d.id = ?`,
       [user.home_district_id]
     );
@@ -156,7 +152,6 @@ export async function supervisorTerritory(user, query) {
     return {
       level: "district",
       zone: r.zone_id ? { id: r.zone_id, name: r.zone_name } : null,
-      lok_sabha: r.lok_sabha_id ? { id: r.lok_sabha_id, name: r.lok_sabha_name } : null,
       district: { id: r.district_id, name: r.district_name },
       assembly: null,
     };
@@ -166,7 +161,7 @@ export async function supervisorTerritory(user, query) {
     const rows = await query("SELECT id, name FROM locations WHERE id = ?", [user.scope_zone_id]);
     const r = rows[0];
     if (!r) return null;
-    return { level: "zone", zone: { id: r.id, name: r.name }, lok_sabha: null, district: null, assembly: null };
+    return { level: "zone", zone: { id: r.id, name: r.name }, district: null, assembly: null };
   }
 
   return null;

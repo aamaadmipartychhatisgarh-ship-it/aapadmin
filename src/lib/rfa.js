@@ -92,7 +92,8 @@ export function rfaScope(access, alias = "c") {
 }
 
 // ALREADY ENTERED: the reviewed contact matches ANOTHER Contact List record on all seven fields — Name, Phone Number
-// (last 10 digits), Zone, Assembly, District, Lok Sabha and Designation. Returns Map(contactId → matching contact id).
+// (last 10 digits), Zone, Assembly, District and Designation (Lok Sabha is no longer a political location, so it is not
+// part of the key — the District already pins the place). Returns Map(contactId → matching contact id).
 const PHONE10 = (col) => `RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${col},' ',''),'-',''),'+',''),'(',''),')',''),'.',''), 10)`;
 export async function alreadyEnteredMap(contactIds) {
   const ids = [...new Set((contactIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
@@ -101,14 +102,13 @@ export async function alreadyEnteredMap(contactIds) {
   const keySql = (where, params) => query(
     `SELECT c.id, LOWER(TRIM(c.person_name)) AS nm, ${PHONE10("c.phone_number")} AS p10,
             ${effectiveZoneSql("c")} AS zone_id, c.assembly_id, c.district_id,
-            COALESCE(c.lok_sabha_id, (SELECT ld.parent_id FROM locations ld JOIN locations lp ON lp.id = ld.parent_id AND lp.type = 'lok_sabha' WHERE ld.id = c.district_id)) AS ls_id,
             COALESCE((SELECT GROUP_CONCAT(DISTINCT cd.designation_id ORDER BY cd.designation_id) FROM contact_designations cd WHERE cd.contact_id = c.id), CAST(c.designation_id AS CHAR)) AS des
        FROM contacts c WHERE ${where}`, params);
   const src = await keySql(`c.id IN (${ids.map(() => "?").join(",")})`, ids);
   const phones = [...new Set(src.map((r) => r.p10).filter((p) => p && p.length >= 10))];
   if (!phones.length) return out;
   const cands = await keySql(`${PHONE10("c.phone_number")} IN (${phones.map(() => "?").join(",")})`, phones);
-  const key = (r) => [r.nm, r.p10, r.zone_id, r.assembly_id, r.district_id, r.ls_id, r.des].map((v) => (v == null ? "" : String(v))).join("|");
+  const key = (r) => [r.nm, r.p10, r.zone_id, r.assembly_id, r.district_id, r.des].map((v) => (v == null ? "" : String(v))).join("|");
   const byKey = new Map();
   for (const c of cands) { const k = key(c); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(Number(c.id)); }
   for (const r of src) {

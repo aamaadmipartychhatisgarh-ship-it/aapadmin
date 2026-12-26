@@ -28,17 +28,12 @@ export async function ensurePressNotesSchema() {
     if (String(col[0]?.t || "").toLowerCase().startsWith("enum")) {
       await query("ALTER TABLE press_notes MODIFY COLUMN kind VARCHAR(50) NULL DEFAULT 'press_note'");
     }
-    // Lok Sabha mapping for a newspaper (added idempotently for existing DBs):
-    //   • lok_sabha_id  → the specific Lok Sabha (locations.id where type='lok_sabha')
-    //   • lok_sabha_all → 1 when the newspaper applies to ALL constituencies. This
-    //     is a clear, supported flag — NOT a fake Lok Sabha record — so "All" and
-    //     a specific selection are unambiguous. Legacy rows: all=0, id=NULL.
+    // Former Lok Sabha mapping of a newspaper (lok_sabha_id / lok_sabha_all) and of a publication (press_notes.lok_sabha_id).
+    // Lok Sabha is no longer a political location: these columns are kept (never dropped, values preserved) but no code
+    // reads, shows or writes them any more. The ensures stay so an older DB converges to the same shape.
     // created_at / updated_at track when a newspaper row was added / last changed.
     await ensureColumn("newspapers", "lok_sabha_id", "INT NULL");
     await ensureColumn("newspapers", "lok_sabha_all", "TINYINT(1) NOT NULL DEFAULT 0");
-    // BUG 20 — each PUBLICATION (press_note) records the Lok Sabha it belongs to,
-    // chosen on the Upload form from the Lok Sabha Master. Nullable so legacy rows
-    // and non-newspaper content types are unaffected.
     await ensureColumn("press_notes", "lok_sabha_id", "INT NULL");
     await ensureColumn("newspapers", "created_at", "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP");
     await ensureColumn("newspapers", "updated_at", "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");

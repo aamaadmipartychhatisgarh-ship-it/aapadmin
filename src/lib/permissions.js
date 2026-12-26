@@ -170,10 +170,12 @@ export const ASSIGNABLE_ROLES = [
   ROLES.PRESS_MEDIA, ROLES.SOCIAL_MEDIA, ROLES.MEDIA_USER,
 ];
 
-// --- Assigned Lok Sabhas / Districts (User Management) ----------------------
-// user.territory = { ls: [lok sabha ids], d: [district ids], all: [every district id of the territory] } or null.
+// --- Assigned Districts (User Management) -----------------------------------
+// user.territory = { ls: [older Lok Sabha ids], d: [district ids], all: [every district id of the territory] } or null.
+// Lok Sabha is no longer assignable; a user who still carries an older Lok Sabha list keeps reaching the districts
+// that were under it (locations.lok_sabha_parent_id, or a district still parented to it) until an Admin re-assigns.
 // When set, a user only reaches data of that territory:
-//   District Admin / Caller / Worker → their District (home) PLUS every assigned district / Lok Sabha district;
+//   District Admin / Caller / Worker → their District (home) PLUS every assigned district (and older-Lok-Sabha district);
 //   any other limited role (Zone Admin, Assembly Admin, Supervisor…) → their existing area AND the territory.
 // Super Admin / State Admin are never limited. No territory → the old single Zone / District rules, unchanged.
 const TERRITORY_EXEMPT = () => [ROLES.SUPER_ADMIN, ROLES.STATE_ADMIN];
@@ -184,6 +186,15 @@ export function territoryDistricts(user) {
   return (t.all || []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
 }
 const inList = (ids) => ids.map(() => "?").join(",");
+// SQL: the Zone id of the district whose id is `expr` — its parent when that is a Zone (current hierarchy), else the
+// parent's parent (older data: district under a Lok Sabha). Same as districtZoneSql in lib/politicalHierarchy (inlined:
+// this module is also bundled for the browser, so it must not import the DB layer).
+const zoneOfDistrictSql = (expr) =>
+  `(SELECT CASE WHEN zp.type = 'zone' THEN zp.id WHEN zp.type = 'lok_sabha' THEN zp.parent_id END FROM locations zd JOIN locations zp ON zp.id = zd.parent_id WHERE zd.id = ${expr})`;
+// SQL: ids of the districts of a Zone (bound once as ?) — directly under it, or under one of its older Lok Sabhas.
+const ZONE_DISTRICTS_SQL = `SELECT zdd.id FROM locations zdd LEFT JOIN locations zpp ON zpp.id = zdd.parent_id
+   WHERE zdd.type = 'district' AND (zdd.parent_id = ? OR (zpp.type = 'lok_sabha' AND zpp.parent_id = ?))`;
+
 // SQL limiting rows to a list of districts, through whichever geo column the table has.
 function districtsClause(ids, tag, has) {
   if (!ids.length) return { where: "AND 1 = 0", params: [] };
@@ -193,7 +204,7 @@ function districtsClause(ids, tag, has) {
   }
   if (has("zone_id")) {
     return {
-      where: `AND ${tag}zone_id IN (SELECT ls.parent_id FROM locations d JOIN locations ls ON ls.id = d.parent_id WHERE d.id IN (${inList(ids)}))`,
+      where: `AND ${tag}zone_id IN (SELECT ${zoneOfDistrictSql("d.id")} FROM locations d WHERE d.id IN (${inList(ids)}))`,
       params: ids,
     };
   }
@@ -267,7 +278,7 @@ function baseScopeFilter(session, tag) {
 //
 // Because not every table has zone_id/assembly_id, this resolves the user's
 // territory through the location hierarchy when the exact column is missing.
-// Hierarchy: assembly → district → lok_sabha → zone.
+// Hierarchy: block → assembly → district → zone (older districts may still sit under a Lok Sabha under the zone).
 export function scopeFilterSync(user, alias = "", opts = {}) {
   const tag = alias ? `${alias}.` : "";
   const cols = opts.cols || ["zone_id", "district_id", "assembly_id"];
@@ -289,25 +300,18 @@ function baseScopeFilterSync(user, tag, has) {
       return { where: `AND ${tag}zone_id = ?`, params: [user.scope_zone_id] };
     }
     if (has("district_id")) {
-      // districts whose lok_sabha's parent is this zone
+      // districts of this zone (directly under it, or under one of its older Lok Sabhas)
       return {
-        where: `AND ${tag}district_id IN (
-          SELECT d.id FROM locations d
-          JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-          WHERE ls.parent_id = ?
-        )`,
-        params: [user.scope_zone_id],
+        where: `AND ${tag}district_id IN (${ZONE_DISTRICTS_SQL})`,
+        params: [user.scope_zone_id, user.scope_zone_id],
       };
     }
     if (has("assembly_id")) {
       return {
         where: `AND ${tag}assembly_id IN (
-          SELECT a.id FROM locations a
-          JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-          JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-          WHERE ls.parent_id = ?
+          SELECT a.id FROM locations a WHERE a.type = 'assembly' AND a.parent_id IN (${ZONE_DISTRICTS_SQL})
         )`,
-        params: [user.scope_zone_id],
+        params: [user.scope_zone_id, user.scope_zone_id],
       };
     }
     return { where: "AND 1 = 0", params: [] };
@@ -327,13 +331,9 @@ function baseScopeFilterSync(user, tag, has) {
       };
     }
     if (has("zone_id")) {
-      // zone that owns this district (district → lok_sabha → zone)
+      // zone that owns this district
       return {
-        where: `AND ${tag}zone_id = (
-          SELECT ls.parent_id FROM locations d
-          JOIN locations ls ON ls.id = d.parent_id
-          WHERE d.id = ?
-        )`,
+        where: `AND ${tag}zone_id = ${zoneOfDistrictSql("?")}`,
         params: [user.home_district_id],
       };
     }
@@ -355,12 +355,7 @@ function baseScopeFilterSync(user, tag, has) {
     }
     if (has("zone_id")) {
       return {
-        where: `AND ${tag}zone_id = (
-          SELECT ls.parent_id FROM locations a
-          JOIN locations d ON d.id = a.parent_id
-          JOIN locations ls ON ls.id = d.parent_id
-          WHERE a.id = ?
-        )`,
+        where: `AND ${tag}zone_id = ${zoneOfDistrictSql("(SELECT parent_id FROM locations WHERE id = ?)")}`,
         params: [user.scope_assembly_id],
       };
     }
@@ -382,13 +377,21 @@ export async function loadUserScope(session, query) {
   );
   if (rows[0]) Object.assign(session.user, rows[0]);
   if (session.user.territory === undefined) {
-    // Assigned Lok Sabhas / Districts (columns may not exist yet on an old database → no territory).
+    // Assigned Districts / older Lok Sabha lists (columns may not exist yet on an old database → no territory).
     try {
       const [t] = await query("SELECT scope_lok_sabha_ids, scope_district_ids, home_district_id FROM users WHERE id = ?", [session.user.id]);
       const ls = String(t?.scope_lok_sabha_ids || "").split(",").map(Number).filter((n) => n > 0);
       const d = String(t?.scope_district_ids || "").split(",").map(Number).filter((n) => n > 0);
       if (ls.length || d.length) {
-        const lsd = ls.length ? (await query(`SELECT id FROM locations WHERE type = 'district' AND parent_id IN (${ls.map(() => "?").join(",")})`, ls)).map((r) => Number(r.id)) : [];
+        let lsd = [];
+        if (ls.length) {
+          // Districts that were under these older Lok Sabhas: kept in lok_sabha_parent_id after the re-parenting
+          // under Zones, or still parented to the Lok Sabha (before the import / column not there yet).
+          const ph = ls.map(() => "?").join(",");
+          const rows = await query(`SELECT id FROM locations WHERE type = 'district' AND (lok_sabha_parent_id IN (${ph}) OR parent_id IN (${ph}))`, [...ls, ...ls])
+            .catch(() => query(`SELECT id FROM locations WHERE type = 'district' AND parent_id IN (${ph})`, ls));
+          lsd = rows.map((r) => Number(r.id));
+        }
         session.user.territory = { ls, d, all: [...new Set([...d, ...lsd])] };
       } else session.user.territory = null;
     } catch { session.user.territory = null; }

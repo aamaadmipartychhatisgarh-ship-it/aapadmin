@@ -107,7 +107,6 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
               <th className="px-4 py-2 font-semibold">Qualification</th>
               <th className="px-4 py-2 font-semibold">Assembly</th>
               <th className="px-4 py-2 font-semibold">District</th>
-              <th className="px-4 py-2 font-semibold">Lok Sabha</th>
               <th className="px-4 py-2 font-semibold">Remark / Notes</th>
               <th className="px-4 py-2 font-semibold">Permanent Caller Remark</th>
               <th className="px-4 py-2 font-semibold">Vehicle</th>
@@ -117,20 +116,19 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {rows.length === 0 && <tr><td colSpan={13} className="px-4 py-8 text-center text-gray-400">{compact ? "No RfA reviews pending." : `No ${tab.toLowerCase()} RfA reviews.`}</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={12} className="px-4 py-8 text-center text-gray-400">{compact ? "No RfA reviews pending." : `No ${tab.toLowerCase()} RfA reviews.`}</td></tr>}
             {rows.map((r) => (
               <tr key={r.id} data-testid="rfa-row">
                 <td className="px-4 py-2.5 align-top">
                   <div className="font-medium text-gray-900" data-testid="rfa-name">{r.person_name || `Contact #${r.contact_id} (no longer exists)`}</div>
                   {r.designation_name && <div className="text-xs text-gray-500">{r.designation_name}</div>}
-                  {r.already_entered && <span data-testid="rfa-already-entered" title="This person is already in the Contact List with the same Name, Phone, Zone, Assembly, District, Lok Sabha and Designation"
+                  {r.already_entered && <span data-testid="rfa-already-entered" title="This person is already in the Contact List with the same Name, Phone, Zone, District, Assembly and Designation"
                     className="inline-block mt-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md border bg-sky-50 text-sky-700 border-sky-200">Already Entered</span>}
                 </td>
                 <td className="px-4 py-2.5 align-top text-gray-700 font-mono text-xs whitespace-nowrap" data-testid="rfa-phone">{r.phone_number || "—"}</td>
                 <td className="px-4 py-2.5 align-top text-gray-700" data-testid="rfa-qualification">{qualificationLabel(r.qualification, r.education_level) || "—"}</td>
                 <td className="px-4 py-2.5 align-top text-gray-700" data-testid="rfa-assembly">{r.assembly_name || "—"}</td>
                 <td className="px-4 py-2.5 align-top text-gray-700" data-testid="rfa-district">{r.district_name || "—"}</td>
-                <td className="px-4 py-2.5 align-top text-gray-700" data-testid="rfa-lok-sabha">{r.lok_sabha_name || "—"}</td>
                 <td className="px-4 py-2.5 align-top text-gray-700 max-w-[260px] whitespace-pre-wrap break-words" data-testid="rfa-contact-remarks">{r.contact_remarks || "—"}</td>
                 <td className="px-4 py-2.5 align-top text-gray-700 max-w-[260px] whitespace-pre-wrap break-words" data-testid="rfa-caller-remark">{r.permanent_caller_remark || r.caller_remark || "—"}</td>
                 <td className="px-4 py-2.5 align-top text-gray-700" data-testid="rfa-vehicle">{vehicleLabel(r.vehicle) || "—"}</td>

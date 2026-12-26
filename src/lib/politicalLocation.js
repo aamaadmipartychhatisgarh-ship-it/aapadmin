@@ -44,7 +44,7 @@ export async function blocksForAssembly(assemblyId) {
   // but it is no longer offered anywhere.
   return query(
     `SELECT id, name AS name_en, name_hi, COALESCE(status,'active') AS status
-       FROM locations WHERE type = ? AND parent_id = ? AND COALESCE(status,'active') <> 'removed' ORDER BY name ASC`,
+       FROM locations WHERE type = ? AND parent_id = ? AND COALESCE(status,'active') NOT IN ('removed','legacy') ORDER BY (sort_order IS NULL), sort_order, name ASC`,
     [BLOCK_TYPE, id]
   );
 }

@@ -1,5 +1,6 @@
 import { query } from "@/lib/db";
 import { ensureUnfilteredCallLogSchema } from "@/lib/unfilteredContacts";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 
 // Every CALL the app counts — Regular Calls (`calls`, logged against a Contact)
 // plus Unfiltered Calls (`unfiltered_call_logs`, logged against an Unfiltered
@@ -19,8 +20,11 @@ import { ensureUnfilteredCallLogSchema } from "@/lib/unfilteredContacts";
 // • `reach_key` identifies the person reached ('c<contact_id>' / 'u<unfiltered
 //   id>') for COUNT(DISTINCT …) "unique reached" figures across both kinds.
 // • Unfiltered rows carry the Unfiltered Contact's district / assembly and the
-//   Lok Sabha / Zone above that district, so territory scoping applies to them
-//   the same way. Fields only regular calls have (sentiment, follow-up, VIP,
+//   Zone above that district (districtZoneSql: district directly under its Zone,
+//   or older data under a legacy Lok Sabha), so territory scoping applies to them
+//   the same way. `lok_sabha_id` stays in the union only so older SQL that still
+//   names it keeps compiling (stored value on regular rows, NULL on unfiltered
+//   rows) — Lok Sabha is no longer a political location; do not filter/show it. Fields only regular calls have (sentiment, follow-up, VIP,
 //   designation) are NULL / 0 there.
 //
 // • uc_sentiment / uc_follow_up_date carry the Unfiltered call's own Phone Picked option (active / not_active / wrong_number …) and
@@ -73,14 +77,12 @@ export async function callsUnion({ where = "", params = [] } = {}) {
       SELECT -l.id AS id, ${txt("'unfiltered'")} AS call_type, uc.id AS unfiltered_contact_id, ${txt("CONCAT('u', uc.id)")} AS reach_key,
              NULL AS contact_id, ${txt("uc.person_name")} AS person_name, ${txt("uc.phone_number")} AS phone_number, NULL AS sentiment,
              l.status_id AS status_id, l.created_at AS called_at, l.caller_id AS user_id,
-             uc.district_id AS district_id, uc.assembly_id AS assembly_id, lls.parent_id AS zone_id, ld.parent_id AS lok_sabha_id,
+             uc.district_id AS district_id, uc.assembly_id AS assembly_id, ${districtZoneSql("uc.district_id")} AS zone_id, NULL AS lok_sabha_id,
              NULL AS designation_id, ${txt("l.remarks")} AS remarks, l.duration_seconds AS duration_seconds,
              0 AS is_follow_up_required, NULL AS follow_up_date, 0 AS is_vip,
              ${txt("l.sentiment")} AS uc_sentiment, l.follow_up_date AS uc_follow_up_date
         FROM unfiltered_call_logs l
         JOIN unfiltered_contacts uc ON uc.id = l.unfiltered_contact_id
-        LEFT JOIN locations ld ON ld.id = uc.district_id
-        LEFT JOIN locations lls ON lls.id = ld.parent_id
     ) c WHERE 1=1 ${where}`;
   return { sql: `(${regular} UNION ALL ${unfiltered})`, params: [...params, ...params] };
 }

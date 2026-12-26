@@ -6,7 +6,7 @@
 export const ANN_COLUMNS = [
   { key: "name", label: "Name" },
   { key: "designation", label: "Designation" },
-  { key: "lok_sabha", label: "Lok Sabha" },
+  // (No Lok Sabha column: Lok Sabha is no longer a political location of a contact.)
   { key: "district", label: "District" },
   { key: "vidhan_sabha", label: "Vidhan Sabha" },
   { key: "block", label: "Block" },

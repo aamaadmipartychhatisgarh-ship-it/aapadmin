@@ -2,6 +2,7 @@ import { query } from "@/lib/db";
 import { ensureContactDesignationsSchema } from "@/lib/contactDesignations";
 import { ensureDesignationLevelColumn } from "@/lib/designationLevels";
 import { logMasterDataChange } from "@/lib/audit";
+import { districtLokSabhaSql, ensureHierarchySchema } from "@/lib/politicalHierarchy";
 
 // ADMINISTRATION DESIGNATION CHAIN — a TRUE parent-child appointment chain.
 //
@@ -49,7 +50,7 @@ const CONTACT_LOC_COL = { lok_sabha: "lok_sabha_id", district: "district_id", as
 // parent Lok Sabha), so mirror the existing vacancy logic and COALESCE it.
 function effectiveUnitExpr(level) {
   if (level === "lok_sabha") {
-    return "COALESCE(c.lok_sabha_id, (SELECT d.parent_id FROM locations d WHERE d.id = c.district_id))";
+    return `COALESCE(c.lok_sabha_id, ${districtLokSabhaSql("c.district_id")})`;
   }
   return `c.\`${CONTACT_LOC_COL[level]}\``;
 }
@@ -174,10 +175,16 @@ export async function listChildSlots(chainKey, level, locationId) {
   } else {
     // Only the direct children of THIS org unit (parent_id) — this is what makes
     // the appointment scoped: a parent can only reach its own sub-units.
-    units = await query(
-      `SELECT id, name FROM locations WHERE type = ? AND parent_id = ? ORDER BY name`,
-      [childType, locationId]
-    );
+    // Districts now sit under their Zone; a Lok Sabha's districts are those it held (lok_sabha_parent_id).
+    await ensureHierarchySchema();
+    units = childType === "district"
+      ? await query(
+        `SELECT id, name FROM locations WHERE type = 'district' AND (lok_sabha_parent_id = ? OR (parent_id = ? AND lok_sabha_parent_id IS NULL)) AND COALESCE(status,'active') <> 'removed' ORDER BY (sort_order IS NULL), sort_order, name`,
+        [locationId, locationId])
+      : await query(
+        `SELECT id, name FROM locations WHERE type = ? AND parent_id = ? AND COALESCE(status,'active') <> 'removed' ORDER BY (sort_order IS NULL), sort_order, name`,
+        [childType, locationId]
+      );
   }
   if (!units.length) return { childLevel, slots: [] };
 
@@ -249,8 +256,11 @@ async function parentUnitOf(level, locationId) {
   const parentLevel = parentLevelOf(level);
   if (!parentLevel) return null; // state has no parent
   if (parentLevel === "state") return { level: "state", location_id: null };
-  const [row] = await query("SELECT parent_id FROM locations WHERE id = ? LIMIT 1", [locationId]);
-  return { level: parentLevel, location_id: row?.parent_id ?? null };
+  await ensureHierarchySchema();
+  const [row] = await query("SELECT parent_id, lok_sabha_parent_id FROM locations WHERE id = ? LIMIT 1", [locationId]);
+  // A District's chain-parent is the Lok Sabha it belonged to (kept in lok_sabha_parent_id after the re-parenting).
+  const pid = parentLevel === "lok_sabha" ? (row?.lok_sabha_parent_id ?? row?.parent_id ?? null) : (row?.parent_id ?? null);
+  return { level: parentLevel, location_id: pid };
 }
 
 // Eligible contacts to appoint into a slot: those whose org unit at this level

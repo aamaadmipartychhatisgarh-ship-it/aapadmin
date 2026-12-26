@@ -66,7 +66,7 @@ function RegistrationPdfDoc({ rows, title, subtitle, criteria, headerPhoto, cols
   const footer = () => React.createElement(View, { style: styles.footer, fixed: true },
     T([], "Aam Aadmi Party, Chhattisgarh — Worker Registration"),
     T([], null, { render: ({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}` }));
-  // Optional first section: overall totals in their own box, then the per-group (Lok Sabha / Assembly) counts. It is a page of its own,
+  // Optional first section: overall totals in their own box, then the per-group (Zone / District / Assembly) counts. It is a page of its own,
   // so the worker table that follows keeps exactly its layout and pagination.
   const summaryPages = summary ? [React.createElement(Page, { key: "summary", size: "A4", orientation, style: [styles.page, { fontSize }, u], wrap: true },
     React.createElement(PdfHeader, { photo: headerPhoto, subtitle: summary.title }),
@@ -121,13 +121,13 @@ export async function buildRegistrationPdf(rows, { title = "Registrations", crit
 // dashboard table (lib/workerPerformanceColumns), so the PDF holds exactly the displayed columns.
 const workerPerfCols = () => pdfWorkerColumns().map((c) => ({ key: c.key, label: c.label, flex: c.pdfFlex || 1, bold: c.bold, align: c.numeric ? "center" : undefined, get: (r) => dash((c.pdfValue || c.value)(r)) }));
 
-// Lok Sabha-wise / Assembly-wise counts of the exported rows. One worker row per unique worker id (a worker can never be counted twice);
-// grouped by the unique Lok Sabha / Assembly id (workers with no mapping fall under "Not mapped"). Overall totals are summed from the
+// Zone-wise / District-wise / Assembly-wise counts of the exported rows. One worker row per unique worker id (a worker can never be counted twice);
+// grouped by the unique Zone / District / Assembly id (workers with no mapping fall under "Not mapped"). Overall totals are summed from the
 // SAME rows, so groups and totals always reconcile with the worker table.
 export function groupWorkerRows(rows, group) {
   const list = uniqueById(rows);
-  const idKey = group === "lok_sabha" ? "lok_sabha_id" : group === "district" ? "district_id" : "assembly_id";
-  const nameKey = group === "lok_sabha" ? "lok_sabha_name" : group === "district" ? "district_name" : "assembly_name";
+  const idKey = group === "zone" ? "zone_id" : group === "district" ? "district_id" : "assembly_id";
+  const nameKey = group === "zone" ? "zone_name" : group === "district" ? "district_name" : "assembly_name";
   const map = new Map();
   for (const r of list) {
     const id = r[idKey] || null, k = id ?? "none";
@@ -143,8 +143,8 @@ export function groupWorkerRows(rows, group) {
 export async function buildWorkerPerformancePdf(rows, { criteria = [], group = null } = {}) {
   const title = "Worker-wise Performance";
   let summary = null;
-  if (group === "lok_sabha" || group === "district" || group === "assembly") {
-    const groupLabel = group === "lok_sabha" ? "Lok Sabha" : group === "district" ? "District" : "Assembly";
+  if (group === "zone" || group === "district" || group === "assembly") {
+    const groupLabel = group === "zone" ? "Zone" : group === "district" ? "District" : "Assembly";
     const { groups, totals } = groupWorkerRows(rows, group);
     const num = (v) => Number(v).toLocaleString("en-IN");
     summary = {

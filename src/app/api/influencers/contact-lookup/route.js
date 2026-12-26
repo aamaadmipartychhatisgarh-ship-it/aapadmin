@@ -7,7 +7,7 @@ import { resolveContactByPhone, compactContactCard } from "@/lib/contactCard";
 // GET /api/influencers/contact-lookup?phone=XXXXXXXXXX
 // The Influencer form's "Joined By" lookup: given a phone number, find the EXISTING
 // Contacts record and return its live details (name, photo, mobile, assembly,
-// district, lok sabha, zone). It NEVER creates a contact — a miss returns
+// district, zone). It NEVER creates a contact — a miss returns
 // { found: false } so the form can show "Contact Not Found". Gated by the same
 // "influencers" page key as the form.
 export const dynamic = "force-dynamic";
@@ -28,7 +28,9 @@ export async function GET(req) {
     }
     const card = await resolveContactByPhone(digits);
     if (!card) return NextResponse.json({ found: false }, { headers: NO_STORE });
-    return NextResponse.json({ found: true, contact: compactContactCard(card) }, { headers: NO_STORE });
+    // Lok Sabha is no longer a political location: not sent (compactContactCard still carries it for other callers).
+    const { lok_sabha_id: _lsId, lok_sabha_name: _lsName, ...contact } = compactContactCard(card) || {};
+    return NextResponse.json({ found: true, contact }, { headers: NO_STORE });
   } catch (err) {
     console.error("[influencer] contact-lookup error:", err?.message || err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });

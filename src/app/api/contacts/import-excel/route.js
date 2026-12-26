@@ -140,7 +140,7 @@ export async function POST(req) {
       const have = new Set(colRows.map((r) => r.c));
       const EXTRA = ["remarks", "pincode", "village", "qualification", "education_level", "vehicle", "photo_url", "is_completed", "assigned_to_user_id", "assigned_at", "assigned_by_user_id"].filter((c) => have.has(c));
       const [[mx]] = await conn.query("SELECT COALESCE(MAX(id), 0) AS m FROM contacts");
-      const baseCols = ["person_name", "phone_number", "address", "zone_id", "lok_sabha_id", "district_id", "assembly_id", "ward_id", "booth_id", "designation_id"];
+      const baseCols = ["person_name", "phone_number", "address", "zone_id", "district_id", "assembly_id", "ward_id", "booth_id", "designation_id"];
       const allCols = [...baseCols, ...EXTRA];
       const extraVal = (r, c) => {
         const x = r.extra || {};
@@ -156,7 +156,7 @@ export async function POST(req) {
         const vals = [];
         for (const r of chunk) {
           vals.push(
-            r.name, r.phone, r.address, r.zoneId, r.lokSabhaId, r.districtId, r.assemblyId, r.wardId, r.boothId,
+            r.name, r.phone, r.address, r.zoneId, r.districtId, r.assemblyId, r.wardId, r.boothId,
             designationIds.get(String(r.position || "").trim()) || null,
             ...EXTRA.map((c) => extraVal(r, c))
           );

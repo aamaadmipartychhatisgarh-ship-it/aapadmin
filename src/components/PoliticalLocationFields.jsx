@@ -42,7 +42,7 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
   const keep = (list, id, name) => (id && !list.some((x) => String(x.id) === String(id)) ? [{ id, name: `${name || `#${id}`} (current)` }, ...list] : list);
   const lbl = "block text-xs font-medium text-gray-500 mb-1";
   const sel = selectClass || "w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-gray-50";
-  const reset = { lok_sabha_id: "" };
+  const reset = {};
   return (
     <div className={`grid gap-3 ${cols === 4 ? "grid-cols-2 md:grid-cols-4" : cols === 1 ? "grid-cols-1" : "grid-cols-2"} ${className}`} data-testid={`${testIdPrefix}-fields`}>
       <div>

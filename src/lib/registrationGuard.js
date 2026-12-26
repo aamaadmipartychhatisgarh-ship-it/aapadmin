@@ -106,7 +106,8 @@ export function parseRegFilters(searchParams) {
     status: ["active", "duplicate", "rejected"].includes(searchParams.get("status")) ? searchParams.get("status") : "active",
     search: str("search"),
     // Worker-wise Performance location filters (unique master-data ids).
-    lokSabhaId: num("lok_sabha_id"),
+    // (A lok_sabha_id parameter is ignored: Lok Sabha is no longer a political location.)
+    zoneId: num("zone_id"),
     districtId: num("district_id"),
     assemblyId: num("assembly_id"),
     // Worker-wise Performance order by Worker Count: "desc" (default — most workers first) or "asc" (0 first, then 1, 2, 3…).

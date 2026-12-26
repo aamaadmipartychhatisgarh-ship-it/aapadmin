@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 
 // Assignment record + history (one row per assignment of a contact to a caller).
 //   original_zone_id   - the contact's own Zone when it was assigned (never changed by the assignment)
@@ -53,7 +54,7 @@ export async function recordAssignments(conn, contactIds, callerId, byUserId) {
        FROM contacts c
        JOIN users u ON u.id = ?
        LEFT JOIN (
-         SELECT c2.id AS cid, COALESCE(c2.zone_id, (SELECT ls.parent_id FROM locations d JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha' WHERE d.id = c2.district_id)) AS zid
+         SELECT c2.id AS cid, COALESCE(c2.zone_id, ${districtZoneSql("c2.district_id")}) AS zid
            FROM contacts c2 WHERE c2.id IN (${ph})
        ) z ON z.cid = c.id
       WHERE c.id IN (${ph})`,

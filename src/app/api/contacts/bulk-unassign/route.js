@@ -16,7 +16,7 @@ import { logAudit } from "@/lib/audit";
 //   • contact_ids      → recall exactly those contacts (explicit selection wins)
 //   • caller_ids       → limit to these callers' contacts
 //   • assigned_to      → limit to this caller's contacts (the list's caller filter)
-//   • designation_ids / zone_id / lok_sabha_id / district_id / assembly_ids
+//   • designation_ids / zone_id / district_id / assembly_ids
 //   • status / search
 // So "designation = X for caller A" recalls ONLY A's X contacts (BUG #10), leaving
 // every other designation and every other caller untouched. Contacts are NOT
@@ -64,7 +64,6 @@ export async function POST(req) {
       if (statusCond) where += ` AND ${statusCond}`;
       const person = buildContactPersonFilter({
         zone_id: body.zone_id,
-        lok_sabha_id: body.lok_sabha_id,
         district_id: body.district_id,
         assembly_ids: idList(body.assembly_ids ?? body.assembly_id),
         designation_ids: idList(body.designation_ids ?? body.designation_id),

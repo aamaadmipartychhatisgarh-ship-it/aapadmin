@@ -94,7 +94,6 @@ export async function GET(req) {
     // approval / 10+ switched-off excluded).
     const wrong = callerZone ? null : searchParams.get("wrong");
     const zone_id = searchParams.get("zone_id");
-    const lok_sabha_id = searchParams.get("lok_sabha_id");
     const district_id = searchParams.get("district_id");
     // assembly_id / designation_id accept a single value OR a comma-separated
     // list (assembly_ids / designation_ids) so several can be picked at once.
@@ -135,10 +134,10 @@ export async function GET(req) {
       // live yet — they stay out of every live list.
       where += await notPendingClause("c");
     }
-    // Zone / Lok Sabha / District / Assembly / Designation — filter by the PERSON
+    // Zone / District / Assembly / Designation — filter by the PERSON
     // (their linked worker) via the shared helper, so the same selection returns
     // the same people as the Add Workers page and the Distribution panel.
-    const person = buildContactPersonFilter({ zone_id, lok_sabha_id, district_id, assembly_ids, designation_ids, wings });
+    const person = buildContactPersonFilter({ zone_id, district_id, assembly_ids, designation_ids, wings });
     where += person.where;
     params.push(...person.params);
     // Caller filter: one id or a comma list = ANY of the selected callers (alternatives); ids are validated, and the
@@ -313,12 +312,10 @@ export async function GET(req) {
               ${hasCallerType ? "u.caller_type" : "NULL"} AS assigned_caller_type,
               ld.name AS district_name,
               lw.name AS ward_name,
-              -- Zone / Lok Sabha are shown from the contact's OWN column when set,
-              -- otherwise derived from the district's hierarchy (district →
-              -- lok_sabha → zone) since contacts are keyed by district_id.
+              -- Zone is the contact's effective Zone (own column, else derived from its
+              -- District / Assembly / Block — Zone → District → Assembly → Block).
               -- Assembly is the contact's own (shown as "—" when unset).
               ${zoneNameSql("c")} AS zone_name,
-              COALESCE(cls.name, lls.name) AS lok_sabha_name,
               la.name AS assembly_name,
               -- Designation display prefers the contact's OWN designation set
               -- (multi, PROMPT 5), then the worker's position, then the single
@@ -343,10 +340,7 @@ export async function GET(req) {
          ${workerJoin}
          LEFT JOIN users u ON u.id = c.assigned_to_user_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-         LEFT JOIN locations lz ON lz.id = lls.parent_id
          LEFT JOIN locations cz ON cz.id = c.zone_id
-         LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
          LEFT JOIN locations la ON la.id = c.assembly_id
          LEFT JOIN locations lw ON lw.id = c.ward_id
          LEFT JOIN designations dsg ON dsg.id = c.designation_id
@@ -364,9 +358,11 @@ export async function GET(req) {
     // cap). no-store so all authorized users always get the same fresh list.
     // Every Designation–Wing pair per contact, loaded in a SEPARATE query so it can never empty the list.
     await attachDesignationWingLists(contacts);
+    // Lok Sabha is not a political location any more: the stored column stays in the table but is not sent.
+    for (const c of contacts) delete c.lok_sabha_id;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     // A caller's list carries the Zone it is confined to (read fresh), so the page
-    // can show it and offer only that Zone's Lok Sabha / District / Assembly options.
+    // can show it and offer only that Zone's District / Assembly options.
     let caller_zone;
     if (callerZone) {
       const [z] = callerZone.zoneId ? await query("SELECT id, name FROM locations WHERE id = ?", [callerZone.zoneId]) : [];
@@ -390,7 +386,7 @@ export async function POST(req) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
     const data = await req.json().catch(() => ({}));
-    const { person_name, phone_number, address, designation_id, zone_id, lok_sabha_id, district_id, assembly_id, ward_id, booth_id, assigned_to_user_id, photo_url } = data;
+    const { person_name, phone_number, address, designation_id, zone_id, district_id, assembly_id, ward_id, booth_id, assigned_to_user_id, photo_url } = data;
     if (!person_name?.trim() || !phone_number?.trim()) {
       return NextResponse.json({ message: "Name and mobile number are required." }, { status: 400 });
     }
@@ -436,9 +432,8 @@ export async function POST(req) {
       // Remarks / Notes entered in Add Contact: saved exactly as typed (blank = none).
       ...(typeof data.remarks === "string" && data.remarks.trim() ? { remarks: data.remarks.slice(0, 5000) } : {}),
       designation_id: primaryDesignation,
-      // Full location hierarchy (Zone → Lok Sabha → District → Assembly → Block).
+      // Full location hierarchy (Zone → District → Assembly → Block). Lok Sabha is no longer a location: never written.
       zone_id: zone_id || null,
-      lok_sabha_id: lok_sabha_id || null,
       district_id: district_id || null,
       assembly_id: assembly_id || null,
       ward_id: ward_id || null,

@@ -74,7 +74,6 @@ export default function AdminCallRecords() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [zoneFilter, setZoneFilter] = useState("");
-  const [lokSabhaFilter, setLokSabhaFilter] = useState("");
   const [districtFilter, setDistrictFilter] = useState("");
   const [assemblyFilter, setAssemblyFilter] = useState("");
   const [agentFilter, setAgentFilter] = useState("");
@@ -89,7 +88,6 @@ export default function AdminCallRecords() {
   // Master data
   const [statuses, setStatuses] = useState([]);
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assembliesList, setAssembliesList] = useState([]);
   const [designations, setDesignations] = useState([]);
@@ -103,24 +101,35 @@ export default function AdminCallRecords() {
   useEffect(() => {
     if (!allowed) return;
     (async () => {
-      const [s, z, ls, d, a, u, dg] = await Promise.all([
+      const [s, z, u, dg] = await Promise.all([
         fetch("/api/statuses").then((r) => r.json()).catch(() => ({})),
         fetch("/api/locations?type=zone").then((r) => r.json()).catch(() => ({})),
-        fetch("/api/locations?type=lok_sabha").then((r) => r.json()).catch(() => ({})),
-        fetch("/api/locations?type=district").then((r) => r.json()).catch(() => ({})),
-        fetch("/api/locations?type=assembly").then((r) => r.json()).catch(() => ({})),
         fetch("/api/users").then((r) => r.json()).catch(() => ({})),
         fetch("/api/designations").then((r) => r.json()).catch(() => ({})),
       ]);
       setStatuses(s.statuses || []);
       setZones(z.locations || []);
-      setLokSabhas(ls.locations || []);
-      setDistricts(d.locations || []);
-      setAssembliesList(a.locations || []);
       setUsers((u.users || []).filter((x) => normalizeRole(x.role) === ROLES.CALLER));
       setDesignations(dg.designations || []);
     })();
   }, [allowed]);
+
+  // Zone → District → Assembly: District lists only the chosen Zone's Districts (all Districts when no Zone), Assembly only the
+  // chosen District's Assemblies (all when no District).
+  useEffect(() => {
+    if (!allowed) return;
+    let alive = true;
+    fetch(zoneFilter ? `/api/locations?type=district&zone_id=${zoneFilter}` : "/api/locations?type=district")
+      .then((r) => r.json()).catch(() => ({})).then((d) => { if (alive) setDistricts(d.locations || []); });
+    return () => { alive = false; };
+  }, [allowed, zoneFilter]);
+  useEffect(() => {
+    if (!allowed) return;
+    let alive = true;
+    fetch(districtFilter ? `/api/locations?type=assembly&parent_id=${districtFilter}` : "/api/locations?type=assembly")
+      .then((r) => r.json()).catch(() => ({})).then((d) => { if (alive) setAssembliesList(d.locations || []); });
+    return () => { alive = false; };
+  }, [allowed, districtFilter]);
 
   const fetchCalls = async () => {
     setLoading(true);
@@ -128,7 +137,6 @@ export default function AdminCallRecords() {
     if (search) params.set("search", search);
     if (statusFilter) params.set("status_id", statusFilter);
     if (zoneFilter) params.set("zone_id", zoneFilter);
-    if (lokSabhaFilter) params.set("lok_sabha_id", lokSabhaFilter);
     if (districtFilter) params.set("district_id", districtFilter);
     if (assemblyFilter) params.set("assembly_id", assemblyFilter);
     if (agentFilter) params.set("user_id", agentFilter);
@@ -162,10 +170,10 @@ export default function AdminCallRecords() {
     const t = setTimeout(fetchCalls, search ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, statusFilter, zoneFilter, lokSabhaFilter, districtFilter, assemblyFilter, agentFilter, designationFilter, sentimentFilter, dateFrom, dateTo]);
+  }, [search, statusFilter, zoneFilter, districtFilter, assemblyFilter, agentFilter, designationFilter, sentimentFilter, dateFrom, dateTo]);
 
   const resetFilters = () => {
-    setSearch(""); setStatusFilter(""); setZoneFilter(""); setLokSabhaFilter("");
+    setSearch(""); setStatusFilter(""); setZoneFilter("");
     setDistrictFilter(""); setAssemblyFilter("");
     setAgentFilter(""); setDesignationFilter(""); setSentimentFilter("");
     // Reset returns to the page's DEFAULT view — the last 3 days (spec §6) — not
@@ -304,21 +312,14 @@ export default function AdminCallRecords() {
           </div>
           <div>
             <Label>Zone</Label>
-            <select value={zoneFilter} onChange={(e) => setZoneFilter(e.target.value)} className="w-full h-10 px-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]">
+            <select value={zoneFilter} onChange={(e) => { setZoneFilter(e.target.value); setDistrictFilter(""); setAssemblyFilter(""); }} className="w-full h-10 px-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]">
               <option value="">All zones</option>
               {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </select>
           </div>
           <div>
-            <Label>Lok Sabha</Label>
-            <select value={lokSabhaFilter} onChange={(e) => setLokSabhaFilter(e.target.value)} className="w-full h-10 px-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]">
-              <option value="">All Lok Sabhas</option>
-              {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
-          </div>
-          <div>
             <Label>District</Label>
-            <select value={districtFilter} onChange={(e) => setDistrictFilter(e.target.value)} className="w-full h-10 px-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]">
+            <select value={districtFilter} onChange={(e) => { setDistrictFilter(e.target.value); setAssemblyFilter(""); }} className="w-full h-10 px-3 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]">
               <option value="">All districts</option>
               {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>

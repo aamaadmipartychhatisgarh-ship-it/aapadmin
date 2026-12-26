@@ -12,8 +12,9 @@ export async function PUT(req, { params }) {
     const d = await req.json();
     // The spokesperson is assigned automatically in sequence at creation (§3) and
     // is NOT edited here — any spokesperson_ids in the payload is ignored so an
-    // edit can never change the auto-assignment.
-    const fields = ["channel_id", "lok_sabha_id", "topic", "debate_date", "debate_time", "brief_pdf_url", "talking_points", "opposition_counter", "status", "viral_score"];
+    // edit can never change the auto-assignment. lok_sabha_id is not editable any more (Lok Sabha is no longer a
+    // political location); an older debate keeps its stored value.
+    const fields = ["channel_id", "topic", "debate_date", "debate_time", "brief_pdf_url", "talking_points", "opposition_counter", "status", "viral_score"];
     const sets = [], vals = [];
     for (const f of fields) if (f in d) { sets.push(`${f} = ?`); vals.push(d[f] === "" ? null : d[f]); }
     if (!sets.length) return NextResponse.json({ message: "No changes to save." }, { status: 400 });

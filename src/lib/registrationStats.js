@@ -5,6 +5,9 @@ import { UNCONTACTED_FIRST_SQL } from "@/lib/registrationContactAction";
 import { ensureConvertSchema, isConvertEligible } from "@/lib/registrationConvert";
 import { phoneKey, last10Sql } from "@/lib/phone";
 import { notPendingClause } from "@/lib/contactExtras";
+import { effectiveZoneSql } from "@/lib/assignmentRules";
+import { liveSql, districtZoneSql } from "@/lib/politicalHierarchy";
+import { locationOrderSql } from "@/lib/locationOrder";
 
 // Server-side aggregation for the Voter & Worker Registration dashboard. Every
 // number is computed in SQL (COUNT / GROUP BY) so the client never pulls raw rows
@@ -138,7 +141,7 @@ function workerCreatedConds(col, createdFrom, createdTo) {
 }
 
 // The people-join / worker WHERE of the Worker-wise Performance dataset, shared by the ranking rows, its totals and its count so
-// they are always computed over exactly the same workers. `workerIds` (from workerIdsForLocation) is the Lok Sabha / Assembly
+// they are always computed over exactly the same workers. `workerIds` (from workerIdsForLocation) is the Zone / District / Assembly
 // filter: null = no location filter, [] = nothing matches.
 function workerRankingParts({ campaignId, from, to, ward, search, workerScope, workerIds, createdFrom, createdTo }) {
   const on = ["p.worker_id = w.id", "p.status = 'active'", "p.person_type = 'worker'"];   // workers only (Voter Registration removed)
@@ -212,9 +215,9 @@ export async function getWorkerRanking({ campaignId, from, to, ward, limit = 10,
     rank: Number(r.perf_rank),
     id: r.id, name: r.name, mobile: r.mobile, worker_code: r.worker_code,
     designation: loc.get(r.id)?.designation || null,
-    // Lok Sabha / Assembly from the worker's Contact record (see workerContactLocations).
-    lok_sabha_id: loc.get(r.id)?.lok_sabha_id || null,
-    lok_sabha_name: loc.get(r.id)?.lok_sabha_name || null,
+    // Zone / District / Assembly from the worker's Contact record (see workerContactLocations).
+    zone_id: loc.get(r.id)?.zone_id || null,
+    zone_name: loc.get(r.id)?.zone_name || null,
     district_id: loc.get(r.id)?.district_id || null,
     district_name: loc.get(r.id)?.district_name || null,
     assembly_id: loc.get(r.id)?.assembly_id || null,
@@ -228,29 +231,26 @@ export async function getWorkerRanking({ campaignId, from, to, ward, limit = 10,
   }));
 }
 
-// Lok Sabha + Assembly of each worker, read from the Contact page's own record. Lok Sabha = the contact's own Lok Sabha, else the
-// Lok Sabha above its district (as the Contact List shows it), else the one above its Assembly's district - the real
-// assembly -> district -> Lok Sabha hierarchy, never derived from the Zone. Assembly = the contact's assembly. Matched by:
+// Zone + District + Assembly of each worker, read from the Contact page's own record. Zone = the contact's effective Zone (its own
+// zone, else the Zone above its district / assembly / block in the Zone → District → Assembly → Block hierarchy). District = the
+// contact's district, else its Assembly's district. Assembly = the contact's assembly. Matched by:
 //   1. reg_workers.contact_id — the worker↔Contact link (workers generated from a
 //      Contact carry it), else
 //   2. the worker's mobile (last 10 digits) when it belongs to EXACTLY ONE live
 //      contact. Never by name. No match / no location → null ("—" on screen).
-// Returns Map<worker id, { lok_sabha_id, lok_sabha_name, assembly_id, assembly_name, contact_id }>.
+// Returns Map<worker id, { zone_id, zone_name, district_id, district_name, assembly_id, assembly_name, contact_id }>.
 async function workerContactLocations(rows) {
   const out = new Map();
   if (!rows.length) return out;
-  const LOC_SELECT = `c.id, COALESCE(cls.id, lls.id, als.id) AS lok_sabha_id, COALESCE(cls.name, lls.name, als.name) AS lok_sabha_name,
+  const LOC_SELECT = `c.id, ${effectiveZoneSql("c")} AS zone_id,
          c.assembly_id AS assembly_id, la.name AS assembly_name,
          COALESCE(ld.id, lad.id) AS district_id, COALESCE(ld.name, lad.name) AS district_name,
          COALESCE((SELECT GROUP_CONCAT(DISTINCT dz.name ORDER BY dz.name SEPARATOR ', ') FROM contact_designations cdz JOIN designations dz ON dz.id = cdz.designation_id WHERE cdz.contact_id = c.id),
                   (SELECT dy.name FROM designations dy WHERE dy.id = c.designation_id)) AS designation
          FROM contacts c
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-         LEFT JOIN locations cls ON cls.id = c.lok_sabha_id AND cls.type = 'lok_sabha'
          LEFT JOIN locations la ON la.id = c.assembly_id
-         LEFT JOIN locations lad ON lad.id = la.parent_id
-         LEFT JOIN locations als ON als.id = lad.parent_id AND als.type = 'lok_sabha'`;
+         LEFT JOIN locations lad ON lad.id = la.parent_id`;
   const ids = [...new Set(rows.map((r) => r.contact_id).filter(Boolean).map(Number))];
   const byId = new Map();
   if (ids.length) {
@@ -271,26 +271,35 @@ async function workerContactLocations(rows) {
     for (const c of found) count.set(c.k, (count.get(c.k) || 0) + 1);
     for (const c of found) if (count.get(c.k) === 1) byKey.set(c.k, c);
   }
+  // Zone names in one look-up.
+  const zoneIds = [...new Set([...byId.values(), ...byKey.values()].map((c) => Number(c.zone_id)).filter((n) => n > 0))];
+  const zoneName = new Map();
+  if (zoneIds.length) for (const z of await query(`SELECT id, name FROM locations WHERE id IN (${zoneIds.map(() => "?").join(",")})`, zoneIds)) zoneName.set(Number(z.id), z.name);
   for (const r of rows) {
     const c = (r.contact_id && byId.get(Number(r.contact_id))) || byKey.get(phoneKey(r.mobile));
-    if (c) out.set(r.id, { lok_sabha_id: c.lok_sabha_id ? Number(c.lok_sabha_id) : null, lok_sabha_name: c.lok_sabha_name || null, assembly_id: c.assembly_id && c.assembly_name ? Number(c.assembly_id) : null, assembly_name: c.assembly_name || null, contact_id: Number(c.id), designation: c.designation || null,
+    if (c) out.set(r.id, { zone_id: c.zone_id ? Number(c.zone_id) : null, zone_name: zoneName.get(Number(c.zone_id)) || null, assembly_id: c.assembly_id && c.assembly_name ? Number(c.assembly_id) : null, assembly_name: c.assembly_name || null, contact_id: Number(c.id), designation: c.designation || null,
       district_id: c.district_id ? Number(c.district_id) : null, district_name: c.district_name || null });
   }
   return out;
 }
 
-// The Lok Sabha / Assembly filter of Worker-wise Performance. Returns null when no location filter is chosen, else the ids of the
-// workers (campaign + access scope applied) whose mapped Lok Sabha AND/OR Assembly equal the chosen ids - the same mapping the
-// table's columns show, resolved on the unique worker id (contact link, else a unique mobile), never by name. The filter is applied
-// to the underlying query (not the loaded rows), so every matching worker is included. When both are chosen the Assembly must
-// belong to that Lok Sabha in the real hierarchy, otherwise nothing matches.
-export async function workerIdsForLocation({ campaignId, lokSabhaId, districtId = null, assemblyId, workerScope } = {}) {
-  if (!lokSabhaId && !districtId && !assemblyId) return null;
-  if (lokSabhaId && assemblyId) {
+// The Zone / District / Assembly filter of Worker-wise Performance. Returns null when no location filter is chosen, else the ids of
+// the workers (campaign + access scope applied) whose mapped Zone AND/OR District AND/OR Assembly equal the chosen ids - the same
+// mapping the table's columns show, resolved on the unique worker id (contact link, else a unique mobile), never by name. The filter
+// is applied to the underlying query (not the loaded rows), so every matching worker is included. When a District / Assembly is
+// chosen with a Zone / District above it, it must belong to it in the hierarchy, otherwise nothing matches.
+export async function workerIdsForLocation({ campaignId, zoneId = null, districtId = null, assemblyId, workerScope } = {}) {
+  if (!zoneId && !districtId && !assemblyId) return null;
+  if (assemblyId && (zoneId || districtId)) {
     const [a] = await query(
-      `SELECT ls.id AS lok_sabha_id FROM locations a JOIN locations d ON d.id = a.parent_id JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-        WHERE a.id = ? AND a.type = 'assembly'`, [assemblyId]);
-    if (!a || Number(a.lok_sabha_id) !== Number(lokSabhaId)) return [];
+      `SELECT a.parent_id AS district_id, ${districtZoneSql("a.parent_id")} AS zone_id FROM locations a WHERE a.id = ? AND a.type = 'assembly'`, [assemblyId]);
+    if (!a) return [];
+    if (districtId && Number(a.district_id) !== Number(districtId)) return [];
+    if (zoneId && Number(a.zone_id) !== Number(zoneId)) return [];
+  }
+  if (districtId && zoneId) {
+    const [d] = await query(`SELECT ${districtZoneSql("?")} AS zone_id`, [districtId]);
+    if (!d || Number(d.zone_id) !== Number(zoneId)) return [];
   }
   const where = ["1 = 1"], params = [];
   if (campaignId) { where.push("w.campaign_id = ?"); params.push(campaignId); }
@@ -300,30 +309,29 @@ export async function workerIdsForLocation({ campaignId, lokSabhaId, districtId 
   return workers.filter((w) => {
     const l = loc.get(w.id);
     if (!l) return false;
-    if (lokSabhaId && Number(l.lok_sabha_id) !== Number(lokSabhaId)) return false;
+    if (zoneId && Number(l.zone_id) !== Number(zoneId)) return false;
     if (districtId && Number(l.district_id) !== Number(districtId)) return false;
     if (assemblyId && Number(l.assembly_id) !== Number(assemblyId)) return false;
     return true;
   }).map((w) => w.id);
 }
 
-// Lok Sabha and Assembly options from the Master Data (locations), each Assembly with the Lok Sabha above it (assembly -> district ->
-// Lok Sabha) so the Assembly list can follow the chosen Lok Sabha.
+// Zone, District and Assembly options from the Master Data (live locations, Excel sequence): each District with its Zone and each
+// Assembly with its District and Zone, so every list can follow the choice above it (Zone → District → Assembly).
 export async function getLocationFilterOptions() {
-  const lok = await query(`SELECT id, name FROM locations WHERE type = 'lok_sabha' ORDER BY name`);
+  const zones = await query(`SELECT id, name FROM locations WHERE type = 'zone' AND ${liveSql()} ORDER BY ${locationOrderSql()}`);
   const dis = await query(
-    `SELECT d.id, d.name, ls.id AS lok_sabha_id FROM locations d LEFT JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-      WHERE d.type = 'district' ORDER BY d.name`);
+    `SELECT d.id, d.name, ${districtZoneSql("d.id")} AS zone_id FROM locations d
+      WHERE d.type = 'district' AND ${liveSql("d")} ORDER BY ${locationOrderSql("d")}`);
   const asm = await query(
-    `SELECT a.id, a.name, ls.id AS lok_sabha_id, d.id AS district_id FROM locations a
+    `SELECT a.id, a.name, d.id AS district_id, ${districtZoneSql("d.id")} AS zone_id FROM locations a
        LEFT JOIN locations d ON d.id = a.parent_id
-       LEFT JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-      WHERE a.type = 'assembly' ORDER BY a.name`
+      WHERE a.type = 'assembly' AND ${liveSql("a")} ORDER BY ${locationOrderSql("a")}`
   );
   return {
-    lok_sabhas: lok.map((r) => ({ id: r.id, name: r.name })),
-    districts: dis.map((r) => ({ id: r.id, name: r.name, lok_sabha_id: r.lok_sabha_id || null })),
-    assemblies: asm.map((r) => ({ id: r.id, name: r.name, lok_sabha_id: r.lok_sabha_id || null, district_id: r.district_id || null })),
+    zones: zones.map((r) => ({ id: r.id, name: r.name })),
+    districts: dis.map((r) => ({ id: r.id, name: r.name, zone_id: r.zone_id || null })),
+    assemblies: asm.map((r) => ({ id: r.id, name: r.name, district_id: r.district_id || null, zone_id: r.zone_id || null })),
   };
 }
 

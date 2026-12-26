@@ -25,11 +25,9 @@ const DEFAULT_CHANNELS = [
 export async function ensureNewsChannelsSeed() {
   if (ensured) return;
   try {
-    // A channel maps to a Lok Sabha (locations.id where type='lok_sabha'). Added
-    // idempotently for existing DBs; NULL on legacy rows (they keep working).
+    // Former Lok Sabha mapping of a channel / debate. Lok Sabha is no longer a political location: the columns are kept
+    // (never dropped, values preserved) but are no longer read, shown or written. The ensures keep older DBs in shape.
     await ensureColumn("news_channels", "lok_sabha_id", "INT NULL");
-    // BUG 23 — each debate also records its Lok Sabha (chosen on Schedule Debate
-    // from the Lok Sabha Master). Nullable so legacy debates keep working.
     await ensureColumn("debates", "lok_sabha_id", "INT NULL");
     const [{ n } = { n: 0 }] = await query("SELECT COUNT(*) AS n FROM news_channels");
     if (Number(n) === 0) {

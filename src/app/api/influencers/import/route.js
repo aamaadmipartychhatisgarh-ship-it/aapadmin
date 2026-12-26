@@ -48,7 +48,7 @@ export async function GET() {
 
 // POST (multipart "file") — bulk import from CSV / Excel. Every row goes through
 // the SAME validate + coerce as the Add Influencer form (required fields, assembly
-// → District / Lok Sabha / Zone, Joined By link, status dates). Duplicates by
+// → District / Zone, Joined By link, status dates). Duplicates by
 // normalized phone (in the file or already saved) are skipped, never overwritten.
 // One import at a time (named lock) and the duplicate set is read inside the lock,
 // so concurrent uploads can't insert the same phone twice.

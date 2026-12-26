@@ -58,7 +58,7 @@ export async function GET(req) {
       return NextResponse.json(await influencerStats(scope), { headers: NO_STORE });
     }
     // Live location resolver for the form: given an assembly, return the mapped
-    // District / Lok Sabha / Zone from master data (DB-driven, never hardcoded).
+    // District / Zone from master data (DB-driven, never hardcoded).
     const locOf = searchParams.get("location_of");
     if (locOf) {
       const location = await resolveAssemblyHierarchy(locOf);
@@ -277,7 +277,7 @@ function participationFields(status, d, prior) {
 }
 
 export async function coerce(d, prior = null) {
-  // Assembly → District / Lok Sabha / Zone resolved authoritatively from master
+  // Assembly → District / Zone resolved authoritatively from master
   // data (never trusts client-supplied location names). Nulls where unmapped.
   const h = await resolveAssemblyHierarchy(d.assembly_id);
   const jb = await resolveJoinedBy(d);
@@ -309,7 +309,7 @@ export async function coerce(d, prior = null) {
     address: s(d.address),
     assembly_id: h.assembly_id, assembly_name: h.assembly_name,
     district_id: h.district_id, district_name: h.district_name,
-    lok_sabha_id: h.lok_sabha_id, lok_sabha_name: h.lok_sabha_name,
+    // Lok Sabha is no longer written (older rows keep their stored lok_sabha_id / lok_sabha_name untouched).
     zone_id: h.zone_id, zone_name: h.zone_name,
     // Profile Details
     age,
@@ -384,5 +384,7 @@ export function shape(row) {
     try { const p = JSON.parse(row.key_activities); if (Array.isArray(p)) activities = p; }
     catch { activities = String(row.key_activities).split("\n").filter(Boolean); }
   }
-  return { ...row, key_activities: activities };
+  // Lok Sabha is no longer a political location: the stored lok_sabha_id / lok_sabha_name of older rows stay in the DB but are not sent.
+  const { lok_sabha_id: _lsId, lok_sabha_name: _lsName, ...rest } = row;
+  return { ...rest, key_activities: activities };
 }

@@ -5,8 +5,10 @@ import { ensureWorkerDefaultPasswords } from "@/lib/workerCredentials";
 import { isOversight, isAdmin as isAdminRole, OVERSIGHT_ROLES } from "@/lib/permissions";
 import { loadScopeRow } from "@/lib/userTerritory";
 
-// A user's assigned area (Zone / Lok Sabhas / Districts / Assembly) is re-read from the database at most this often, so a
+// A user's assigned area (Zone / Districts / Assembly) is re-read from the database at most this often, so a
 // change made in User Management applies within a minute — without signing out.
+// scope_lok_sabha_id is still carried (never shown or assigned): it is the party Lok Sabha level of older users / portal
+// accounts, which designation approvals and older territories still read.
 const SCOPE_REFRESH_MS = 60 * 1000;
 
 export const authOptions = {
@@ -107,7 +109,7 @@ export const authOptions = {
         session.user.scope_zone_id = token.scope_zone_id ?? null;
         session.user.scope_lok_sabha_id = token.scope_lok_sabha_id ?? null;
         session.user.scope_assembly_id = token.scope_assembly_id ?? null;
-        session.user.territory = token.territory ?? null;   // { ls, d, all } — assigned Lok Sabhas / Districts, or null
+        session.user.territory = token.territory ?? null;   // { ls, d, all } — assigned Districts (+ older Lok Sabha list), or null
       }
       return session;
     }

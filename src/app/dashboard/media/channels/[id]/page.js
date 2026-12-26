@@ -83,7 +83,7 @@ function Body({ channelId }) {
         <div className="bg-red-50 border border-red-200 rounded-2xl p-6 text-center text-red-700 text-sm">{error} <button onClick={load} className="ml-2 font-semibold underline">Retry</button></div>
       ) : ch ? (
         <>
-          {/* Channel header — name, Lok Sabha, tone. Debate List only VIEWS/manages
+          {/* Channel header — name, tone. Debate List only VIEWS/manages
               existing debates (BUG 23): scheduling happens from the channel card
               (Schedule Debate), so there is no Add/Schedule button here. */}
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-start justify-between gap-3 flex-wrap">
@@ -92,7 +92,6 @@ function Body({ channelId }) {
               <div>
                 <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{ch.name}</h1>
                 <div className="text-sm text-gray-500 flex items-center gap-2 mt-0.5">
-                  <span>Lok Sabha: <span className="font-medium text-gray-700">{ch.lok_sabha_name || "—"}</span></span>
                   <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${TONE[ch.tone] || TONE.unknown}`}>{ch.tone}</span>
                 </div>
               </div>
@@ -132,7 +131,6 @@ function Body({ channelId }) {
                         <th className="px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Spokesperson No.</th>
                         <th className="px-4 py-3 font-semibold text-gray-600">Title</th>
                         <th className="px-4 py-3 font-semibold text-gray-600">Channel</th>
-                        <th className="px-4 py-3 font-semibold text-gray-600">Lok Sabha</th>
                         <th className="px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Date / Time</th>
                         <th className="px-4 py-3 font-semibold text-gray-600">Spokesperson</th>
                         <th className="px-4 py-3 font-semibold text-gray-600">Status</th>
@@ -146,7 +144,6 @@ function Body({ channelId }) {
                           <td className="px-4 py-3 whitespace-nowrap">{d.spokesperson_number != null ? <span className="inline-flex items-center text-[11px] font-bold uppercase tracking-wide text-[#164FA3] bg-[#164FA3]/10 px-2 py-0.5 rounded-full">Spokesperson {d.spokesperson_number}</span> : <span className="text-gray-300">—</span>}</td>
                           <td className="px-4 py-3 font-medium text-gray-900">{d.topic}</td>
                           <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{ch.name}</td>
-                          <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{ch.lok_sabha_name || <span className="text-gray-300">—</span>}</td>
                           <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{fmtWhen(d)}</td>
                           <td className="px-4 py-3 text-gray-600">{(d.spokespersons || []).length ? d.spokespersons.map((s) => s.name).join(", ") : <span className="text-gray-300">—</span>}</td>
                           <td className="px-4 py-3"><span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${d.status === "aired" ? "bg-blue-100 text-blue-700" : d.status === "live" ? "bg-red-100 text-red-700" : d.status === "cancelled" ? "bg-gray-100 text-gray-400" : "bg-amber-100 text-amber-700"}`}>{d.status}</span></td>

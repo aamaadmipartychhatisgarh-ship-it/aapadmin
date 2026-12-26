@@ -21,7 +21,6 @@ export async function resolveContactCard(id) {
             ld.name AS district_name,
             lw.name AS ward_name,
             ${zoneNameSql("c")} AS zone_name,
-            COALESCE(cls.name, lls.name) AS lok_sabha_name,
             la.name AS assembly_name,
             -- Designation display prefers the contact's OWN designation set
             -- (multi, PROMPT 5); falls back to the linked worker's position or
@@ -34,10 +33,7 @@ export async function resolveContactCard(id) {
        LEFT JOIN workers w ON w.id = c.worker_id
        LEFT JOIN users u ON u.id = c.assigned_to_user_id
        LEFT JOIN locations ld ON ld.id = c.district_id
-       LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-       LEFT JOIN locations lz ON lz.id = lls.parent_id
        LEFT JOIN locations cz ON cz.id = c.zone_id
-       LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
        LEFT JOIN locations la ON la.id = c.assembly_id
        LEFT JOIN locations lw ON lw.id = c.ward_id
        LEFT JOIN designations dsg ON dsg.id = c.designation_id
@@ -47,6 +43,8 @@ export async function resolveContactCard(id) {
   // The Designation–Wing pairs the Contact List renders, so a saved card replaces the list row with the FRESH
   // pairs (never a stale or missing Wing). Loaded separately: a failure there never fails the save response.
   if (rows[0]) await attachDesignationWingLists(rows);
+  // Lok Sabha is no longer a political location: the stored column stays in the DB but is not part of the card.
+  if (rows[0]) delete rows[0].lok_sabha_id;
   return rows[0] || null;
 }
 
@@ -136,7 +134,6 @@ export function compactContactCard(card) {
     designation_name: card.designation_name || null,
     assembly_id: card.assembly_id ?? null, assembly_name: card.assembly_name || null,
     district_id: card.district_id ?? null, district_name: card.district_name || null,
-    lok_sabha_id: card.lok_sabha_id ?? null, lok_sabha_name: card.lok_sabha_name || null,
     zone_id: card.zone_id ?? null, zone_name: card.zone_name || null,
   };
 }

@@ -1,14 +1,14 @@
 import { geoFilter } from "@/lib/geoFilter";
 
-// The caller's "Assigned to You" filters — search, geography (Lok Sabha /
-// District / Assembly), designation, and Call History. Built in ONE place so
+// The caller's "Assigned to You" filters — search, geography (District /
+// Assembly), designation, and Call History. Built in ONE place so
 // the queue list (/api/workspace/queue) and Start Next Call (/api/workspace/claim)
 // apply EXACTLY the same conditions — the blue card always opens the next
 // contact from the same filtered dataset the caller is looking at, never a
 // random/unfiltered one.
 const CALL_HIST_STATUS = { picked: "Phone Picked", not_picked: "Not Picked", busy: "Busy" };
 
-// f: { search, lok_sabha_id, district_id, assembly_id, designation_id, call_history }
+// f: { search, district_id, assembly_id, designation_id, call_history }
 // alias: the contacts table alias used by the caller's query ("c" for the queue,
 //        "contacts" for the claim route). Returns { where, params, active }.
 export function buildAssignedFilters(f = {}, alias = "c") {
@@ -23,7 +23,6 @@ export function buildAssignedFilters(f = {}, alias = "c") {
   }
 
   const geo = geoFilter(alias, {
-    lok_sabha_id: f.lok_sabha_id,
     district_id: f.district_id,
     assembly_id: f.assembly_id,
   });

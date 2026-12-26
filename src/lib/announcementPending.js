@@ -81,7 +81,7 @@ export async function pendingList(view = "pending") {
   const rows = await query(
     `SELECT r.id AS rfa_id, c.id AS contact_id, c.person_name AS name,
             ${hasCd ? DESIGNATION_SQL : "(SELECT dy.name FROM designations dy WHERE dy.id = c.designation_id)"} AS designation,
-            COALESCE(cls.name, lls.name) AS lok_sabha, ld.name AS district, la.name AS vidhan_sabha, lw.name AS block,
+            ld.name AS district, la.name AS vidhan_sabha, lw.name AS block,
             z.id AS zone_id, z.name AS zone_name, r.reviewed_at,
             CASE WHEN d.state = 'announced' THEN 'announced' ELSE 'pending' END AS state,
             CASE WHEN d.state = 'announced' THEN COALESCE(c.announced_on, d.done_at) END AS announced_on,
@@ -92,8 +92,6 @@ export async function pendingList(view = "pending") {
        LEFT JOIN announcement_pending_done d ON d.rfa_review_id = r.id
        LEFT JOIN locations la ON la.id = c.assembly_id
        LEFT JOIN locations ld ON ld.id = c.district_id
-       LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-       LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
        LEFT JOIN locations lw ON lw.id = c.ward_id
        LEFT JOIN locations z ON z.id = ${effectiveZoneSql("c")}
       WHERE r.status = 'Correct' AND r.active_contact_id IS NOT NULL AND r.removed_at IS NULL AND ${stateWhere}
@@ -102,7 +100,7 @@ export async function pendingList(view = "pending") {
   );
   // Only a successfully Correct RfA that is NOT "Already Entered" (same person already in the Contact List) is transferred.
   const dup = await alreadyEnteredMap(rows.map((x) => x.contact_id)).catch(() => new Map());
-  return rows.filter((x) => x.state === "announced" || !dup.has(Number(x.contact_id))).map((x) => ({ ...x, name: x.name || "", designation: x.designation || "", lok_sabha: x.lok_sabha || "", district: x.district || "", vidhan_sabha: x.vidhan_sabha || "", block: x.block || "" }));
+  return rows.filter((x) => x.state === "announced" || !dup.has(Number(x.contact_id))).map((x) => ({ ...x, name: x.name || "", designation: x.designation || "", district: x.district || "", vidhan_sabha: x.vidhan_sabha || "", block: x.block || "" }));
 }
 
 // Record announcement state for RfA reviews and mirror it on each contact.

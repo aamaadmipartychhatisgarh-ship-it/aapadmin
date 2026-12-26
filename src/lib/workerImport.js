@@ -2,6 +2,7 @@ import { query } from "@/lib/db";
 import { WORKER_TYPES } from "@/lib/workerTypes";
 import { norm, DISTRICT_ALIASES, ASSEMBLY_ALIASES } from "@/lib/cgGeoAliases";
 import { buildHeaderIndex } from "@/lib/importHeaders";
+import { districtZoneSql, liveSql } from "@/lib/politicalHierarchy";
 import { splitNameList } from "@/lib/contactFieldConfig";
 import { parseQualificationCells, parseVehicleCell, parseStatusCell } from "@/lib/contactFieldParse";
 import { validateContactPhotoUrl } from "@/lib/contactPhotoUrl";
@@ -104,11 +105,12 @@ export async function parseAndValidateWorkbook(rows, opts = {}) {
   const callerByName = new Map(callerRows.map((r) => [String(r.username).trim().toLowerCase(), r.id]));
   const desigKnown = new Set(desigMaster.map((d) => String(d.name).trim().toLowerCase()));
   const desigIdByName = new Map(desigMaster.map((d) => [String(d.name).trim().toLowerCase(), d.id]));
-  const [zoneRows, lokSabhaRows, districtRows, assemblyRows, wardRows, boothRows, workerRows, membershipRows, contactRows] = await Promise.all([
-    query("SELECT id, name FROM locations WHERE type = 'zone'"),
-    query("SELECT id, name FROM locations WHERE type = 'lok_sabha'"),
-    query("SELECT id, name FROM locations WHERE type = 'district'"),
-    query("SELECT id, name FROM locations WHERE type = 'assembly'"),
+  // Political hierarchy Zone → District → Assembly → Block (Lok Sabha is no longer a location: a "Lok Sabha" column
+  // in the file is ignored). Legacy rows sort first so a live Master Data row of the same name wins the name lookup.
+  const [zoneRows, districtRows, assemblyRows, wardRows, boothRows, workerRows, membershipRows, contactRows] = await Promise.all([
+    query(`SELECT id, name FROM locations WHERE type = 'zone' ORDER BY ${liveSql()} ASC, id`),
+    query(`SELECT d.id, d.name, ${districtZoneSql("d.id")} AS zone_id FROM locations d WHERE d.type = 'district' ORDER BY ${liveSql("d")} ASC, d.id`),
+    query(`SELECT id, name, parent_id FROM locations WHERE type = 'assembly' ORDER BY ${liveSql()} ASC, id`),
     query("SELECT id, name, parent_id FROM locations WHERE type = 'ward'"),
     query("SELECT id, name, parent_id FROM locations WHERE type = 'booth'"),
     workersExists ? query("SELECT id, name, mobile FROM workers") : Promise.resolve([]),
@@ -120,7 +122,8 @@ export async function parseAndValidateWorkbook(rows, opts = {}) {
   // uses to skip contacts that already exist (regardless of stored format).
   const existingNormalizedPhones = new Set(contactRows.map((r) => normalizePhone(r.phone_number)).filter(Boolean));
   const zoneByName = new Map(zoneRows.map((r) => [norm(r.name), r.id]));
-  const lokSabhaByName = new Map(lokSabhaRows.map((r) => [norm(r.name), r.id]));
+  const zoneOfDistrict = new Map(districtRows.map((r) => [r.id, r.zone_id]));
+  const districtOfAssembly = new Map(assemblyRows.map((r) => [r.id, r.parent_id]));
   const districtByName = new Map(districtRows.map((r) => [norm(r.name), r.id]));
   const assemblyByName = new Map(assemblyRows.map((r) => [norm(r.name), r.id]));
   const wardByKey = new Map(wardRows.map((r) => [`${r.parent_id}|${norm(r.name)}`, r.id]));
@@ -175,17 +178,24 @@ export async function parseAndValidateWorkbook(rows, opts = {}) {
     }
 
     const zoneName = norm(get(row, "zone"));
-    const lokSabhaName = norm(get(row, "lok_sabha"));
     const districtName = norm(get(row, "district"));
     const assemblyName = norm(get(row, "assembly"));
     const zoneId = zoneName ? (zoneByName.get(zoneName) || null) : null;
-    const lokSabhaId = lokSabhaName ? (lokSabhaByName.get(lokSabhaName) || null) : null;
-    const districtId = resolveLoc(districtName, districtByName, DISTRICT_ALIASES);
-    const assemblyId = resolveLoc(assemblyName, assemblyByName, ASSEMBLY_ALIASES);
+    let districtId = resolveLoc(districtName, districtByName, DISTRICT_ALIASES);
+    let assemblyId = resolveLoc(assemblyName, assemblyByName, ASSEMBLY_ALIASES);
     if (zoneName && !zoneId) reasons.push(`Invalid zone "${get(row, "zone")}"`);
-    if (lokSabhaName && !lokSabhaId) reasons.push(`Invalid lok sabha "${get(row, "lok_sabha")}"`);
     if (districtName && !districtId) { summary.invalid_district++; unmatchedDistricts.add(districtName); reasons.push(`Invalid district "${get(row, "district")}"`); }
     if (assemblyName && !assemblyId) { summary.invalid_assembly++; unmatchedAssemblies.add(assemblyName); reasons.push(`Invalid assembly "${get(row, "assembly")}"`); }
+    // Never save an invalid combination: a District outside the row's Zone, or an Assembly outside its District, is
+    // reported and not saved (the levels above it still are).
+    if (zoneId && districtId && zoneOfDistrict.get(districtId) !== zoneId) {
+      summary.invalid_district++; reasons.push(`District "${get(row, "district")}" does not belong to Zone "${get(row, "zone")}" — District / Assembly / Block not saved`);
+      districtId = null; assemblyId = null;
+    }
+    if (districtId && assemblyId && districtOfAssembly.get(assemblyId) !== districtId) {
+      summary.invalid_assembly++; reasons.push(`Assembly "${get(row, "assembly")}" does not belong to District "${get(row, "district")}" — Assembly / Block not saved`);
+      assemblyId = null;
+    }
 
     const blockRaw = String(get(row, "block") || "").trim();
     const boothRaw = String(get(row, "booth") || "").trim();
@@ -288,7 +298,7 @@ export async function parseAndValidateWorkbook(rows, opts = {}) {
     if (reasons.length) rowErrors.push({ row: rowNum, name, mobile: phone || "", severity: "warning", reasons });
 
     validRows.push({
-      row: rowNum, name, phone, phoneKey, zoneId, lokSabhaId, districtId, assemblyId, wardId, boothId, address,
+      row: rowNum, name, phone, phoneKey, zoneId, districtId, assemblyId, wardId, boothId, address,
       position, workerType, membershipNo, extra, desigRows,
     });
   }

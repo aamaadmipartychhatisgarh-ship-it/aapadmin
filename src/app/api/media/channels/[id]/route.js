@@ -5,13 +5,13 @@ import { canAccessMedia } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { ensureNewsChannelsSeed } from "@/lib/newsChannelsSeed";
 
-// BUG 24 — Edit a news channel (name + Lok Sabha + optional tone/contacts). Lok
-// Sabha is now editable (it wasn't before): validated against the master.
+// BUG 24 — Edit a news channel (name + optional tone/contacts). A channel is no longer mapped to a Lok Sabha: any
+// lok_sabha_id in the body is ignored and the stored value of older rows is left untouched.
 export async function PUT(req, { params }) {
   try {
     const session = await getServerSession(authOptions);
     if (!session || !canAccessMedia(session)) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    await ensureNewsChannelsSeed(); // ensure lok_sabha_id column exists
+    await ensureNewsChannelsSeed();
     const { id } = await params;
     const d = await req.json().catch(() => ({}));
 
@@ -20,15 +20,6 @@ export async function PUT(req, { params }) {
       const name = String(d.name ?? "").trim();
       if (!name) return NextResponse.json({ message: "Channel name is required." }, { status: 400 });
       sets.push("name = ?"); vals.push(name);
-    }
-    if ("lok_sabha_id" in d) {
-      if (d.lok_sabha_id == null || d.lok_sabha_id === "" || !/^\d+$/.test(String(d.lok_sabha_id))) {
-        return NextResponse.json({ message: "Please select a Lok Sabha." }, { status: 400 });
-      }
-      const lokSabhaId = Number(d.lok_sabha_id);
-      const [ls] = await query("SELECT id FROM locations WHERE id = ? AND type = 'lok_sabha'", [lokSabhaId]);
-      if (!ls) return NextResponse.json({ message: "The selected Lok Sabha no longer exists. Refresh and try again." }, { status: 400 });
-      sets.push("lok_sabha_id = ?"); vals.push(lokSabhaId);
     }
     for (const f of ["contact_email", "contact_phone", "tone", "sort_order"]) {
       if (f in d) { sets.push(`${f} = ?`); vals.push(d[f] === "" ? null : d[f]); }

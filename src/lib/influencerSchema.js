@@ -1,5 +1,6 @@
 import { query } from "@/lib/db";
 import { influencerPhoneKey } from "@/lib/influencerColumns";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 
 // Schema for the Super-Admin-only Influencer module. One table holds the full
 // structured profile; multi-value fields (key activities) are stored as a JSON
@@ -217,24 +218,23 @@ export async function getInfluencerColumns() {
 export const JOINED_BY_COLUMNS = ["joined_by_contact_id", "joined_by_phone", "joined_by_name"];
 
 // Resolve an assembly's full location chain from master data (DB-driven):
-//   assembly → district → lok_sabha → zone (via locations.parent_id).
-// Returns ids + names, with nulls where the mapping is incomplete (never throws).
+//   assembly → district → zone (via locations.parent_id; districtZoneSql also covers an older district under a Lok Sabha).
+// Returns ids + names, with nulls where the mapping is incomplete (never throws). Lok Sabha is no longer a political location,
+// so it is not resolved (the stored lok_sabha_id / lok_sabha_name of older rows stay untouched).
 export async function resolveAssemblyHierarchy(assemblyId) {
   const empty = {
     assembly_id: null, assembly_name: null, district_id: null, district_name: null,
-    lok_sabha_id: null, lok_sabha_name: null, zone_id: null, zone_name: null,
+    zone_id: null, zone_name: null,
   };
   if (assemblyId == null || String(assemblyId).trim() === "") return empty;
   try {
     const [row] = await query(
       `SELECT a.id AS assembly_id, a.name AS assembly_name,
               d.id AS district_id, d.name AS district_name,
-              l.id AS lok_sabha_id, l.name AS lok_sabha_name,
               z.id AS zone_id, z.name AS zone_name
          FROM locations a
          LEFT JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-         LEFT JOIN locations l ON l.id = d.parent_id AND l.type = 'lok_sabha'
-         LEFT JOIN locations z ON z.id = l.parent_id AND z.type = 'zone'
+         LEFT JOIN locations z ON z.id = ${districtZoneSql("d.id")} AND z.type = 'zone'
         WHERE a.id = ? AND a.type = 'assembly'`,
       [assemblyId]
     );

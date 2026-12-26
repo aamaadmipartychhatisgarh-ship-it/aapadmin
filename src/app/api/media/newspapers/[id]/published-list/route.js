@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 
 // GET /api/media/newspapers/[id]/published-list — the complete published records
 // for ONE newspaper, loaded by newspaper ID (never by name). Returns the
-// newspaper (with its Lok Sabha mapping + total published) and every press_note
-// keyed to it, each carrying the newspaper's Lok Sabha for the Lok Sabha filter.
+// newspaper (with its total published) and every press_note keyed to it. (Lok Sabha is no longer a
+// political location: it is neither returned nor filterable here.)
 export async function GET(_req, { params }) {
   try {
     const session = await getServerSession(authOptions);
@@ -20,21 +20,16 @@ export async function GET(_req, { params }) {
     if (!/^\d+$/.test(String(id))) return NextResponse.json({ message: "Invalid newspaper id." }, { status: 400 });
 
     const [np] = await query(
-      `SELECT np.id, np.name, np.lok_sabha_id, np.lok_sabha_all, ls.name AS lok_sabha_name
-         FROM newspapers np
-         LEFT JOIN locations ls ON ls.id = np.lok_sabha_id AND ls.type = 'lok_sabha'
-        WHERE np.id = ?`,
+      `SELECT np.id, np.name FROM newspapers np WHERE np.id = ?`,
       [id]
     );
     if (!np) return NextResponse.json({ message: "Newspaper not found." }, { status: 404 });
 
     const records = await query(
       `SELECT pn.id, pn.title, pn.summary, pn.kind, pn.sentiment, pn.coverage_date, pn.file_url,
-              pn.newspaper_id, pn.lok_sabha_id AS pub_lok_sabha_id,
-              np.name AS newspaper_name, np.lok_sabha_id, np.lok_sabha_all, ls.name AS lok_sabha_name
+              pn.newspaper_id, np.name AS newspaper_name
          FROM press_notes pn
          JOIN newspapers np ON np.id = pn.newspaper_id
-         LEFT JOIN locations ls ON ls.id = np.lok_sabha_id AND ls.type = 'lok_sabha'
         WHERE pn.newspaper_id = ?
         ORDER BY pn.coverage_date DESC, pn.id DESC`,
       [id]
@@ -44,8 +39,6 @@ export async function GET(_req, { params }) {
       newspaper: {
         id: np.id,
         name: np.name,
-        lok_sabha_all: !!Number(np.lok_sabha_all),
-        lok_sabha_name: np.lok_sabha_name || null,
         total_published: records.length,
       },
       records,

@@ -1,22 +1,21 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { normalizeRole, ROLES, canAccessSocial } from "@/lib/permissions";
+import { canAccessSocial } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { resolveRange } from "@/lib/reports/timeRanges";
 import { ensureSocialPageSchema } from "@/lib/socialPageSchema";
 import { ensureSocialPostSchema } from "@/lib/socialPostSchema";
+import { ensureSocialPageArea, socialPageScope, pageAreaSelect } from "@/lib/socialFollowers";
 
 // Always per-request (session-dependent) — never a cached/prerendered response.
 export const dynamic = "force-dynamic";
 
 // GET /api/social-management/dashboard — per-page yesterday stats (Total/
 // Scheduled/Published/Failed posts + engagement), grouped into Facebook/
-// Instagram/Combined totals. Same role-based Lok-Sabha scoping as the main
-// aggregate route (src/app/api/social-management/route.js) — duplicated
-// rather than shared since that route doesn't export it, matching this
-// module's existing self-contained-per-route convention.
+// Instagram/Combined totals. Same role-based Zone / District page scoping as the main
+// aggregate route (lib/socialFollowers socialPageScope).
 export async function GET(req) {
   try {
     const session = await getServerSession(authOptions);
@@ -35,24 +34,9 @@ export async function GET(req) {
     // can never trigger a 500 on missing schema.
     await ensureSocialPageSchema();
     await ensureSocialPostSchema();
+    await ensureSocialPageArea();
 
-    const role = normalizeRole(session.user.role);
-    const u = session.user;
-    let lsFilter = "";
-    const lsParams = [];
-    if (role === ROLES.ZONE_ADMIN && u.scope_zone_id) {
-      lsFilter = "AND sp.lok_sabha_id IN (SELECT id FROM locations WHERE type='lok_sabha' AND parent_id = ?)";
-      lsParams.push(u.scope_zone_id);
-    } else if (role === ROLES.DISTRICT_ADMIN && u.home_district_id) {
-      lsFilter = "AND sp.lok_sabha_id = (SELECT parent_id FROM locations WHERE id = ?)";
-      lsParams.push(u.home_district_id);
-    } else if (role === ROLES.ASSEMBLY_ADMIN && u.scope_assembly_id) {
-      lsFilter = `AND sp.lok_sabha_id = (
-        SELECT ld.parent_id FROM locations ld
-        WHERE ld.id = (SELECT parent_id FROM locations WHERE id = ?)
-      )`;
-      lsParams.push(u.scope_assembly_id);
-    }
+    const { where: pageScopeSql, params: pageScopeParams } = socialPageScope(session, "sp");
 
     // Selected day for the Page-wise Daily Post Status (BUG 5): a ?date=YYYY-MM-DD
     // calendar date, defaulting to TODAY (app/IST convention via resolveRange).
@@ -65,7 +49,7 @@ export async function GET(req) {
     // with a 0 count), with that day's post breakdown. Page names come straight
     // from the master (sp.handle); counts come from the real post records.
     const pages = await query(
-      `SELECT sp.id, sp.platform, sp.handle, sp.lok_sabha_name,
+      `SELECT sp.id, sp.platform, sp.handle, ${pageAreaSelect("sp")},
               COUNT(p.id) AS total_posts,
               SUM(CASE WHEN p.publish_status = 'scheduled' THEN 1 ELSE 0 END) AS scheduled_posts,
               SUM(CASE WHEN p.publish_status = 'published' THEN 1 ELSE 0 END) AS published_posts,
@@ -75,14 +59,14 @@ export async function GET(req) {
          FROM social_pages sp
          LEFT JOIN social_posts p ON p.page_id = sp.id
               AND DATE(COALESCE(p.posted_at, p.scheduled_at, p.created_at)) = ?
-        WHERE sp.is_active = 1 ${lsFilter}
-        GROUP BY sp.id, sp.platform, sp.handle, sp.lok_sabha_name
-        ORDER BY sp.platform, sp.lok_sabha_name, sp.handle`,
-      [day, ...lsParams]
+        WHERE sp.is_active = 1 ${pageScopeSql}
+        GROUP BY sp.id, sp.platform, sp.handle, sp.zone_id, sp.district_id
+        ORDER BY sp.platform, area_name, sp.handle`,
+      [day, ...pageScopeParams]
     );
 
     const cast = (p) => ({
-      id: p.id, platform: p.platform, handle: p.handle, lok_sabha_name: p.lok_sabha_name,
+      id: p.id, platform: p.platform, handle: p.handle, zone_name: p.zone_name || null, district_name: p.district_name || null, area_name: p.area_name || null,
       total_posts: Number(p.total_posts), scheduled_posts: Number(p.scheduled_posts),
       published_posts: Number(p.published_posts), failed_posts: Number(p.failed_posts),
       engagement: Number(p.views) + Number(p.likes) + Number(p.comments) + Number(p.shares),
@@ -102,17 +86,17 @@ export async function GET(req) {
       `SELECT COUNT(*) AS total_posts,
               COALESCE(SUM(p.publish_status = 'scheduled'), 0) AS scheduled_posts
          FROM social_posts p JOIN social_pages sp ON sp.id = p.page_id
-        WHERE sp.is_active = 1 ${lsFilter}`,
-      lsParams
+        WHERE sp.is_active = 1 ${pageScopeSql}`,
+      pageScopeParams
     );
     // Follower totals per platform = SUM of that platform's page followers (the
     // app's defined aggregation — never one page's number).
     const folRows = await query(
       `SELECT sp.platform, COALESCE(SUM(sp.followers), 0) AS followers
          FROM social_pages sp
-        WHERE sp.is_active = 1 ${lsFilter}
+        WHERE sp.is_active = 1 ${pageScopeSql}
         GROUP BY sp.platform`,
-      lsParams
+      pageScopeParams
     );
     const byPlatform = {};
     for (const r of folRows) byPlatform[r.platform] = Number(r.followers) || 0;

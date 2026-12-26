@@ -381,7 +381,7 @@ function OverviewTab({ data }) {
                     {/* Page-wise daily post status (done / not done, today's count) was
                         removed from the dashboard — this list shows the page + followers. */}
                     <div className="font-semibold text-sm truncate text-gray-900">{p.handle}</div>
-                    <div className="text-xs truncate text-gray-400">{p.lok_sabha_name || "—"}</div>
+                    <div className="text-xs truncate text-gray-400">{p.area_name || "All Zones"}</div>
                   </div>
                   <div className="flex items-stretch gap-3 shrink-0 text-right">
                     <div>
@@ -459,7 +459,7 @@ function PagesTab({ data, onReload }) {
                           <span className="truncate">{p.handle}</span>
                         </div>
                         <div className={`text-xs truncate ${noPostToday(p) ? "text-red-500 font-medium" : "text-gray-500"}`}>
-                          {noPostToday(p) ? "Today's post not completed" : (p.lok_sabha_name || "—")}
+                          {noPostToday(p) ? "Today's post not completed" : (p.area_name || "All Zones")}
                         </div>
                       </div>
                       <button onClick={() => setEditing(p)} title="Edit page / followers" className="p-1.5 text-gray-300 hover:text-[#164FA3] hover:bg-blue-50 rounded-lg opacity-0 group-hover:opacity-100"><Pencil size={13} /></button>
@@ -482,8 +482,8 @@ function PagesTab({ data, onReload }) {
   );
 }
 
-// Add / Edit a page in the Social Media Master: platform + page name +
-// Followers (the admin follower-update mechanism, BUG 4). Add → POST, Edit →
+// Add / Edit a page in the Social Media Master: platform + page name + optional
+// area (Zone → District; none = all zones) + Followers (the admin follower-update mechanism, BUG 4). Add → POST, Edit →
 // PUT /api/social-management/pages/[id]. Duplicate names per platform are
 // rejected server-side.
 function PageModal({ onClose, onSaved, editing }) {
@@ -496,6 +496,20 @@ function PageModal({ onClose, onSaved, editing }) {
   // permanent URL; Remove sets it back to null. The chosen value is persisted
   // to social_pages.photo_url when the page is saved below.
   const [photoUrl, setPhotoUrl] = useState(editing?.photo_url || null);
+  // Optional area from Master Data: Zone, then a District of that Zone. Changing the Zone resets the District.
+  const [zoneId, setZoneId] = useState(editing?.zone_id ? String(editing.zone_id) : "");
+  const [districtId, setDistrictId] = useState(editing?.district_id ? String(editing.district_id) : "");
+  const [zones, setZones] = useState([]);
+  const [districts, setDistricts] = useState([]);
+  useEffect(() => {
+    fetch("/api/locations?type=zone", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => setZones(d.locations || [])).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!zoneId) return undefined;
+    let alive = true;
+    fetch(`/api/locations?type=district&zone_id=${zoneId}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => { if (alive) setDistricts(d.locations || []); }).catch(() => {});
+    return () => { alive = false; };
+  }, [zoneId]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   async function save() {
@@ -511,7 +525,7 @@ function PageModal({ onClose, onSaved, editing }) {
         method, headers: { "Content-Type": "application/json" },
         // Always send photo_url so a changed DP is saved, a removed DP (null)
         // clears only that column, and an untouched DP is preserved on edit.
-        body: JSON.stringify({ platform, handle: name, followers: fol, photo_url: photoUrl ?? null }),
+        body: JSON.stringify({ platform, handle: name, followers: fol, photo_url: photoUrl ?? null, zone_id: zoneId || null, district_id: districtId || null }),
       });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(b.message || "Could not save the page.");
@@ -546,6 +560,22 @@ function PageModal({ onClose, onSaved, editing }) {
         <div>
           <label className="block text-xs font-semibold text-gray-500 mb-1">Page Name *</label>
           <input autoFocus value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="e.g. AAP Raipur Official" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#164FA3]/30" />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Zone</label>
+            <select value={zoneId} onChange={(e) => { setZoneId(e.target.value); setDistrictId(""); setDistricts([]); }} data-testid="page-zone" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#164FA3]/30">
+              <option value="">All Zones</option>
+              {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">District</label>
+            <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} disabled={!zoneId} data-testid="page-district" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#164FA3]/30 disabled:bg-gray-50">
+              <option value="">{zoneId ? "All Districts" : "Select a Zone first"}</option>
+              {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </div>
         </div>
         <div>
           <label className="block text-xs font-semibold text-gray-500 mb-1">Followers</label>
@@ -904,7 +934,7 @@ function DestinationPicker({ allPages, block, patch }) {
                 {pagesForK.map((pg) => (
                   <label key={pg.id} className="flex items-center gap-2 text-sm text-gray-700 px-1.5 py-1 rounded hover:bg-gray-50 cursor-pointer">
                     <input type="checkbox" checked={!!dest[pg.id]} onChange={() => togglePage(pg)} className="accent-[#164FA3]" />
-                    <span className="truncate">{pg.handle}{pg.lok_sabha_name ? ` · ${pg.lok_sabha_name}` : ""}</span>
+                    <span className="truncate">{pg.handle}{pg.area_name ? ` · ${pg.area_name}` : ""}</span>
                   </label>
                 ))}
               </div>

@@ -5,7 +5,7 @@ import { canAccessSocial } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { ensureSocialPageSchema } from "@/lib/socialPageSchema";
-import { recordFollowerSnapshot } from "@/lib/socialFollowers";
+import { recordFollowerSnapshot, ensureSocialPageArea, resolvePageArea } from "@/lib/socialFollowers";
 
 // The Social Media Master supports exactly these three networks (BUG 1). Kept in
 // sync with the PLATFORM map in the social-management UI and the
@@ -17,6 +17,7 @@ export async function POST(req) {
     const session = await getServerSession(authOptions);
     if (!(await pageAllowed(session, "social_management", session && canAccessSocial(session)))) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     await ensureSocialPageSchema();
+    await ensureSocialPageArea();
     const d = await req.json();
     // Platform is restricted to the three supported networks (Social Media
     // Master, BUG 1). Handle = the page name.
@@ -36,19 +37,17 @@ export async function POST(req) {
     );
     if (dup) return NextResponse.json({ message: `"${handle}" already exists under ${platform}.` }, { status: 409 });
 
-    // Resolve lok_sabha_name if a location id was passed without name.
-    let lokSabhaName = d.lok_sabha_name || null;
-    if (d.lok_sabha_id && !lokSabhaName) {
-      const [ls] = await query("SELECT name FROM locations WHERE id = ?", [d.lok_sabha_id]);
-      lokSabhaName = ls?.name || null;
-    }
+    // Optional area (Zone / District, validated against Master Data; none = state-wide). Lok Sabha is no longer a political
+    // location: any lok_sabha_id / lok_sabha_name in the body is ignored and never written (new rows carry NULL).
+    const area = await resolvePageArea(d);
+    if (area.error) return NextResponse.json({ message: area.error }, { status: 400 });
     // DP (photo_url) is a durable /uploads/<uuid> URL from the shared uploader;
     // empty/missing → NULL (no DP).
     const photoUrl = typeof d.photo_url === "string" && d.photo_url.trim() ? d.photo_url.trim() : null;
     const res = await query(
-      `INSERT INTO social_pages (lok_sabha_id, lok_sabha_name, platform, handle, url, followers, managed_by_user_id, photo_url, is_active)
+      `INSERT INTO social_pages (zone_id, district_id, platform, handle, url, followers, managed_by_user_id, photo_url, is_active)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-      [d.lok_sabha_id || null, lokSabhaName, platform, handle, d.url || null,
+      [area.zone_id, area.district_id, platform, handle, d.url || null,
        Number(d.followers) || 0, d.managed_by_user_id || null, photoUrl]
     );
     await recordFollowerSnapshot(res.insertId, Number(d.followers) || 0, "create", session?.user?.id ?? null).catch((e) => console.error("follower snapshot:", e?.message));

@@ -68,7 +68,6 @@ export async function POST(req) {
       if (statusCond) where += ` AND ${statusCond}`;
       const person = buildContactPersonFilter({
         zone_id: body.zone_id,
-        lok_sabha_id: body.lok_sabha_id,
         district_id: body.district_id,
         assembly_ids: idList(body.assembly_ids ?? body.assembly_id),
         designation_ids: idList(body.designation_ids ?? body.designation_id),

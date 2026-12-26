@@ -3,6 +3,7 @@ import { normalizeMobile } from "@/lib/registrationSchema";
 import { last10Sql } from "@/lib/phone";
 import { syncContactDesignations } from "@/lib/contactDesignations";
 import { hasApprovalStatusColumn } from "@/lib/contactExtras";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 
 // Worker Registration → Contact conversion.
 //
@@ -148,16 +149,14 @@ export async function convertRegistrationToContact({ registrationId, userId, mod
       await conn.commit();
       return { status: 200, message: `Linked to the existing contact ${dups[0].person_name || ""} (#${existingId}) — no new contact was created.`, contact_id: existingId, linked_existing: true };
     }
-    // Location: the registration's Assembly (+ its District / Lok Sabha / Zone
-    // above it) and Block (stored on contacts as ward_id, the Block level).
-    let geo = { district_id: null, lok_sabha_id: null, zone_id: null };
+    // Location: the registration's Assembly (+ its District / Zone above it — Zone → District → Assembly → Block)
+    // and Block (stored on contacts as ward_id, the Block level). Lok Sabha is no longer a location: never written.
+    let geo = { district_id: null, zone_id: null };
     if (p.assembly_id) {
       const [[g]] = await conn.query(
-        `SELECT ld.id AS district_id, lls.id AS lok_sabha_id, lz.id AS zone_id
+        `SELECT ld.id AS district_id, ${districtZoneSql("ld.id")} AS zone_id
            FROM locations la
            LEFT JOIN locations ld ON ld.id = la.parent_id AND ld.type = 'district'
-           LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-           LEFT JOIN locations lz ON lz.id = lls.parent_id AND lz.type = 'zone'
           WHERE la.id = ? AND la.type = 'assembly'`, [p.assembly_id]
       );
       if (g) geo = g;
@@ -179,7 +178,7 @@ export async function convertRegistrationToContact({ registrationId, userId, mod
     const desired = {
       person_name: name, phone_number: mobile, address: p.address || null,
       assembly_id: p.assembly_id || null, district_id: geo.district_id || null,
-      lok_sabha_id: geo.lok_sabha_id || null, zone_id: geo.zone_id || null,
+      zone_id: geo.zone_id || null,
       ward_id: p.block_id || null, designation_id: p.designation_id || null,
       photo_url: photo, remarks, created_by_user_id: userId || null,
       source_registration_id: p.id,
@@ -261,13 +260,11 @@ export async function syncLinkedContact(registrationId, before) {
     for (const [k, col] of Object.entries(SYNC_MAP)) if (have.has(col) && changed(k)) { sets.push(`${col} = ?`); vals.push(p[k]); }
     if (changed("assembly_id") && have.has("assembly_id")) {
       const [g] = await query(
-        `SELECT ld.id AS district_id, lls.id AS lok_sabha_id, lz.id AS zone_id FROM locations la
+        `SELECT ld.id AS district_id, ${districtZoneSql("ld.id")} AS zone_id FROM locations la
            LEFT JOIN locations ld ON ld.id = la.parent_id AND ld.type = 'district'
-           LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-           LEFT JOIN locations lz ON lz.id = lls.parent_id AND lz.type = 'zone'
           WHERE la.id = ? AND la.type = 'assembly'`, [p.assembly_id]);
       sets.push("assembly_id = ?"); vals.push(p.assembly_id);
-      for (const k of ["district_id", "lok_sabha_id", "zone_id"]) if (g?.[k] && have.has(k)) { sets.push(`${k} = ?`); vals.push(g[k]); }
+      for (const k of ["district_id", "zone_id"]) if (g?.[k] && have.has(k)) { sets.push(`${k} = ?`); vals.push(g[k]); }
     }
     if (changed("mobile")) {
       const m = normalizeMobile(p.mobile);

@@ -11,6 +11,10 @@ import { ensureSpokespersonNumberSchema } from "@/lib/spokespersonNumber";
 import { mediaDateFilter } from "@/lib/mediaDateFilter";
 import { resolveRange } from "@/lib/reports/timeRanges";
 
+// Lok Sabha is no longer a political location: the stored lok_sabha_id / lok_sabha_all columns of newspapers, channels,
+// press notes and debates stay in the DB untouched but are not sent to the Media hub.
+const omitLs = (rows) => rows.map(({ lok_sabha_id: _a, lok_sabha_all: _b, ...r }) => r);
+
 // Aggregated GET for the Media hub page.
 export async function GET(req) {
   try {
@@ -41,7 +45,7 @@ export async function GET(req) {
     // conferences show a number and new ones auto-increment (lowest available).
     await ensureSpokespersonNumberSchema("debates");
     await ensureSpokespersonNumberSchema("press_conferences");
-    const newspapers = await query(`SELECT * FROM newspapers ORDER BY sort_order, name`);
+    const newspapers = omitLs(await query(`SELECT * FROM newspapers ORDER BY sort_order, name`));
 
     // Per-newspaper positive / negative coverage counts — the SAME source of
     // truth (press_notes.sentiment keyed by newspaper_id) that the Analytics
@@ -50,52 +54,48 @@ export async function GET(req) {
     // zero coverage in range → 0/0), and press_notes→newspaper is many-to-one
     // so each coverage row is counted exactly once (no duplicate counting).
     const newspaperStats = await query(
-      `SELECT np.id, np.name, np.lok_sabha_id, np.lok_sabha_all, ls.name AS lok_sabha_name,
+      `SELECT np.id, np.name,
               COALESCE(SUM(pn.sentiment = 'positive'), 0) AS positive,
               COALESCE(SUM(pn.sentiment = 'negative'), 0) AS negative,
               COUNT(pn.id) AS total
          FROM newspapers np
-         LEFT JOIN locations ls ON ls.id = np.lok_sabha_id AND ls.type = 'lok_sabha'
          LEFT JOIN press_notes pn ON pn.newspaper_id = np.id${noteFilter.clause}
-        GROUP BY np.id, np.name, np.lok_sabha_id, np.lok_sabha_all, ls.name
+        GROUP BY np.id, np.name
         ORDER BY np.sort_order, np.name`,
       noteFilter.params
     );
 
-    const channels = await query(
-      `SELECT nc.*, ls.name AS lok_sabha_name,
+    const channels = omitLs(await query(
+      `SELECT nc.*,
               (SELECT COUNT(*) FROM debates d WHERE d.channel_id = nc.id) AS total_debates
          FROM news_channels nc
-         LEFT JOIN locations ls ON ls.id = nc.lok_sabha_id AND ls.type = 'lok_sabha'
         ORDER BY nc.sort_order, nc.name`
-    );
+    ));
     const spokespersons = await query(`SELECT * FROM spokespersons ORDER BY name`);
     const journalists = await query(`SELECT * FROM journalists ORDER BY name`);
 
-    const recentNotes = await query(
-      `SELECT pn.*, np.name AS newspaper_name,
-              np.lok_sabha_id, np.lok_sabha_all, ls.name AS lok_sabha_name
+    const recentNotes = omitLs(await query(
+      `SELECT pn.*, np.name AS newspaper_name
          FROM press_notes pn
          LEFT JOIN newspapers np ON np.id = pn.newspaper_id
-         LEFT JOIN locations ls ON ls.id = np.lok_sabha_id AND ls.type = 'lok_sabha'
         WHERE 1=1${noteFilter.clause}
         ORDER BY pn.coverage_date DESC, pn.id DESC LIMIT ${listLimit}`,
       noteFilter.params
-    );
+    ));
 
     // Default view shows upcoming debates (from a week ago onward); a date filter
     // instead shows exactly the selected range (past included), newest first.
     const debWhere = debFilter.clause
       ? `WHERE 1=1${debFilter.clause}`
       : `WHERE d.debate_date >= CURDATE() - INTERVAL 7 DAY`;
-    const upcomingDebates = await query(
+    const upcomingDebates = omitLs(await query(
       `SELECT d.*, c.name AS channel_name,
               (SELECT COUNT(*) FROM debate_assignments da WHERE da.debate_id = d.id) AS assignee_count
          FROM debates d LEFT JOIN news_channels c ON c.id = d.channel_id
         ${debWhere}
         ORDER BY d.debate_date ${debFilter.clause ? "DESC" : "ASC"}, d.debate_time ASC LIMIT ${listLimit}`,
       debFilter.params
-    );
+    ));
     // Attach the assigned spokespersons (id + name) to each debate so the edit
     // form can pre-select them and the list can show the names. One grouped
     // query, not an N+1 loop.

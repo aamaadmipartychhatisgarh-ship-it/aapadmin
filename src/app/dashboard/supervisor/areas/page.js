@@ -6,7 +6,6 @@ import { Download } from "lucide-react";
 
 const LEVELS = [
   { key: "zone", label: "Zone" },
-  { key: "lok_sabha", label: "Lok Sabha" },
   { key: "district", label: "District" },
   { key: "assembly", label: "Vidhan Sabha" },
   { key: "ward", label: "Block" },

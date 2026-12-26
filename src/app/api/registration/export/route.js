@@ -12,7 +12,7 @@ import { visibleWorkerColumns } from "@/lib/workerPerformanceColumns";
 //   ?report=registrations  every person + the worker who added them (default)
 //   ?report=workers        worker-wise performance — the same ranked list the
 //                          dashboard shows, but EVERY matching worker (no Top-N
-//                          cut), with Lok Sabha / Assembly from the worker's
+//                          cut), with Zone / District / Assembly from the worker's
 //                          Contact; &format=xlsx / &format=pdf too
 //   ?report=blocks         block-wise (Area/Booth) performance (Top 100)
 //   &format=pdf            (registrations only) the same filtered, scoped list as a PDF
@@ -62,9 +62,9 @@ export async function GET(req) {
       if (searchParams.get("wsearch")) f.search = String(searchParams.get("wsearch")).trim().slice(0, 80) || null;   // the table's search box
       // The dashboard's Worker-wise Performance rows with the same filters, scope and ranking order — but EVERY matching
       // worker: a downloaded report is never cut to the on-screen Top-N (worker_limit only sizes the dashboard's own list).
-      // The same Lok Sabha / Assembly filter as the screen (one resolution, applied in the query).
-      const workerIds = await workerIdsForLocation({ campaignId: f.campaignId, lokSabhaId: f.lokSabhaId, districtId: f.districtId, assemblyId: f.assemblyId, workerScope });
-      // Every worker export (the Workers & Links roster Export / PDF, the Worker-wise Performance Excel / PDF and the Lok Sabha-wise /
+      // The same Zone / District / Assembly filter as the screen (one resolution, applied in the query).
+      const workerIds = await workerIdsForLocation({ campaignId: f.campaignId, zoneId: f.zoneId, districtId: f.districtId, assemblyId: f.assemblyId, workerScope });
+      // Every worker export (the Workers & Links roster Export / PDF, the Worker-wise Performance Excel / PDF and the Zone-wise / District-wise /
       // Assembly-wise PDFs) contains EVERY worker matching its filters.
       let rows;
       {
@@ -80,20 +80,21 @@ export async function GET(req) {
       }
       if (searchParams.get("format") === "pdf") {
         const criteria = describeFilters(searchParams, session, f).filter((c) => !/^(Type|Source|Status):/.test(c));
-        if (f.lokSabhaId || f.districtId || f.assemblyId) {
-          const names = await query(`SELECT id, name FROM locations WHERE id IN (?, ?, ?)`, [f.lokSabhaId || 0, f.districtId || 0, f.assemblyId || 0]);
+        if (f.zoneId || f.districtId || f.assemblyId) {
+          const names = await query(`SELECT id, name FROM locations WHERE id IN (?, ?, ?)`, [f.zoneId || 0, f.districtId || 0, f.assemblyId || 0]);
           const nm = (id) => names.find((n) => Number(n.id) === Number(id))?.name || `#${id}`;
-          if (f.lokSabhaId) criteria.push(`Lok Sabha: ${nm(f.lokSabhaId)}`);
+          if (f.zoneId) criteria.push(`Zone: ${nm(f.zoneId)}`);
           if (f.districtId) criteria.push(`District: ${nm(f.districtId)}`);
           if (f.assemblyId) criteria.push(`Assembly: ${nm(f.assemblyId)}`);
         }
         criteria.push(`All ${rows.length} matching workers`);
-        // ?group=lok_sabha | assembly: the Lok Sabha-wise / Assembly-wise PDF - the same filtered rows, preceded by a count summary.
-        const group = ["lok_sabha", "district", "assembly"].includes(searchParams.get("group")) ? searchParams.get("group") : null;
+        // ?group=zone | district | assembly: the Zone-wise / District-wise / Assembly-wise PDF - the same filtered rows, preceded by a
+        // count summary.
+        const group = ["zone", "district", "assembly"].includes(searchParams.get("group")) ? searchParams.get("group") : null;
         const buf = await buildWorkerPerformancePdf(rows, { criteria, group });
         return new NextResponse(new Uint8Array(buf), {
           status: 200,
-          headers: { ...NO_STORE, "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${registrationPdfFilename(group === "lok_sabha" ? "AAP_LokSabha_wise_Performance" : group === "district" ? "AAP_District_wise_Performance" : group === "assembly" ? "AAP_Assembly_wise_Performance" : "AAP_Worker_Performance")}"` },
+          headers: { ...NO_STORE, "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${registrationPdfFilename(group === "zone" ? "AAP_Zone_wise_Performance" : group === "district" ? "AAP_District_wise_Performance" : group === "assembly" ? "AAP_Assembly_wise_Performance" : "AAP_Worker_Performance")}"` },
         });
       }
       // Columns = the dashboard table's (one shared configuration), for Excel and CSV alike.

@@ -46,7 +46,6 @@ export async function GET(req) {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search");
     const zone_id = searchParams.get("zone_id");
-    const lok_sabha_id = searchParams.get("lok_sabha_id");
     const district_id = searchParams.get("district_id");
     const assembly_ids = idList(searchParams.get("assembly_ids") || searchParams.get("assembly_id"));
     const designation_ids = idList(searchParams.get("designation_ids") || searchParams.get("designation_id"));
@@ -73,7 +72,7 @@ export async function GET(req) {
     // ---- Filters (identical semantics to the Contacts dashboard) ----
     let where = " WHERE 1=1";
     const params = [];
-    const person = buildContactPersonFilter({ zone_id, lok_sabha_id, district_id, assembly_ids, designation_ids });
+    const person = buildContactPersonFilter({ zone_id, district_id, assembly_ids, designation_ids });
     where += person.where; params.push(...person.params);
     if (assigned_to) { where += " AND c.assigned_to_user_id = ?"; params.push(assigned_to); }
     if (search) { where += " AND (c.person_name LIKE ? OR c.phone_number LIKE ?)"; params.push(`%${search}%`, `%${search}%`); }
@@ -165,7 +164,6 @@ export async function GET(req) {
               u.username AS assigned_caller_name,
               COALESCE(NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
               ${zoneNameSql("c")} AS zone_name,
-              COALESCE(cls.name, lls.name) AS lok_sabha_name,
               la.name AS assembly_name,
               ld.name AS district_name,
               ${switchedExpr} AS switched_off_count,
@@ -181,10 +179,7 @@ export async function GET(req) {
          LEFT JOIN users u ON u.id = c.assigned_to_user_id
          LEFT JOIN designations dsg ON dsg.id = c.designation_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-         LEFT JOIN locations lz ON lz.id = lls.parent_id
          LEFT JOIN locations cz ON cz.id = c.zone_id
-         LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
          LEFT JOIN locations la ON la.id = c.assembly_id
          LEFT JOIN (
            SELECT cx.contact_id,

@@ -18,7 +18,7 @@ export async function POST(req) {
       return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    const { username, password, role, home_district_id, scope_zone_id, scope_assembly_id, page_keys, lok_sabha_ids, district_ids, caller_type } = await req.json();
+    const { username, password, role, home_district_id, scope_zone_id, scope_assembly_id, page_keys, district_ids, caller_type } = await req.json();
 
     if (!username || !password) {
       return Response.json({ message: "Username and password are required" }, { status: 400 });
@@ -57,9 +57,10 @@ export async function POST(req) {
     if (userRole === "caller" && (await ensureCallerTypeColumn())) {
       await query("UPDATE users SET caller_type = ? WHERE id = ?", [normalizeCallerType(caller_type), ins.insertId]);
     }
-    // One or more Lok Sabhas / Districts (the first District becomes the user's District).
-    if (lok_sabha_ids !== undefined || district_ids !== undefined) {
-      await saveTerritory(ins.insertId, { lok_sabha_ids, district_ids: district_ids !== undefined ? district_ids : undefined });
+    // One or more Districts (the first District becomes the user's District). Lok Sabha is no longer assignable:
+    // a lok_sabha_ids value in the body is ignored.
+    if (district_ids !== undefined) {
+      await saveTerritory(ins.insertId, { district_ids });
     }
 
     await logAudit(session, { action: "user.create", entityType: "user", entityId: ins.insertId, details: { username, role: userRole, pages: initialPages } });
@@ -95,16 +96,19 @@ export async function GET() {
          LEFT JOIN locations z ON z.id = u.scope_zone_id
         WHERE u.role <> 'worker'`  // Worker accounts are listed in Member Accounts only
     );
-    // Assigned Lok Sabhas / Districts as id lists + names (an older user with only the single District / Lok Sabha shows that).
+    // Assigned Districts as id lists + names (an older user with only the single District shows that).
+    // Lok Sabha is no longer a political location: an older user who still carries a stored Lok Sabha territory gets
+    // only `legacy_lok_sabha_names` (read-only, so the Users page can ask an Admin to assign Districts instead). The
+    // stored values are never changed here.
     const names = await namesFor(users.flatMap((u) => [...parseIds(u.scope_lok_sabha_ids), ...parseIds(u.scope_district_ids), u.scope_lok_sabha_id, u.home_district_id]));
     for (const u of users) {
       const ls = parseIds(u.scope_lok_sabha_ids);
       const d = parseIds(u.scope_district_ids);
-      u.lok_sabha_ids = ls.length ? ls : parseIds(u.scope_lok_sabha_id);
+      const oldLs = ls.length ? ls : parseIds(u.scope_lok_sabha_id);
       u.district_ids = d.length ? d : parseIds(u.home_district_id);
-      u.lok_sabha_names = u.lok_sabha_ids.map((id) => names.get(id)).filter(Boolean);
       u.district_names = u.district_ids.map((id) => names.get(id)).filter(Boolean);
-      delete u.scope_lok_sabha_ids; delete u.scope_district_ids;
+      u.legacy_lok_sabha_names = oldLs.map((id) => names.get(id) || `#${id}`);
+      delete u.scope_lok_sabha_ids; delete u.scope_district_ids; delete u.scope_lok_sabha_id;
       u.caller_type = u.role === "caller" ? normalizeCallerType(u.caller_type) : null;
     }
     return Response.json({ users }, { status: 200 });

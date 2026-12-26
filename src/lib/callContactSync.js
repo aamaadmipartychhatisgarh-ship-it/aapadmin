@@ -37,7 +37,7 @@ export async function syncCallContacts({ phone = null, limit = 5000 } = {}) {
   const onlyKey = phone ? last10(phone) : null;
   if (phone && onlyKey.length !== 10) return { linked: 0, created: 0, skipped: 0 };
   const orphans = await query(
-    `SELECT cl.id, cl.person_name, cl.phone_number, cl.address, cl.designation_id, cl.zone_id, cl.lok_sabha_id, cl.district_id,
+    `SELECT cl.id, cl.person_name, cl.phone_number, cl.address, cl.designation_id, cl.zone_id, cl.district_id,
             cl.assembly_id, cl.ward_id, cl.booth_id, cl.user_id, cl.called_at, cs.name AS status_name, ${PHONE_KEY("cl.phone_number")} AS k
        FROM calls cl
        LEFT JOIN call_statuses cs ON cs.id = cl.status_id
@@ -84,7 +84,8 @@ export async function syncCallContacts({ phone = null, limit = 5000 } = {}) {
         phone_number: s.phone_number,
         address: pick("address"),
         designation_id: pick("designation_id"),
-        zone_id: pick("zone_id"), lok_sabha_id: pick("lok_sabha_id"), district_id: pick("district_id"),
+        // Lok Sabha is no longer a political location: new contacts get Zone → District → Assembly → Block only (calls keep their stored lok_sabha_id).
+        zone_id: pick("zone_id"), district_id: pick("district_id"),
         assembly_id: pick("assembly_id"), ward_id: pick("ward_id"), booth_id: pick("booth_id"),
       };
       if (cols.has("created_by_user_id")) data.created_by_user_id = s.user_id || null;

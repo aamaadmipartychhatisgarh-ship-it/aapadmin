@@ -38,9 +38,7 @@ function Body({ newspaperId }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [lokOptions, setLokOptions] = useState([]);
   const [fDate, setFDate] = useState("");
-  const [fLok, setFLok] = useState("");
   const [fTitle, setFTitle] = useState("");
   const [preview, setPreview] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -56,12 +54,6 @@ function Body({ newspaperId }) {
   }, [newspaperId]);
   useEffect(() => { load(); }, [load]);
 
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/locations?type=lok_sabha").then((r) => (r.ok ? r.json() : { locations: [] })).then((d) => { if (alive) setLokOptions(d.locations || []); }).catch(() => {});
-    return () => { alive = false; };
-  }, []);
-
   async function del(rec) {
     if (!confirm(`Delete this published record?\n\n${rec.title}`)) return;
     try {
@@ -72,14 +64,10 @@ function Body({ newspaperId }) {
   }
 
   const np = data?.newspaper;
-  const hasFilters = fDate || fLok || fTitle.trim();
+  const hasFilters = fDate || fTitle.trim();
   const q = fTitle.trim().toLowerCase();
   const rows = (data?.records || []).filter((n) => {
     if (fDate && (n.coverage_date?.slice(0, 10) !== fDate)) return false;
-    if (fLok) {
-      if (fLok === "__all__") { if (!n.lok_sabha_all) return false; }
-      else if (String(n.lok_sabha_id || "") !== String(fLok)) return false;
-    }
     if (q && !String(n.title || "").toLowerCase().includes(q)) return false;
     return true;
   });
@@ -92,7 +80,7 @@ function Body({ newspaperId }) {
         <div className="w-11 h-11 rounded-xl bg-[#164FA3]/10 text-[#164FA3] flex items-center justify-center"><Newspaper size={22} /></div>
         <div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Published List{np ? ` · ${np.name}` : ""}</h1>
-          <p className="text-sm text-gray-500">{np ? <>{np.lok_sabha_all ? "All Lok Sabha" : (np.lok_sabha_name || "—")} · {np.total_published} published record{np.total_published === 1 ? "" : "s"}</> : "Newspaper coverage records."}</p>
+          <p className="text-sm text-gray-500">{np ? <>{np.total_published} published record{np.total_published === 1 ? "" : "s"}</> : "Newspaper coverage records."}</p>
         </div>
       </div>
 
@@ -108,14 +96,6 @@ function Body({ newspaperId }) {
                 <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Date</label>
                 <input type="date" value={fDate} onChange={(e) => setFDate(e.target.value)} className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Lok Sabha</label>
-                <select value={fLok} onChange={(e) => setFLok(e.target.value)} className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-[#164FA3] min-w-[160px]">
-                  <option value="">All Lok Sabha</option>
-                  <option value="__all__">All (constituency-wide papers)</option>
-                  {lokOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                </select>
-              </div>
               <div className="flex-1 min-w-[180px]">
                 <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Search by Title</label>
                 <div className="relative">
@@ -123,7 +103,7 @@ function Body({ newspaperId }) {
                   <input value={fTitle} onChange={(e) => setFTitle(e.target.value)} placeholder="Type part of a title…" className="w-full border border-gray-200 rounded-lg pl-9 pr-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
                 </div>
               </div>
-              {hasFilters && <button onClick={() => { setFDate(""); setFLok(""); setFTitle(""); }} className="text-sm text-gray-500 hover:text-red-600 inline-flex items-center gap-1 py-1.5"><X size={14} /> Clear</button>}
+              {hasFilters && <button onClick={() => { setFDate(""); setFTitle(""); }} className="text-sm text-gray-500 hover:text-red-600 inline-flex items-center gap-1 py-1.5"><X size={14} /> Clear</button>}
             </div>
           </div>
 
@@ -136,7 +116,6 @@ function Body({ newspaperId }) {
                   <thead className="bg-gray-50 text-left">
                     <tr>
                       <th className="px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Date</th>
-                      <th className="px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Lok Sabha</th>
                       <th className="px-4 py-3 font-semibold text-gray-600">Title</th>
                       <th className="px-4 py-3 font-semibold text-gray-600">Brief</th>
                       <th className="px-4 py-3 font-semibold text-gray-600">Photo</th>
@@ -147,7 +126,6 @@ function Body({ newspaperId }) {
                     {rows.map((n) => (
                       <tr key={n.id} className="border-t border-gray-100 hover:bg-gray-50 align-top">
                         <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{fmtNewsDate(n.coverage_date)}</td>
-                        <td className="px-4 py-3 text-gray-700 whitespace-nowrap">{n.lok_sabha_all ? "All" : (n.lok_sabha_name || "—")}</td>
                         <td className="px-4 py-3 font-medium text-gray-900 max-w-[260px] whitespace-normal break-words">{n.title}</td>
                         <td className="px-4 py-3 text-gray-600 max-w-[320px] whitespace-normal break-words">{n.summary || "—"}</td>
                         <td className="px-4 py-3"><NewspaperPhoto url={n.file_url} title={n.title} onPreview={setPreview} /></td>

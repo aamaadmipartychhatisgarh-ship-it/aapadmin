@@ -231,7 +231,7 @@ export async function PUT(req, { params }) {
     // case-insensitively, or create it) and store its id in ward_id — so the
     // value keeps displaying across Workers/Contacts/Reports, which read the
     // ward via that id. Empty text clears the ward.
-    // LOCATION RETENTION: Zone / Lok Sabha / District / Assembly / Block (ward) / Booth are
+    // LOCATION RETENTION: Zone / District / Assembly / Block (ward) / Booth are
     // never cleared by a blank that rides along with an unrelated edit, a status change or a
     // form that was opened without the value. A blank only clears a field when the form
     // was opened WITH a value for it (location_prev) — i.e. the user deliberately emptied
@@ -239,7 +239,7 @@ export async function PUT(req, { params }) {
     {
       const blank = (v) => v == null || String(v).trim() === "";
       const prev = data.location_prev && typeof data.location_prev === "object" ? data.location_prev : {};
-      for (const f of ["zone_id", "lok_sabha_id", "district_id", "assembly_id", "ward_id", "booth_id"]) {
+      for (const f of ["zone_id", "district_id", "assembly_id", "ward_id", "booth_id"]) {
         if (f in data && blank(data[f]) && blank(prev[f])) delete data[f];
       }
       if ("ward_name" in data && blank(data.ward_name) && blank(prev.ward_name) && blank(prev.ward_id)) delete data.ward_name;
@@ -275,7 +275,8 @@ export async function PUT(req, { params }) {
     // Descriptive + geographic details anyone with edit rights may change.
     const DETAIL_FIELDS = ["qualification", "education_level", "vehicle", "has_bus", 
       "person_name", "phone_number", "pincode", "village", "designation_id",
-      "zone_id", "lok_sabha_id", "district_id", "assembly_id", "ward_id", "booth_id",
+      // Lok Sabha is no longer a political location: lok_sabha_id is not editable (a stored value is kept as is).
+      "zone_id", "district_id", "assembly_id", "ward_id", "booth_id",
     ];
     // Queue assignment + completion state stay admin-only (not "contact details").
     const ADMIN_ONLY_FIELDS = ["assigned_to_user_id", "is_completed"];

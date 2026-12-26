@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
 
 // GET /api/admin/status-management — the consolidated Wrong Number / Not Interested / 10+ Switched Off / 10+ Incoming Off list.
-// ?status=<status label>  ?source=contact_page|registration|unfiltered_calls  ?search ?zone_id ?lok_sabha_id ?district_id ?assembly_id
+// ?status=<status label>  ?source=contact_page|registration|unfiltered_calls  ?search ?zone_id ?district_id ?assembly_id
 // ?caller ?assignment=assigned|unassigned ?reason ?designation_id ?date_from ?date_to ?page ?page_size ?sort=recent|name
 export async function GET(req) {
   try {

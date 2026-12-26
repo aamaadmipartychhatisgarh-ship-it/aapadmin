@@ -113,8 +113,8 @@ export default function IncompleteDesignationView() {
   // "Blank" / "Not Assigned" → the Add Contact form, pre-filled with this vacant post's location + designation.
   const [addFor, setAddFor] = useState(null);
   const [addMsg, setAddMsg] = useState("");
+  // Political location only (Zone → District → Assembly → Block); a party-level Lok Sabha post carries no contact location.
   const presetFor = (r) => ({
-    lok_sabha_id: r.lok_sabha_id ?? (level === "lok_sabha" ? r.location_id : null),
     district_id: r.district_id ?? null,
     assembly_id: r.assembly_id ?? null,
     ward_id: level === "block" ? r.location_id : null,
@@ -123,7 +123,7 @@ export default function IncompleteDesignationView() {
   });
   useEffect(() => { setWaSel(new Set()); }, [level, designationId, wingF, locationId, status]);
   const rowKey = (r) => `${r.location_id}:${r.designation_id}`;
-  // Totals for every Lok Sabha / District / Assembly heading: assemblies, blocks (or posts' locations), members and vacant posts
+  // Totals for every District / Assembly heading: assemblies, blocks (or posts' locations), members and vacant posts
   // under it — computed from the same rows the table shows, so a heading always matches the rows beneath it.
   const headStats = new Map();
   for (const r of rows) {
@@ -285,7 +285,7 @@ export default function IncompleteDesignationView() {
             <span><span className="text-gray-500">Block:</span> <strong className="text-gray-900">{b.name}</strong></span>
             <span><span className="text-gray-500">Assembly:</span> <strong className="text-gray-900" data-testid="idv-block-assembly">{b.assembly_name || "—"}</strong></span>
             <span><span className="text-gray-500">Vidhan Sabha Prabhari:</span> <strong className="text-gray-900" data-testid="idv-block-prabhari">{pr?.name || "Not assigned"}</strong>{pr?.phone ? <span className="text-gray-600"> · {pr.phone}</span> : null}</span>
-            <span className="text-gray-500">{[b.district_name && `${b.district_name} District`, b.lok_sabha_name && `${b.lok_sabha_name} Lok Sabha`].filter(Boolean).join(" · ")}</span>
+            <span className="text-gray-500">{b.district_name ? `${b.district_name} District` : ""}</span>
           </div>
         );
       })()}
@@ -461,26 +461,25 @@ function CountCard({ label, value, tone, hint, onClick, active }) {
   );
 }
 
-// HIERARCHY GROUPING (Lok Sabha → District → Assembly → Block). The server orders rows by that chain; these helpers give the
-// headings a row sits under, and a heading row is drawn whenever one changes. District level: Lok Sabha; Assembly level:
-// Lok Sabha → District; Block level: Lok Sabha → District → Assembly (with its Vidhan Sabha Prabhari, fetched automatically).
+// HIERARCHY GROUPING (District → Assembly → Block — Lok Sabha is not a political location). The server orders rows along the
+// location chain; these helpers give the headings a row sits under, and a heading row is drawn whenever one changes.
+// District level: none; Assembly level: District; Block level: District → Assembly (with its Vidhan Sabha Prabhari, fetched
+// automatically).
 function groupHeads(level, r) {
   const heads = [];
-  if (!["district", "assembly", "block"].includes(level)) return heads;
-  heads.push({ key: `ls:${r.lok_sabha_id ?? "x"}`, depth: 0, label: r.lok_sabha_name ? `${r.lok_sabha_name} Lok Sabha` : "Lok Sabha not set" });
-  if (level === "assembly" || level === "block") heads.push({ key: `d:${r.district_id ?? "x"}`, depth: 1, label: r.district_name ? `${r.district_name} District` : "District not set" });
-  if (level === "block") heads.push({ key: `a:${r.assembly_id ?? "x"}`, depth: 2, label: r.assembly_name ? `${r.assembly_name} Assembly` : "Assembly not set", prabhari: r.assembly_prabhari || null, showPrabhari: true });
+  if (!["assembly", "block"].includes(level)) return heads;
+  heads.push({ key: `d:${r.district_id ?? "x"}`, depth: 0, label: r.district_name ? `${r.district_name} District` : "District not set" });
+  if (level === "block") heads.push({ key: `a:${r.assembly_id ?? "x"}`, depth: 1, label: r.assembly_name ? `${r.assembly_name} Assembly` : "Assembly not set", prabhari: r.assembly_prabhari || null, showPrabhari: true });
   return heads;
 }
-// Members list: Lok Sabha → District → Assembly → (All Assembly Members | <Block> Block Members). Levels above the Assembly
-// group Lok Sabha → District only.
+// Members list: District → Assembly → (All Assembly Members | <Block> Block Members). The District level groups by
+// District only.
 function memberHeads(level, p) {
   const heads = [];
   if (!["district", "assembly", "block"].includes(level)) return heads;
-  heads.push({ key: `ls:${p.lok_sabha_id ?? "x"}`, depth: 0, label: p.lok_sabha_name ? `${p.lok_sabha_name} Lok Sabha` : "Lok Sabha not set" });
-  heads.push({ key: `d:${p.district_id ?? "x"}`, depth: 1, label: p.district_name ? `${p.district_name} District` : "District not set" });
+  heads.push({ key: `d:${p.district_id ?? "x"}`, depth: 0, label: p.district_name ? `${p.district_name} District` : "District not set" });
   if (level === "assembly" || level === "block") {
-    heads.push({ key: `a:${p.assembly_id ?? "x"}`, depth: 2, label: p.assembly_name_h ? `${p.assembly_name_h} Assembly` : "Assembly not set" });
+    heads.push({ key: `a:${p.assembly_id ?? "x"}`, depth: 1, label: p.assembly_name_h ? `${p.assembly_name_h} Assembly` : "Assembly not set" });
     heads.push(p.block_id != null
       ? { key: `b:${p.block_id}`, depth: 3, label: `${/\bblock\s*$/i.test(p.block_name || "") ? p.block_name : `${p.block_name} Block`} Members`, sub: true }
       : { key: `b:asm:${p.assembly_id ?? "x"}`, depth: 3, label: "All Assembly Members", sub: true });
@@ -560,12 +559,10 @@ function HeadRow({ h, colSpan, testId, wa = null, stats = null, level = "", memb
     </tr>
   );
 }
-// Location dropdown grouped by the hierarchy: District level by Lok Sabha; Assembly by Lok Sabha › District; Block by
-// Lok Sabha › District › Assembly.
+// Location dropdown grouped by the hierarchy: Assembly by District; Block by District › Assembly (District level: one list).
 function groupedLocationOptions(level, list) {
-  const label = (l) => level === "district" ? (l.lok_sabha_name ? `${l.lok_sabha_name} Lok Sabha` : "")
-    : level === "assembly" ? [l.lok_sabha_name && `${l.lok_sabha_name} LS`, l.district_name].filter(Boolean).join(" › ")
-    : level === "block" ? [l.lok_sabha_name && `${l.lok_sabha_name} LS`, l.district_name, l.assembly_name].filter(Boolean).join(" › ")
+  const label = (l) => level === "assembly" ? (l.district_name || "")
+    : level === "block" ? [l.district_name, l.assembly_name].filter(Boolean).join(" › ")
     : "";
   const groups = [];
   for (const l of list) {

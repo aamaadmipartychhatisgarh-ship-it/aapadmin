@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireRegistrationAccess, NO_STORE } from "@/lib/registrationGuard";
 import { getLocationFilterOptions } from "@/lib/registrationStats";
 
-// Lok Sabha / Assembly options (Master Data) for the Worker-wise Performance filters.
+// Zone / District / Assembly options (Master Data) for the Worker-wise Performance filters.
 export const dynamic = "force-dynamic";
 
 export async function GET() {

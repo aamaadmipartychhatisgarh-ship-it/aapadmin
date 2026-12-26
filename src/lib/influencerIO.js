@@ -123,7 +123,7 @@ const d10 = (v) => {
 export const INFLUENCER_EXPORT_COLUMNS = [
   ["Name", (r) => r.name], ["Phone", (r) => r.phone],
   ["Assembly", (r) => r.assembly_name], ["District", (r) => r.district_name],
-  ["Lok Sabha", (r) => r.lok_sabha_name], ["Zone", (r) => r.zone_name], ["Address", (r) => r.address],
+  ["Zone", (r) => r.zone_name], ["Address", (r) => r.address],
   ["Age", (r) => r.age], ["Caste", (r) => r.caste], ["Party", (r) => r.current_party],
   ["Years in Party", (r) => r.party_years], ["Political Position", (r) => r.political_position],
   ["Organisation Position", (r) => r.org_position], ["Associated Since", (r) => r.associated_since],

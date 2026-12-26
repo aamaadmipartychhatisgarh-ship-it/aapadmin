@@ -5,7 +5,7 @@ export const COLUMN_MAP = {
   name: ["name", "person name", "person_name", "member name", "full name", "contact name", "contact person"],
   mobile: ["contact no", "contact", "mobile", "mobile number", "mobile_number", "phone", "phone number", "phone_number", "phone no", "mobile no", "contact number", "contact_no", "whatsapp", "whatsapp number"],
   zone: ["zone"],
-  lok_sabha: ["lok sabha", "lok_sabha", "loksabha", "lok sabha constituency", "loksabha constituency", "parliament", "parliamentary constituency", "ls"],
+  // (No Lok Sabha field: Lok Sabha is no longer a political location, so such a column is ignored.)
   district: ["jila", "district", "zila"],
   assembly: ["vidhansabha", "vidhan sabha", "assembly", "assembly constituency", "constituency", "ac"],
   block: ["block", "mandal", "ward"], // "Block" in the product spec = the `ward` location type

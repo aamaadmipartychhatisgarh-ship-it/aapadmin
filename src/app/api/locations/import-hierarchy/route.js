@@ -49,8 +49,8 @@ export async function POST(req) {
     const apply = String(fd.get("apply") || "") === "1";
     const r = await importHierarchy(rows, { apply, userId: session.user.id });
     if (r.error) return NextResponse.json({ message: r.error }, { status: 400, headers: NO_STORE });
-    if (apply) logAudit(session, { action: "location_hierarchy_import", entityType: "location", entityId: "hierarchy", details: r.preview.summary });
-    return NextResponse.json({ ...r.preview, applied: !!r.applied, rows: rows.length }, { headers: NO_STORE });
+    if (apply) logAudit(session, { action: "location_hierarchy_import", entityType: "location", entityId: "hierarchy", details: { ...r.preview.summary, mapping: r.mapping } });
+    return NextResponse.json({ ...r.preview, applied: !!r.applied, mapping: r.mapping || null, rows: rows.length }, { headers: NO_STORE });
   } catch (err) {
     console.error("[import-hierarchy]", err?.sqlMessage || err?.message || err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });

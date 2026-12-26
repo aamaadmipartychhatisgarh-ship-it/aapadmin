@@ -68,7 +68,6 @@ export async function GET(req) {
     // (/api/workspace/claim) apply the exact same conditions.
     const af = buildAssignedFilters({
       search,
-      lok_sabha_id: searchParams.get("lok_sabha_id"),
       district_id: searchParams.get("district_id"),
       assembly_id: searchParams.get("assembly_id"),
       designation_id: designationId,
@@ -282,15 +281,17 @@ export async function GET(req) {
       done = [];
     }
     const total_assigned = (Number(total_open) || 0) + done.length;
+    // Lok Sabha is no longer a political location: drop the stored (legacy) column from `c.*` rows in the response.
+    const noLS = (rows) => (rows || []).map(({ lok_sabha_id: _ls, ...r }) => r);
     return NextResponse.json({
-      assigned,
+      assigned: noLS(assigned),
       assigned_total,
       total_assigned,
       open_assigned: Number(total_open) || 0,
       done,
       done_total: done.length,
       assigned_all_total: all_total,
-      scheduled,
+      scheduled: noLS(scheduled),
       scheduled_total,
       pool_count: poolCount,
       // territory label the workspace header shows — zone takes precedence.
@@ -300,10 +301,10 @@ export async function GET(req) {
         ? { type: "district", name: me.home_district_name }
         : null,
       home_district: me?.home_district_id ? { id: me.home_district_id, name: me.home_district_name } : null,
-      // The caller's zone — used to auto-scope the Lok Sabha filter on the client.
+      // The caller's zone — used to scope the District filter on the client (District → Zone).
       zone_id: me?.scope_zone_id ?? null,
       zone_name: me?.scope_zone_name ?? null,
-      active_lock: lockedRows[0] ? { ...lockedRows[0], is_member: await isMemberContact(lockedRows[0].id).catch(() => null) } : null,
+      active_lock: lockedRows[0] ? { ...noLS(lockedRows)[0], is_member: await isMemberContact(lockedRows[0].id).catch(() => null) } : null,
     });
   } catch (err) {
     console.error("workspace queue error:", err);

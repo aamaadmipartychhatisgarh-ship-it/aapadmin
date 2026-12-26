@@ -7,7 +7,7 @@
 // own columns only when it has no worker link.
 //
 // Geography roll-up and designation matching here are identical to the Workers
-// route (zone/Lok Sabha roll up through the location tree; a designation matches
+// route (zone rolls up through the location tree; a designation matches
 // if it appears anywhere in the multi-value position text). Requires the query to
 // LEFT JOIN workers w ON w.id = c.worker_id (see `needsWorkerJoin`).
 
@@ -19,33 +19,20 @@ const ids = (v) => {
   return [...new Set(arr.map((x) => parseInt(String(x).trim(), 10)).filter((n) => Number.isInteger(n) && n > 0))];
 };
 
-// Geography predicate on the CONTACT's own location — what the Contact List shows in its Zone / Lok Sabha / District /
-// Assembly columns and what Edit changes, and the SAME rules Zone Contacts uses, so Admin and Zone Contacts always return
-// the same contacts for the same filters:
-//   Zone      → the contact's Zone (lib/assignmentRules effectiveZoneSql: own Zone, else its District's / Assembly's /
-//               Lok Sabha's Zone);
-//   Lok Sabha → own Lok Sabha, or a District / Assembly inside it;   District → own District;   Assembly → own Assembly.
-// Lok Sabha, District and Assembly accept one id or a list (any of them).
-function geoParts(alias, { zone_id, lok_sabha_id, district_id, assembly_ids }) {
+// Geography predicate on the CONTACT's own location — what the Contact List shows in its Zone / District / Assembly
+// columns and what Edit changes, and the SAME rules Zone Contacts uses, so Admin and Zone Contacts always return the
+// same contacts for the same filters (hierarchy Zone → District → Assembly → Block):
+//   Zone      → the contact's Zone (lib/assignmentRules effectiveZoneSql: own Zone, else its District's / Assembly's Zone);
+//   District  → own District;   Assembly → own Assembly.   District and Assembly accept one id or a list (any of them).
+// Lok Sabha is no longer a political location: a `lok_sabha_id` argument is accepted (older callers / saved filters)
+// but ignored.
+function geoParts(alias, { zone_id, district_id, assembly_ids }) {
   const a = alias ? `${alias}.` : "";
   const parts = [];
   const params = [];
   if (zone_id) {
     parts.push(`${effectiveZoneSql(alias || "c")} = ?`);
     params.push(zone_id);
-  }
-  const ls = ids(lok_sabha_id);
-  if (ls.length) {
-    const ph = ls.map(() => "?").join(",");
-    parts.push(`(
-      ${a}lok_sabha_id IN (${ph})
-      OR ${a}district_id IN (SELECT id FROM locations WHERE type='district' AND parent_id IN (${ph}))
-      OR ${a}assembly_id IN (
-        SELECT x.id FROM locations x
-        JOIN locations d ON d.id = x.parent_id AND d.type='district'
-        WHERE d.parent_id IN (${ph}))
-    )`);
-    params.push(...ls, ...ls, ...ls);
   }
   const ds = ids(district_id);
   if (ds.length) { parts.push(`${a}district_id IN (${ds.map(() => "?").join(",")})`); params.push(...ds); }
@@ -68,8 +55,8 @@ function workerDesignationPart(designation_ids) {
 
 // Build the person-aware WHERE fragment for contacts (alias c). Returns an
 // " AND (…)" string + params, and whether a workers join is required.
-export function buildContactPersonFilter({ zone_id, lok_sabha_id, district_id, assembly_ids, designation_ids, wings } = {}) {
-  const geo = { zone_id, lok_sabha_id, district_id, assembly_ids };
+export function buildContactPersonFilter({ zone_id, district_id, assembly_ids, designation_ids, wings } = {}) {
+  const geo = { zone_id, district_id, assembly_ids };
   const wingList = Array.isArray(wings) ? wings.filter(Boolean) : [];
 
   // Designation / Wing search, matched against the contact's OWN assignment rows (contact_designations), each of

@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 // GET /api/admin/wrong-numbers — the dedicated Wrong Numbers module list.
 // Supervisor / Team Leader / Super Admin (+ scoped admins) only.
-// Filters: search, zone_id, lok_sabha_id, district_id, assembly_id, caller,
+// Filters: search, zone_id, district_id, assembly_id, caller,
 // date_from/date_to (on the date the number was marked wrong), status.
 export async function GET(req) {
   try {
@@ -34,7 +34,6 @@ export async function GET(req) {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search");
     const zoneId = searchParams.get("zone_id");
-    const lokSabhaId = searchParams.get("lok_sabha_id");
     const districtId = searchParams.get("district_id");
     const assemblyId = searchParams.get("assembly_id");
     const caller = searchParams.get("caller");
@@ -52,9 +51,9 @@ export async function GET(req) {
     if (search) { where.push(`(c.person_name LIKE ? OR c.phone_number LIKE ?${await sourceSearchOr(search, "c")})`); params.push(`%${search}%`, `%${search}%`); }
     { const sf = await wrongNumberSourceFilter(sourceF, "c"); if (sf) where.push(sf); }
     if (savedStatusF === "not_in_service") where.push(NIS_SQL);
-    // Zone / Lok Sabha filters use the Contact Page definition (own value, else the district's).
+    // Zone filter uses the Contact Page definition (own value, else the district's Zone). Lok Sabha is no longer a
+    // political location: a lok_sabha_id parameter is ignored.
     if (zoneId) { where.push("(c.zone_id = ? OR (c.zone_id IS NULL AND dz.id = ?))"); params.push(zoneId, zoneId); }
-    if (lokSabhaId) { where.push("(c.lok_sabha_id = ? OR (c.lok_sabha_id IS NULL AND dls.id = ?))"); params.push(lokSabhaId, lokSabhaId); }
     if (districtId) { where.push("c.district_id = ?"); params.push(districtId); }
     if (assemblyId) { where.push("c.assembly_id = ?"); params.push(assemblyId); }
     if (caller) { where.push("c.assigned_to_user_id = ?"); params.push(caller); }
@@ -99,8 +98,7 @@ export async function GET(req) {
       if (search) { const q = String(search).trim().toLowerCase(); uw.push(`(u.person_name LIKE ? OR u.phone_number LIKE ?${q.length >= 4 && "unfiltered calls".includes(q) ? " OR 1 = 1" : ""})`); up.push(`%${search}%`, `%${search}%`); }
       if (savedStatusF === "not_in_service") uw.push("1 = 0");   // Unfiltered wrong numbers are not Not-in-Service restores
       if (sourceF && sourceF !== "unfiltered_calls") uw.push("1 = 0"); // every row here originated from Unfiltered Calls
-      if (zoneId) { uw.push("u.zone_id = ?"); up.push(zoneId); }
-      if (lokSabhaId) { uw.push("u.lok_sabha_id = ?"); up.push(lokSabhaId); }
+      if (zoneId) { uw.push("(u.zone_id = ? OR (u.zone_id IS NULL AND dz.id = ?))"); up.push(zoneId, zoneId); }
       if (districtId) { uw.push("u.district_id = ?"); up.push(districtId); }
       if (assemblyId) { uw.push("u.assembly_id = ?"); up.push(assemblyId); }
       if (caller) { uw.push("u.assigned_to_user_id = ?"); up.push(caller); }
@@ -112,7 +110,7 @@ export async function GET(req) {
       if (dateTo) { uw.push("DATE(u.completed_at) <= ?"); up.push(dateTo); }
       const ur = await query(
         `SELECT u.id, u.person_name, u.phone_number, u.address, u.assigned_to_user_id, au.username AS caller_name,
-                u.designation AS designation_name, lz.name AS zone_name, lls.name AS lok_sabha_name,
+                u.designation AS designation_name, COALESCE(lz.name, dz.name) AS zone_name,
                 COALESCE(ld.name, u.district_name) AS district_name, COALESCE(la.name, u.assembly_name) AS assembly_name, lw.name AS ward_name,
                 u.photo_url, u.wrong_number_reason, u.call_notes AS wrong_number_notes, u.completed_at AS marked_wrong_date,
                 cb.username AS marked_by_name, u.call_notes AS last_remarks,
@@ -122,8 +120,9 @@ export async function GET(req) {
            LEFT JOIN users au ON au.id = u.assigned_to_user_id
            LEFT JOIN users cb ON cb.id = u.completed_by
            LEFT JOIN locations lz ON lz.id = u.zone_id
-           LEFT JOIN locations lls ON lls.id = u.lok_sabha_id
            LEFT JOIN locations ld ON ld.id = u.district_id
+           LEFT JOIN locations ldp ON ldp.id = ld.parent_id
+           LEFT JOIN locations dz ON dz.id = (CASE WHEN ldp.type = 'zone' THEN ldp.id WHEN ldp.type = 'lok_sabha' THEN ldp.parent_id END)
            LEFT JOIN locations la ON la.id = u.assembly_id
            LEFT JOIN locations lw ON lw.id = u.ward_id
           WHERE ${uw.join(" AND ")}
@@ -138,7 +137,7 @@ export async function GET(req) {
         SELECT c.id, c.person_name, c.phone_number, c.address, c.assigned_to_user_id,
               u.username AS caller_name,
               COALESCE(NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
-              COALESCE(lz.name, dz.name) AS zone_name, COALESCE(lls.name, dls.name) AS lok_sabha_name, ld.name AS district_name,
+              COALESCE(lz.name, dz.name) AS zone_name, ld.name AS district_name,
               la.name AS assembly_name, lw.name AS ward_name,
               COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), '')) AS photo_url,
               ${detailCols}
@@ -156,10 +155,9 @@ export async function GET(req) {
          LEFT JOIN workers w ON w.id = c.worker_id
          LEFT JOIN designations dsg ON dsg.id = c.designation_id
          LEFT JOIN locations lz ON lz.id = c.zone_id
-         LEFT JOIN locations lls ON lls.id = c.lok_sabha_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations dls ON dls.id = ld.parent_id AND dls.type = 'lok_sabha'
-         LEFT JOIN locations dz ON dz.id = dls.parent_id
+         LEFT JOIN locations ldp ON ldp.id = ld.parent_id
+         LEFT JOIN locations dz ON dz.id = (CASE WHEN ldp.type = 'zone' THEN ldp.id WHEN ldp.type = 'lok_sabha' THEN ldp.parent_id END)
          LEFT JOIN locations la ON la.id = c.assembly_id
          LEFT JOIN locations lw ON lw.id = c.ward_id
          ${detailJoins}

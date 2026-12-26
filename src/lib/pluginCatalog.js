@@ -41,7 +41,7 @@ export const PLUGIN_CATALOG = [
     benchmark: "NGP VAN / Salesforce", verdict: "exceed",
     scores: { aap: [90, 97, 96, 95], best: [97, 65, 40, 93] },
     features: [
-      f("Zone → Lok Sabha → District → Assembly hierarchy"),
+      f("Zone → District → Assembly → Block hierarchy"),
       f("Incomplete-data queue for clean-up"),
       f("Active-workers view with status filter"),
       f("Phone-based de-duplication"),

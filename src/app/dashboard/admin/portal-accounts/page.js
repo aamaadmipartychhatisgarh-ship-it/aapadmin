@@ -257,12 +257,11 @@ function previewPassword(name, phone) {
 // default password is generated server-side from the name + phone (last 2 name
 // letters CAPITAL + @ + middle 4 phone digits + #) and never returned by the API.
 function CreateMemberAccount({ onCreated }) {
-  const blank = { name: "", phone: "", designation_id: "", zone_id: "", lok_sabha_id: "", district_id: "", assembly_id: "" };
+  const blank = { name: "", phone: "", designation_id: "", zone_id: "", district_id: "", assembly_id: "" };
   const [form, setForm] = useState(blank);
   const [designations, setDesignations] = useState([]);
   const [pages, setPages] = useState([]);
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assemblies, setAssemblies] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -275,16 +274,12 @@ function CreateMemberAccount({ onCreated }) {
     fetch("/api/portal/accounts", { cache: "no-store" }).then((r) => r.json()).then((d) => { setDesignations(d.designations || []); setPages(d.pages || []); }).catch(() => {});
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || [])).catch(() => {});
   }, []);
-  // Geography cascade (same loader the Contacts form uses); changing an upper
-  // level clears everything below it.
+  // Geography cascade Zone → District → Assembly (Master Data hierarchy); changing an
+  // upper level clears everything below it.
   useEffect(() => {
-    const url = form.zone_id ? `/api/locations?parent_id=${form.zone_id}` : "/api/locations?type=lok_sabha";
-    fetch(url).then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha"))).catch(() => {});
-  }, [form.zone_id]);
-  useEffect(() => {
-    const url = form.lok_sabha_id ? `/api/locations?parent_id=${form.lok_sabha_id}` : "/api/locations?type=district";
+    const url = form.zone_id ? `/api/locations?type=district&zone_id=${form.zone_id}` : "/api/locations?type=district";
     fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district"))).catch(() => {});
-  }, [form.lok_sabha_id]);
+  }, [form.zone_id]);
   useEffect(() => {
     if (!form.district_id) return;
     fetch(`/api/locations?parent_id=${form.district_id}`).then((r) => r.json()).then((d) => setAssemblies((d.locations || []).filter((l) => l.type === "assembly"))).catch(() => {});
@@ -309,7 +304,7 @@ function CreateMemberAccount({ onCreated }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: form.name, phone: form.phone, designation_ids: [Number(form.designation_id)],
-          zone_id: form.zone_id || null, lok_sabha_id: form.lok_sabha_id || null, district_id: form.district_id || null, assembly_id: form.assembly_id || null,
+          zone_id: form.zone_id || null, district_id: form.district_id || null, assembly_id: form.assembly_id || null,
         }),
       });
       const d = await r.json().catch(() => ({}));
@@ -349,17 +344,11 @@ function CreateMemberAccount({ onCreated }) {
             </select>
           </div>
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
           <div>
             <label className={lbl} htmlFor="ma-zone">Zone</label>
-            <select id="ma-zone" className={inp} value={form.zone_id} onChange={(e) => setForm((f) => ({ ...f, zone_id: e.target.value, lok_sabha_id: "", district_id: "", assembly_id: "" }))}>
+            <select id="ma-zone" className={inp} value={form.zone_id} onChange={(e) => setForm((f) => ({ ...f, zone_id: e.target.value, district_id: "", assembly_id: "" }))}>
               <option value="">Any</option>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className={lbl} htmlFor="ma-ls">Lok Sabha</label>
-            <select id="ma-ls" className={inp} value={form.lok_sabha_id} onChange={(e) => setForm((f) => ({ ...f, lok_sabha_id: e.target.value, district_id: "", assembly_id: "" }))}>
-              <option value="">Any</option>{lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
           </div>
           <div>

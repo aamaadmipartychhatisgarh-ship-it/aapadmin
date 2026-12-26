@@ -1,5 +1,6 @@
 import { query } from "@/lib/db";
 import { effectiveZoneSql } from "@/lib/assignmentRules";
+import { ensureHierarchySchema } from "@/lib/politicalHierarchy";
 import { scopeFilterSync } from "@/lib/permissions";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
 import { ensureContactDesignationsSchema, effectiveWingSql } from "@/lib/contactDesignations";
@@ -209,10 +210,17 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     for (const l of allLocations) {
       const a = ancestryOf(locIndex, level, l.id);
       a.lok_sabha_sort = a.lok_sabha_id != null ? (locIndex.get(a.lok_sabha_id)?.sort_order ?? null) : null;
+      // Excel sequence of the political hierarchy (District / Assembly / Block sort_order).
+      a.district_sort = a.district_id != null ? (locIndex.get(a.district_id)?.sort_order ?? null) : null;
+      a.assembly_sort = a.assembly_id != null ? (locIndex.get(a.assembly_id)?.sort_order ?? null) : null;
+      a.block_sort = a.block_id != null ? (locIndex.get(a.block_id)?.sort_order ?? null) : null;
       ancOf.set(l.id, a);
       Object.assign(l, a);
     }
-    const key = (l) => [l.lok_sabha_id == null ? 1 : 0, l.lok_sabha_sort ?? 1e9, l.lok_sabha_name || "", l.district_name || "", l.assembly_name || "", l.block_name || "", l.name || ""];
+    // Party Lok Sabha level: its master order. Every other level: Zone → District → Assembly → Block in the Excel sequence.
+    const key = level === "lok_sabha"
+      ? (l) => [l.lok_sabha_id == null ? 1 : 0, l.lok_sabha_sort ?? 1e9, l.lok_sabha_name || "", l.name || ""]
+      : (l) => [l.district_sort ?? 1e9, l.district_name || "", l.assembly_sort ?? 1e9, l.assembly_name || "", l.block_sort ?? 1e9, l.block_name || "", l.name || ""];
     allLocations.sort((x, y) => {
       const a = key(x), b = key(y);
       for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
@@ -261,6 +269,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
       [...scope.params]
     );
   } else {
+    await ensureHierarchySchema();
     const levelIdExpr = LEVEL_ID_EXPR[level];
     peopleRows = await query(
       `SELECT ${levelIdExpr} AS loc_id, cd.designation_id, c.id AS contact_id, c.person_name, c.phone_number, ${PROFILE_COLS}
@@ -272,8 +281,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
          ${desJoin("?")}
          LEFT JOIN workers w ON w.id = c.worker_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-         LEFT JOIN locations lz ON lz.id = lls.parent_id
+         LEFT JOIN locations lls ON lls.id = COALESCE(ld.lok_sabha_parent_id, ld.parent_id) AND lls.type = 'lok_sabha'
          LEFT JOIN locations lac ON lac.id = c.assembly_id
         WHERE 1=1${fixedWhere} ${notWrong} ${scope.where}
         ORDER BY c.person_name
@@ -395,6 +403,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     if (!a) return {};
     const out = {
       lok_sabha_id: a.lok_sabha_id, lok_sabha_name: a.lok_sabha_name, lok_sabha_sort: a.lok_sabha_sort,
+      district_sort: a.district_sort, assembly_sort: a.assembly_sort,
       assembly_id: a.assembly_id, assembly_name: a.assembly_name, block_id: a.block_id, block_name: a.block_name,
     };
     if (level === "block" && a.assembly_id != null) {
@@ -456,7 +465,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
         location_name: row.location_name,
         district_id: row.district_id ?? null,
         district_name: row.district_name ?? null,
-        lok_sabha_id: row.lok_sabha_id ?? null, lok_sabha_name: row.lok_sabha_name ?? null, lok_sabha_sort: row.lok_sabha_sort ?? null,
+        lok_sabha_id: row.lok_sabha_id ?? null, lok_sabha_name: row.lok_sabha_name ?? null, lok_sabha_sort: row.lok_sabha_sort ?? null, district_sort: row.district_sort ?? null, assembly_sort: row.assembly_sort ?? null,
         assembly_id: row.assembly_id ?? null, assembly_name_h: row.assembly_name ?? null,
         block_id: row.block_id ?? null, block_name: row.block_name ?? null,
         level,
@@ -556,10 +565,9 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
 export function sortPersonsByHierarchy(list) {
   const S = (v) => String(v || "");
   return list.sort((a, b) =>
-    ((a.lok_sabha_id == null) - (b.lok_sabha_id == null)) ||
-    ((a.lok_sabha_sort ?? 1e9) - (b.lok_sabha_sort ?? 1e9)) ||
-    S(a.lok_sabha_name).localeCompare(S(b.lok_sabha_name)) ||
+    ((a.district_sort ?? 1e9) - (b.district_sort ?? 1e9)) ||
     S(a.district_name).localeCompare(S(b.district_name)) ||
+    ((a.assembly_sort ?? 1e9) - (b.assembly_sort ?? 1e9)) ||
     S(a.assembly_name_h).localeCompare(S(b.assembly_name_h)) ||
     ((a.block_id != null) - (b.block_id != null)) ||
     S(a.block_name).localeCompare(S(b.block_name)) ||

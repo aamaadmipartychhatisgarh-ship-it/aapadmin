@@ -27,6 +27,7 @@ import { prepareDesignationRows, applyRowWings } from "@/lib/contactDesignationR
 import { buildContactOrderBy, CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
 import { repeatOffExclusion } from "@/lib/repeatOff";
 import { zoneNameSql } from "@/lib/assignmentRules";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 
 // Never cache the (territory-scoped) supervisor contacts list — a cached copy is
 // what made counts differ between users / shrink over time.
@@ -58,7 +59,6 @@ export async function GET(req) {
     const duplicates = searchParams.get("duplicates");
     const wrong = searchParams.get("wrong");
     const zone_id = searchParams.get("zone_id");
-    const lok_sabha_id = searchParams.get("lok_sabha_id");
     const district_id = searchParams.get("district_id");
     const assembly_ids = idList(searchParams.get("assembly_ids") || searchParams.get("assembly_id"));
     const designation_ids = idList(searchParams.get("designation_ids") || searchParams.get("designation_id"));
@@ -81,7 +81,7 @@ export async function GET(req) {
       where += await repeatOffExclusion("c");
       where += await notPendingClause("c");
     }
-    const person = buildContactPersonFilter({ zone_id, lok_sabha_id, district_id, assembly_ids, designation_ids, wings });
+    const person = buildContactPersonFilter({ zone_id, district_id, assembly_ids, designation_ids, wings });
     where += person.where;
     params.push(...person.params);
     // Caller filter: one id or a comma list = ANY of the selected callers (alternatives); ids are validated, and the
@@ -210,10 +210,9 @@ export async function GET(req) {
               u.username AS assigned_to_username,
               ld.name AS district_name,
               lw.name AS ward_name,
-              -- Same geography derivation as the admin route (district → lok_sabha
-              -- → zone), with the contact's own zone/lok_sabha winning when set.
+              -- Same geography derivation as the admin route: the contact's own Zone,
+              -- else derived from its District / Assembly / Block.
               ${zoneNameSql("c")} AS zone_name,
-              COALESCE(cls.name, lls.name) AS lok_sabha_name,
               la.name AS assembly_name,
               COALESCE(${DESIGNATION_NAMES_SQL}, NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
               ${DESIGNATION_IDS_SQL} AS designation_ids,
@@ -230,10 +229,7 @@ export async function GET(req) {
          ${workerJoin}
          LEFT JOIN users u ON u.id = c.assigned_to_user_id
          LEFT JOIN locations ld ON ld.id = c.district_id
-         LEFT JOIN locations lls ON lls.id = ld.parent_id AND lls.type = 'lok_sabha'
-         LEFT JOIN locations lz ON lz.id = lls.parent_id
          LEFT JOIN locations cz ON cz.id = c.zone_id
-         LEFT JOIN locations cls ON cls.id = c.lok_sabha_id
          LEFT JOIN locations la ON la.id = c.assembly_id
          LEFT JOIN locations lw ON lw.id = c.ward_id
          LEFT JOIN designations dsg ON dsg.id = c.designation_id
@@ -248,6 +244,8 @@ export async function GET(req) {
     );
     // Every Designation–Wing pair per contact, loaded in a SEPARATE query so it can never empty the list.
     await attachDesignationWingLists(contacts);
+    // Lok Sabha is not a political location any more: the stored column stays in the table but is not sent.
+    for (const c of contacts) delete c.lok_sabha_id;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     return NextResponse.json(
       { contacts, total, page, page_size: pageSize,
@@ -329,24 +327,21 @@ export async function POST(req) {
     const geo = {};
     if (territory) {
       if (territory.zone) geo.zone_id = territory.zone.id;
-      if (territory.lok_sabha) geo.lok_sabha_id = territory.lok_sabha.id;
+      // (Lok Sabha is no longer a political location: never stamped on a new contact.)
       if (territory.district) geo.district_id = territory.district.id;
       if (territory.assembly) geo.assembly_id = territory.assembly.id;
       // A zone-level supervisor has no fixed district, so they MUST pick one —
       // and only a district that belongs to their zone.
       if (territory.level === "zone") {
         const rows = data.district_id ? await query(
-          `SELECT d.id, ls.id AS lok_sabha_id
-             FROM locations d
-             JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-            WHERE d.id = ? AND ls.parent_id = ?`,
+          `SELECT d.id FROM locations d
+            WHERE d.id = ? AND d.type = 'district' AND ${districtZoneSql("d.id")} = ?`,
           [data.district_id, territory.zone.id]
         ) : [];
         if (!rows[0]) {
           return NextResponse.json({ message: "Pick a district within your zone for this contact." }, { status: 400 });
         }
         geo.district_id = rows[0].id;
-        geo.lok_sabha_id = rows[0].lok_sabha_id;
       }
     } else if (data.district_id) {
       // Unconfigured supervisor (full oversight): honor the chosen district.

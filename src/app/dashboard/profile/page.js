@@ -93,7 +93,7 @@ function Body({ session, update }) {
   );
 }
 
-// The areas this account is assigned (User Management): Zone, Lok Sabha(s), District(s). The user reaches only these areas'
+// The areas this account is assigned (User Management): Zone, District(s). The user reaches only these areas'
 // data (Super Admin / State Admin: the whole state).
 function AssignedArea() {
   const [a, setA] = useState(null);
@@ -103,11 +103,11 @@ function AssignedArea() {
     return () => { alive = false; };
   }, []);
   if (!a) return null;
-  const rows = [["Zone", a.zones], ["Lok Sabha", a.lok_sabhas], ["District", a.districts]];
+  const rows = [["Zone", a.zones], ["District", a.districts]];
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6" data-testid="profile-assigned-area">
       <h3 className="font-bold text-gray-900 flex items-center gap-2 mb-3"><MapPin size={16} className="text-[#164FA3]" /> Assigned area</h3>
-      {a.whole_state ? <p className="text-sm text-gray-600">Whole state (all Zones, Lok Sabhas and Districts).</p> : (
+      {a.whole_state ? <p className="text-sm text-gray-600">Whole state (all Zones and Districts).</p> : (
         <dl className="grid grid-cols-[110px_1fr] gap-y-2 text-sm">
           {rows.map(([label, list]) => (
             <div key={label} className="contents">
@@ -116,6 +116,11 @@ function AssignedArea() {
             </div>
           ))}
         </dl>
+      )}
+      {!a.whole_state && a.legacy_lok_sabhas?.length > 0 && (
+        <p className="text-xs text-amber-700 mt-3" data-testid="assigned-old-ls">
+          Older Lok Sabha territory ({a.legacy_lok_sabhas.join(", ")}) — an Admin will assign your Districts.
+        </p>
       )}
     </div>
   );

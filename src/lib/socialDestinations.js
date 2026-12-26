@@ -14,7 +14,7 @@ export async function resolveDestinations(destinations) {
   if (!destinations.length) return { error: "Select at least one page." };
   const ids = destinations.map((d) => d.page_id);
   const pages = await query(
-    `SELECT id, platform, handle, lok_sabha_name FROM social_pages WHERE id IN (${ids.map(() => "?").join(",")})`,
+    `SELECT id, platform, handle FROM social_pages WHERE id IN (${ids.map(() => "?").join(",")})`,
     ids
   );
   const byId = new Map(pages.map((p) => [Number(p.id), p]));
@@ -26,7 +26,6 @@ export async function resolveDestinations(destinations) {
       page_id: d.page_id,
       platform: pg.platform, // authoritative — page decides its platform
       handle: pg.handle,
-      lok_sabha_name: pg.lok_sabha_name,
       post_link: d.post_link || null,
     });
   }
@@ -70,7 +69,7 @@ export async function destinationsByPost(postIds) {
   if (!postIds.length) return map;
   const rows = await query(
     `SELECT d.post_id, d.page_id, d.platform, d.post_link,
-            sp.handle, sp.lok_sabha_name
+            sp.handle
        FROM social_post_destinations d
        LEFT JOIN social_pages sp ON sp.id = d.page_id
       WHERE d.post_id IN (${postIds.map(() => "?").join(",")})
@@ -82,7 +81,6 @@ export async function destinationsByPost(postIds) {
       page_id: r.page_id,
       platform: r.platform,
       page_name: r.handle,
-      lok_sabha_name: r.lok_sabha_name,
       post_link: r.post_link,
     });
   }

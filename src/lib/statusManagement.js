@@ -123,8 +123,9 @@ export async function queryStatusManagement(session, f = {}) {
       w.push(kind === "c" ? `(c.person_name LIKE ? OR c.phone_number LIKE ?__SRC__)` : `(u.person_name LIKE ? OR u.phone_number LIKE ?)`);
       ps.push(`%${s}%`, `%${s}%`);
     }
-    if (f.zone_id) { w.push(kind === "c" ? "(c.zone_id = ? OR (c.zone_id IS NULL AND dz.id = ?))" : "u.zone_id = ?"); ps.push(f.zone_id); if (kind === "c") ps.push(f.zone_id); }
-    if (f.lok_sabha_id) { w.push(kind === "c" ? "(c.lok_sabha_id = ? OR (c.lok_sabha_id IS NULL AND dls.id = ?))" : "u.lok_sabha_id = ?"); ps.push(f.lok_sabha_id); if (kind === "c") ps.push(f.lok_sabha_id); }
+    // Zone: the record's own zone, else its district's Zone (district directly under its Zone, or older data via a legacy
+    // Lok Sabha). Lok Sabha is no longer a political location — a lok_sabha_id filter is ignored.
+    if (f.zone_id) { w.push(`(${a}.zone_id = ? OR (${a}.zone_id IS NULL AND dz.id = ?))`); ps.push(f.zone_id, f.zone_id); }
     if (f.district_id) { w.push(`${a}.district_id = ?`); ps.push(f.district_id); }
     if (f.assembly_id) { w.push(`${a}.assembly_id = ?`); ps.push(f.assembly_id); }
     if (f.caller) { w.push(`${a}.assigned_to_user_id = ?`); ps.push(f.caller); }
@@ -157,7 +158,7 @@ export async function queryStatusManagement(session, f = {}) {
     SELECT ${T("'contact'")} AS row_type, ${T("CONCAT('c', c.id)")} AS rid, c.id AS contact_id, NULL AS unfiltered_id,
            ${T('c.person_name')} AS person_name, ${T('c.phone_number')} AS phone_number, ${T('c.address')} AS address, c.assigned_to_user_id, ${T('u.username')} AS caller_name,
            ${T("COALESCE(NULLIF(TRIM(w.position), ''), dsg.name)")} AS designation_name,
-           ${T('COALESCE(lz.name, dz.name)')} AS zone_name, ${T('COALESCE(lls.name, dls.name)')} AS lok_sabha_name, ${T('ld.name')} AS district_name,
+           ${T('COALESCE(lz.name, dz.name)')} AS zone_name, ${T('ld.name')} AS district_name,
            ${T('la.name')} AS assembly_name, ${T('lw.name')} AS ward_name,
            ${T("COALESCE(NULLIF(TRIM(c.photo_url), ''), NULLIF(TRIM(w.photo_url), ''))")} AS photo_url,
            ${T(cc("source"))} AS source, ${cc("source_unfiltered_contact_id")} AS source_unfiltered_contact_id, ${cc("source_registration_id")} AS source_registration_id,
@@ -178,10 +179,9 @@ export async function queryStatusManagement(session, f = {}) {
       LEFT JOIN workers w ON w.id = c.worker_id
       LEFT JOIN designations dsg ON dsg.id = c.designation_id
       LEFT JOIN locations lz ON lz.id = c.zone_id
-      LEFT JOIN locations lls ON lls.id = c.lok_sabha_id
       LEFT JOIN locations ld ON ld.id = c.district_id
-      LEFT JOIN locations dls ON dls.id = ld.parent_id AND dls.type = 'lok_sabha'
-      LEFT JOIN locations dz ON dz.id = dls.parent_id
+      LEFT JOIN locations ldp ON ldp.id = ld.parent_id
+      LEFT JOIN locations dz ON dz.id = (CASE WHEN ldp.type = 'zone' THEN ldp.id WHEN ldp.type = 'lok_sabha' THEN ldp.parent_id END)
       LEFT JOIN locations la ON la.id = c.assembly_id
       LEFT JOIN locations lw ON lw.id = c.ward_id
       ${detailJoin}
@@ -204,7 +204,7 @@ export async function queryStatusManagement(session, f = {}) {
     unfSelect = `
     SELECT ${T("'unfiltered'")} AS row_type, ${T("CONCAT('u', u.id)")} AS rid, NULL AS contact_id, u.id AS unfiltered_id,
            ${T('u.person_name')} AS person_name, ${T('u.phone_number')} AS phone_number, ${T('u.address')} AS address, u.assigned_to_user_id, ${T('au.username')} AS caller_name,
-           ${T('u.designation')} AS designation_name, ${T('lz.name')} AS zone_name, ${T('lls.name')} AS lok_sabha_name,
+           ${T('u.designation')} AS designation_name, ${T('COALESCE(lz.name, dz.name)')} AS zone_name,
            ${T('COALESCE(ld.name, u.district_name)')} AS district_name, ${T('COALESCE(la.name, u.assembly_name)')} AS assembly_name, ${T('lw.name')} AS ward_name,
            ${T('u.photo_url')} AS photo_url, ${T("'unfiltered_calls'")} AS source, NULL AS source_unfiltered_contact_id, NULL AS source_registration_id,
            ${T("'unfiltered_calls'")} AS source_key, ${T('u.wrong_number_reason')} AS wrong_number_reason, ${T('u.call_notes')} AS wrong_number_notes, ${T('cb.username')} AS marked_by_name,
@@ -219,8 +219,9 @@ export async function queryStatusManagement(session, f = {}) {
       LEFT JOIN users au ON au.id = u.assigned_to_user_id
       LEFT JOIN users cb ON cb.id = u.completed_by
       LEFT JOIN locations lz ON lz.id = u.zone_id
-      LEFT JOIN locations lls ON lls.id = u.lok_sabha_id
       LEFT JOIN locations ld ON ld.id = u.district_id
+      LEFT JOIN locations ldp ON ldp.id = ld.parent_id
+      LEFT JOIN locations dz ON dz.id = (CASE WHEN ldp.type = 'zone' THEN ldp.id WHEN ldp.type = 'lok_sabha' THEN ldp.parent_id END)
       LEFT JOIN locations la ON la.id = u.assembly_id
       LEFT JOIN locations lw ON lw.id = u.ward_id
      WHERE ${uw.join(" AND ")}`;

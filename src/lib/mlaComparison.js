@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { ensureAssemblyCategoryColumn, normalizeAssemblyCategory } from "@/lib/assemblyCategory";
 
 // ---------------------------------------------------------------------------
@@ -91,14 +92,15 @@ function toIdList(v) {
 }
 
 // Build a { where, params } geo filter on the assembly's master location chain.
-// Any subset of the four levels may be given, and each level accepts MULTIPLE ids
+// Any subset of the three levels may be given, and each level accepts MULTIPLE ids
 // (the filter UI is multi-select) — each narrows the set with an IN clause. All
-// ids are the authoritative `locations` ids (zone/lok_sabha/district/assembly),
-// the same source the rest of the app filters by.
+// ids are the authoritative `locations` ids (zone/district/assembly), the same
+// source the rest of the app filters by. (Lok Sabha is no longer a political
+// location: a lok_sabha_id filter is ignored.)
 // The four party fields of an MLA Profile: the Current MLA's and Competitor 1/2/3.
 const PARTY_COLUMNS = ["mp.party", "mp.competitor1_party", "mp.competitor2_party", "mp.competitor3_party"];
 
-function geoFilter({ zone_id, lok_sabha_id, district_id, assembly_id, party, category }, categoryReady = true) {
+function geoFilter({ zone_id, district_id, assembly_id, party, category }, categoryReady = true) {
   const where = [];
   const params = [];
   // Assembly reservation category (SC / General …) from the ASSEMBLY master row
@@ -122,7 +124,6 @@ function geoFilter({ zone_id, lok_sabha_id, district_id, assembly_id, party, cat
     if (ids.length) { where.push(`${col} IN (${ids.map(() => "?").join(",")})`); params.push(...ids); }
   };
   add("zl.id", zone_id);
-  add("lsl.id", lok_sabha_id);
   add("dl.id", district_id);
   add("al.id", assembly_id);
   return { where, params };
@@ -165,7 +166,6 @@ export async function fetchComparisonDataset(filters = {}) {
         al.name         AS assembly_name,
         ${categoryReady ? "al.reservation_category" : "NULL"} AS assembly_category,
         zl.id           AS zone_id,          zl.name  AS zone_name,
-        lsl.id          AS lok_sabha_id,     lsl.name AS lok_sabha_name,
         dl.id           AS district_id,      dl.name  AS district_name,
         mp.name         AS mla_name,
         mp.party        AS mla_party,
@@ -184,8 +184,7 @@ export async function fetchComparisonDataset(filters = {}) {
        FROM la_assemblies a
        JOIN locations al  ON al.id = a.location_id AND al.type = 'assembly'
        LEFT JOIN locations dl  ON dl.id  = al.parent_id  AND dl.type  = 'district'
-       LEFT JOIN locations lsl ON lsl.id = dl.parent_id  AND lsl.type = 'lok_sabha'
-       LEFT JOIN locations zl  ON zl.id  = lsl.parent_id AND zl.type  = 'zone'
+       LEFT JOIN locations zl  ON zl.id  = ${districtZoneSql("dl.id")} AND zl.type  = 'zone'
        LEFT JOIN la_mla_profiles mp ON mp.assembly_id = a.id
       WHERE a.location_id IS NOT NULL
         ${whereSql}
@@ -239,8 +238,6 @@ export async function fetchComparisonDataset(filters = {}) {
       assembly_category: r.assembly_category || null, // SC / GEN / ST from the assembly master
       zone_id: r.zone_id || null,
       zone_name: r.zone_name || null,
-      lok_sabha_id: r.lok_sabha_id || null,
-      lok_sabha_name: r.lok_sabha_name || null,
       district_id: r.district_id || null,
       district_name: r.district_name || null,
       mla_name: mlaName,
@@ -330,8 +327,7 @@ export async function fetchComparisonPartyTotals(filters = {}) {
        JOIN la_assemblies a  ON a.id = mp.assembly_id
        JOIN locations al  ON al.id = a.location_id AND al.type = 'assembly'
        LEFT JOIN locations dl  ON dl.id  = al.parent_id  AND dl.type  = 'district'
-       LEFT JOIN locations lsl ON lsl.id = dl.parent_id  AND lsl.type = 'lok_sabha'
-       LEFT JOIN locations zl  ON zl.id  = lsl.parent_id AND zl.type  = 'zone'
+       LEFT JOIN locations zl  ON zl.id  = ${districtZoneSql("dl.id")} AND zl.type  = 'zone'
       WHERE a.location_id IS NOT NULL
         ${whereSql}`,
     geoParams
@@ -363,8 +359,7 @@ export async function fetchComparisonPartyCounts(filters = {}) {
        JOIN la_assemblies a  ON a.id = mp.assembly_id
        JOIN locations al  ON al.id = a.location_id AND al.type = 'assembly'
        LEFT JOIN locations dl  ON dl.id  = al.parent_id  AND dl.type  = 'district'
-       LEFT JOIN locations lsl ON lsl.id = dl.parent_id  AND lsl.type = 'lok_sabha'
-       LEFT JOIN locations zl  ON zl.id  = lsl.parent_id AND zl.type  = 'zone'
+       LEFT JOIN locations zl  ON zl.id  = ${districtZoneSql("dl.id")} AND zl.type  = 'zone'
       WHERE a.location_id IS NOT NULL AND TRIM(COALESCE(${c}, '')) <> ''
         ${whereSql}`).join("\n      UNION ALL\n      ");
   const rows = await query(

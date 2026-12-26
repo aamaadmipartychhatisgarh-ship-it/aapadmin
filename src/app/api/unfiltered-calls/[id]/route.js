@@ -6,7 +6,7 @@ import { pageAllowed } from "@/lib/pageAccess";
 import { resolveActingUserId } from "@/lib/actAs";
 import { updateUnfilteredContact } from "@/lib/unfilteredContacts";
 
-// Edit the details (Photo, Address, Zone, Lok Sabha, District, Assembly, Block) of one of the
+// Edit the details (Photo, Address, Zone, District, Assembly, Block) of one of the
 // acting caller's own Unfiltered Calls. Only deliberately changed fields are saved.
 export async function PUT(req, { params }) {
   try {

@@ -448,8 +448,9 @@ function LocationsTree() {
   const [zones, setZones] = useState([]);
   const [loading, setLoading] = useState(true);
   const [counts, setCounts] = useState({ zone: 0, district: 0, assembly: 0, ward: 0 });
-  // Older Zones / Lok Sabhas / Districts replaced by the imported hierarchy (status 'legacy') — hidden unless asked for.
-  const [showLegacy, setShowLegacy] = useState(false);
+  // Locations replaced by the Excel hierarchy (status 'legacy') are never shown here; records that still point at them
+  // are listed in the Location review below.
+  const showLegacy = false;
   const [addMsg, setAddMsg] = useState(null);
 
   // New-location form state
@@ -475,7 +476,7 @@ function LocationsTree() {
   const results = useMemo(() => {
     if (!q) return null;
     return allLocations
-      .filter((l) => l.name.toLowerCase().includes(q))
+      .filter((l) => ["zone", "district", "assembly", "ward"].includes(l.type) && !["removed", "legacy"].includes(l.status || "active") && l.name.toLowerCase().includes(q))
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(0, 300);
   }, [q, allLocations]);
@@ -634,10 +635,6 @@ function LocationsTree() {
           <div className="py-8 text-center text-gray-400">No locations yet. Add a zone above.</div>
         ) : (
           <>
-          <label className="flex items-center gap-2 px-2 pb-2 text-xs text-gray-500">
-            <input type="checkbox" checked={showLegacy} onChange={(e) => setShowLegacy(e.target.checked)} data-testid="loc-show-legacy" />
-            Show older (hidden) Zones / Lok Sabhas / Districts
-          </label>
           <ul key={treeVersion}>
             {zones.map((z) => <TreeNode key={z.id} node={z} depth={0} onChanged={refresh} showLegacy={showLegacy} />)}
           </ul>
@@ -648,10 +645,9 @@ function LocationsTree() {
   );
 }
 
-// Zone → District → Assembly → Block. (A Lok Sabha shown with "older" locations still lists its districts.)
+// Zone → District → Assembly → Block (the Excel hierarchy).
 const CHILD_TYPE = {
   zone: "district",
-  lok_sabha: "district",
   district: "assembly",
   assembly: "ward",
   ward: "booth",
@@ -660,7 +656,6 @@ const CHILD_TYPE = {
 // DB type keys stay 'ward'/'booth' — only the display labels changed.
 const TYPE_LABEL = {
   zone: "Zone",
-  lok_sabha: "Lok Sabha",
   district: "District",
   assembly: "Assembly",
   ward: "Block",
@@ -669,16 +664,16 @@ const TYPE_LABEL = {
 
 const TYPE_COLOR = {
   zone:      "bg-[#164FA3] text-white",
-  lok_sabha: "bg-blue-100 text-blue-800",
   district:  "bg-emerald-100 text-emerald-800",
   assembly:  "bg-amber-100 text-amber-800",
   ward:      "bg-purple-100 text-purple-800",
   booth:     "bg-pink-100 text-pink-800",
 };
 
+const REGION_COLOR = { North: "bg-blue-50 text-blue-700 border-blue-200", Central: "bg-teal-50 text-teal-700 border-teal-200", South: "bg-amber-50 text-amber-800 border-amber-200" };
+
 function isValidParent(childType, parentType) {
   const allowed = {
-    lok_sabha: "zone",
     district:  "zone",
     assembly:  "district",
     ward:      "assembly",
@@ -688,7 +683,6 @@ function isValidParent(childType, parentType) {
 }
 
 const PARENT_TYPE = {
-  lok_sabha: "zone",
   district: "zone",
   assembly: "district",
   ward: "assembly",
@@ -717,7 +711,7 @@ function TreeNode({ node, depth, onChanged, showLegacy = false }) {
     if (children == null) {
       setLoading(true);
       const lg = showLegacy ? "&include_legacy=1" : "";
-      // A Zone lists its Districts (directly under it, or — older data — under one of its Lok Sabhas).
+      // A Zone lists its Districts; each level in the Excel sequence (sort_order).
       const r = await fetch(node.type === "zone" ? `/api/locations?type=district&zone_id=${node.id}${lg}` : `/api/locations?parent_id=${node.id}${lg}`);
       if (r.ok) setChildren((await r.json()).locations || []);
       setLoading(false);
@@ -780,8 +774,9 @@ function TreeNode({ node, depth, onChanged, showLegacy = false }) {
         </span>
         {!editing ? (
           <>
+            {node.sort_order != null && node.type !== "booth" && <span className="text-[11px] tabular-nums text-gray-400 w-6 text-right shrink-0" title="Sequence (Excel)">{node.sort_order}</span>}
             <span className="font-medium text-gray-800">{node.name}</span>
-            {node.status === "legacy" && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-500" title="Older location — hidden from dropdowns, kept for existing records">older · hidden</span>}
+            {node.type === "zone" && node.region && <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${REGION_COLOR[node.region] || "bg-gray-50 text-gray-600 border-gray-200"}`} data-testid="loc-region">{node.region}</span>}
             {isAssembly && node.reservation_category && (
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-100" title="Reservation category">{ASSEMBLY_CATEGORY_LABEL[node.reservation_category] || node.reservation_category}</span>
             )}
@@ -846,7 +841,7 @@ function ParentPicker({ type, all, value, onChange }) {
   const live = (l) => !["removed", "legacy"].includes(l.status || "active");
   const zones = all.filter((l) => l.type === "zone" && live(l));
   const byId = Object.fromEntries(all.map((l) => [l.id, l]));
-  const zoneOf = (d) => { const p = byId[d.parent_id]; return p?.type === "zone" ? p.id : p?.type === "lok_sabha" ? p.parent_id : null; };
+  const zoneOf = (d) => { const p = byId[d.parent_id]; return p?.type === "zone" ? p.id : null; };
   const districts = all.filter((l) => l.type === "district" && live(l) && String(zoneOf(l)) === String(value.pz || ""));
   const assemblies = all.filter((l) => l.type === "assembly" && live(l) && String(l.parent_id) === String(value.pd || ""));
   const cls = "w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3] disabled:opacity-50";

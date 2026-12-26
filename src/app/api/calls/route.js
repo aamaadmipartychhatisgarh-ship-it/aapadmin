@@ -7,6 +7,7 @@ import { isOversight, isCaller, scopeFilterSync } from "@/lib/permissions";
 import { isPageRestricted, userCanAccessPageKey } from "@/lib/pageAccess";
 import { resolveActingUserId } from "@/lib/actAs";
 import { query } from "@/lib/db";
+import { districtZoneSql, validateLocationChain } from "@/lib/politicalHierarchy";
 import { isDesignatedContact } from "@/lib/designatedContacts";
 import { hasWrongNumberColumn, hasWrongNumberDetailColumns, hasFollowUpTimeColumn, ensureNotInterestedColumns } from "@/lib/contactExtras";
 import { emitLiveEvent, LIVE_EVENTS } from "@/lib/liveEvents";
@@ -62,7 +63,6 @@ export async function GET(req) {
     const date_from = searchParams.get("date_from");
     const date_to = searchParams.get("date_to");
     const zone_id = searchParams.get("zone_id");
-    const lok_sabha_id = searchParams.get("lok_sabha_id");
     const district_id = searchParams.get("district_id");
     const assembly_id = searchParams.get("assembly_id");
     const status_id = searchParams.get("status_id");
@@ -93,8 +93,9 @@ export async function GET(req) {
 
     if (date_from) { where += " AND DATE(c.called_at) >= ?"; params.push(date_from); }
     if (date_to) { where += " AND DATE(c.called_at) <= ?"; params.push(date_to); }
-    if (zone_id) { where += " AND c.zone_id = ?"; params.push(zone_id); }
-    if (lok_sabha_id) { where += " AND c.lok_sabha_id = ?"; params.push(lok_sabha_id); }
+    // Zone: the call's own zone, else its district's Zone (Zone → District). Lok Sabha is no longer a political
+    // location: a lok_sabha_id parameter is ignored.
+    if (zone_id) { where += ` AND (c.zone_id = ? OR (c.zone_id IS NULL AND ${districtZoneSql("c.district_id")} = ?))`; params.push(zone_id, zone_id); }
     if (district_id) { where += " AND c.district_id = ?"; params.push(district_id); }
     if (assembly_id) { where += " AND c.assembly_id = ?"; params.push(assembly_id); }
     // NOTE: the status filter is deliberately NOT part of this base WHERE. It is
@@ -213,7 +214,6 @@ export async function GET(req) {
         cs.name as status_name,
         dsg.name as designation_name,
         lz.name as zone_name,
-        lls.name as lok_sabha_name,
         ld.name as district_name,
         la.name as assembly_name,
         -- Show the contact's LATEST saved address (the Contact Page's), not the copy taken when the
@@ -227,13 +227,13 @@ export async function GET(req) {
       LEFT JOIN call_statuses cs ON c.status_id = cs.id
       LEFT JOIN designations dsg ON c.designation_id = dsg.id
       LEFT JOIN locations lz ON c.zone_id = lz.id
-      LEFT JOIN locations lls ON c.lok_sabha_id = lls.id
       LEFT JOIN locations ld ON c.district_id = ld.id
       LEFT JOIN locations la ON c.assembly_id = la.id
       ${listWhere}
       ORDER BY c.called_at DESC LIMIT 1000`;
 
-    const calls = await query(sql, listParams);
+    // Drop the legacy lok_sabha_id column (kept in the table, no longer a political location) from the response.
+    const calls = (await query(sql, listParams)).map(({ lok_sabha_id: _ls, ...r }) => r);
     // Total rows matching the CURRENT view (all filters incl. status), uncapped
     // by the 1000-row display limit — kept for callers that show "N matching".
     const [{ total }] = await query(`SELECT COUNT(*) AS total FROM calls c ${listWhere}`, listParams);
@@ -332,7 +332,6 @@ async function postOnce(req, body, canRetry) {
       address,
       phone_number,
       zone_id,
-      lok_sabha_id,
       district_id,
       assembly_id,
       ward_id,
@@ -398,6 +397,12 @@ async function postOnce(req, body, canRetry) {
     // Follow-up date / time: a malformed value is a clear 400 (and the form keeps its entries), not a database error.
     if (follow_up_date && !validDate(follow_up_date)) return Response.json({ message: "The follow-up date is not valid. Please pick it again." }, { status: 400 });
     if (follow_up_time && !validTime(follow_up_time)) return Response.json({ message: "The follow-up time is not valid. Please pick it again." }, { status: 400 });
+    // A call logged WITHOUT a contact (Log a Call form): its Zone → District → Assembly → Block must be a valid chain. (A call on an
+    // existing contact snapshots the contact's stored locations as they are, so older combinations never block a call.)
+    if (!contact_id) {
+      const locErr = await validateLocationChain({ zone_id, district_id, assembly_id, ward_id });
+      if (locErr) return Response.json({ message: locErr }, { status: 400 });
+    }
     // Retry protection: the same caller re-submitting the identical call on the same contact within a few seconds (a double click, or a
     // retry after an uncertain response) returns the call that was already saved instead of adding a second one.
     if (contact_id) {
@@ -409,10 +414,10 @@ async function postOnce(req, body, canRetry) {
       if (dup) return Response.json({ message: "Call logged successfully", id: dup.id, duplicate: true }, { status: 200 });
     }
     // The call row keeps a SNAPSHOT of the contact's location / designation ids, and the database enforces them as foreign keys.
-    // A contact whose saved zone / Lok Sabha / district / designation was since removed would make the INSERT fail
+    // A contact whose saved zone / district / designation was since removed would make the INSERT fail
     // (ER_NO_REFERENCED_ROW_2) - for that contact alone. Ids that no longer exist are stored as empty on the call only; the
     // contact itself is not touched and the call stays linked to it by contact_id.
-    const snap = await existingSnapshotIds({ designation_id, zone_id, lok_sabha_id, district_id, assembly_id, ward_id, polling_station_id, booth_id });
+    const snap = await existingSnapshotIds({ designation_id, zone_id, district_id, assembly_id, ward_id, polling_station_id, booth_id });
     const lim = await callTextLimits();
     const memberOpponent = member && statusName === "Phone Picked" && finalSentiment === "member_opponent";
     const memberNotInterested = member && statusName === "Phone Picked" && finalSentiment === "not_interested";
@@ -420,11 +425,11 @@ async function postOnce(req, body, canRetry) {
     const res = await query(
       `INSERT INTO calls (
         destination, designation_id, person_name, address, phone_number,
-        zone_id, lok_sabha_id, district_id, assembly_id, ward_id, polling_station_id, booth_id,
+        zone_id, district_id, assembly_id, ward_id, polling_station_id, booth_id,
         status_id, remarks, user_id,
         duration_seconds, sentiment, is_follow_up_required, follow_up_date, is_vip,
         contact_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         fitToColumn(destination, lim.destination) || null,
         snap.designation_id,
@@ -432,7 +437,6 @@ async function postOnce(req, body, canRetry) {
         fitToColumn(address, lim.address) || null,
         fitToColumn(phone_number, lim.phone_number),
         snap.zone_id,
-        snap.lok_sabha_id,
         snap.district_id,
         snap.assembly_id,
         snap.ward_id,

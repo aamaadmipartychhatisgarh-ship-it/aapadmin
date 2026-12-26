@@ -281,13 +281,19 @@ async function usersHaveContactId() {
 // specific id known, then fall back to any explicit ids for types the walk missed.
 async function locationChain(run, ids) {
   const out = { assembly: null, district: null, lok_sabha: null, zone: null };
-  const get = async (id) => (await run("SELECT id, name, type, parent_id FROM locations WHERE id = ? LIMIT 1", [id]))[0] || null;
+  const get = async (id) => (await run("SELECT * FROM locations WHERE id = ? LIMIT 1", [id]))[0] || null;
   let cur = ids.assembly_id || ids.district_id || ids.lok_sabha_id || ids.zone_id || null;
   for (let i = 0; i < 6 && cur; i += 1) {
     // eslint-disable-next-line no-await-in-loop
     const row = await get(cur);
     if (!row) break;
     if (out[row.type] === null && row.type in out) out[row.type] = { id: row.id, name: row.name };
+    // A District now sits under its Zone; the Lok Sabha it belonged to (party level) is kept in lok_sabha_parent_id.
+    if (row.type === "district" && out.lok_sabha === null && row.lok_sabha_parent_id) {
+      // eslint-disable-next-line no-await-in-loop
+      const ls = await get(row.lok_sabha_parent_id);
+      if (ls) out.lok_sabha = { id: ls.id, name: ls.name };
+    }
     cur = row.parent_id;
   }
   for (const [t, id] of [["assembly", ids.assembly_id], ["district", ids.district_id], ["lok_sabha", ids.lok_sabha_id], ["zone", ids.zone_id]]) {

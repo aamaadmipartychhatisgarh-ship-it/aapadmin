@@ -1,6 +1,7 @@
 import { query, getPool } from "@/lib/db";
 import { normalizePhone, resolveLoc, DISTRICT_ALIASES, ASSEMBLY_ALIASES } from "@/lib/workerImport";
 import { norm } from "@/lib/cgGeoAliases";
+import { districtZoneSql, liveSql } from "@/lib/politicalHierarchy";
 import { contactEffectiveZoneId, releaseOutOfZoneAssignment } from "@/lib/contactZone";
 import { CONTACT_FIELDS, normHeader, splitNameList } from "@/lib/contactFieldConfig";
 import { validateContactPhotoUrl } from "@/lib/contactPhotoUrl";
@@ -47,7 +48,7 @@ const CLEARABLE = new Set(["address", "pincode", "village", "remarks"]);
 const LABEL = {
   person_name: "Name", phone_number: "Phone", address: "Address", pincode: "Pincode", village: "Village",
   remarks: "Remarks", designation: "Designation", district_id: "District", assembly_id: "Assembly",
-  zone_id: "Zone", lok_sabha_id: "Lok Sabha", ward_id: "Block", qualification: "Qualification",
+  zone_id: "Zone", ward_id: "Block", qualification: "Qualification",
   education_level: "Education Level", vehicle: "Vehicle", photo_url: "Photo", assigned_to_user_id: "Assigned Caller", is_completed: "Status",
 };
 const E_SHOW = Object.fromEntries(EDUCATION_LEVELS.map((e) => [e.value, e.label]));
@@ -108,7 +109,7 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
   // With a Contact ID column the Phone column is the NEW phone value; without one it is
   // the identifier and an optional "New Phone" column carries a replacement number.
   const phoneCol = byId ? idx.phone : idx.new_phone;
-  const EDITABLE = ["name", "address", "pincode", "village", "remarks", "designation", "wing", "district", "assembly", "zone", "lok_sabha", "block", "qualification", "education_level", "vehicle", "photo_url", "assigned_caller", "status"];
+  const EDITABLE = ["name", "address", "pincode", "village", "remarks", "designation", "wing", "district", "assembly", "zone", "block", "qualification", "education_level", "vehicle", "photo_url", "assigned_caller", "status"];
   if (idx.wing !== undefined && idx.designation === undefined) return { error: "The Wing column needs the Designation column next to it (each Wing belongs to the designation in the same position)." };
   const editable = EDITABLE.filter((f) => idx[f] !== undefined);
   if (phoneCol !== undefined) editable.push("phone");
@@ -117,20 +118,21 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
   const have = await contactColumns();
   const maxLen = await columnLengths();
   const tooLong = (col, v) => maxLen.has(col) && String(v).length > maxLen.get(col);
-  const needCol = { pincode: "pincode", village: "village", remarks: "remarks", address: "address", qualification: "qualification", education_level: "education_level", vehicle: "vehicle", photo_url: "photo_url", zone: "zone_id", lok_sabha: "lok_sabha_id", block: "ward_id", status: "is_completed", assigned_caller: "assigned_to_user_id" };
+  const needCol = { pincode: "pincode", village: "village", remarks: "remarks", address: "address", qualification: "qualification", education_level: "education_level", vehicle: "vehicle", photo_url: "photo_url", zone: "zone_id", block: "ward_id", status: "is_completed", assigned_caller: "assigned_to_user_id" };
   const unsupported = editable.filter((f) => needCol[f] && !have.has(needCol[f]));
   if (unsupported.length) return { error: `This database has no column for: ${unsupported.join(", ")}.` };
 
   const [districtRows, assemblyRows, desigRows, zoneRows, wardRows, callerRows] = await Promise.all([
-    query("SELECT id, name, parent_id FROM locations WHERE type = 'district'"),
-    query("SELECT id, name, parent_id FROM locations WHERE type = 'assembly'"),
+    // Political hierarchy Zone → District → Assembly → Block. Legacy rows sort first so a live Master Data row of the
+    // same name wins the name lookup (Maps keep the last value set).
+    query(`SELECT d.id, d.name, d.parent_id, ${districtZoneSql("d.id")} AS zone_id FROM locations d WHERE d.type = 'district' ORDER BY ${liveSql("d")} ASC, d.id`),
+    query(`SELECT id, name, parent_id FROM locations WHERE type = 'assembly' ORDER BY ${liveSql()} ASC, id`),
     query("SHOW COLUMNS FROM designations LIKE 'wing'").then((c) => query(`SELECT id, name, ${c.length ? "wing" : "NULL AS wing"} FROM designations`)),
-    query("SELECT id, name FROM locations WHERE type = 'zone'"),
-    query("SELECT id, name, parent_id FROM locations WHERE type = 'ward'"),
+    query(`SELECT id, name FROM locations WHERE type = 'zone' ORDER BY ${liveSql()} ASC, id`),
+    query(`SELECT id, name, parent_id FROM locations WHERE type = 'ward' ORDER BY ${liveSql()} ASC, id`),
     editable.includes("assigned_caller") ? query("SELECT id, username FROM users WHERE role = 'caller' AND (is_active IS NULL OR is_active = 1)") : Promise.resolve([]),
   ]);
   const zoneByName = new Map(zoneRows.map((r) => [norm(r.name), r.id]));
-  const lsByName = new Map();
   const wardByKey = new Map(wardRows.map((r) => [`${r.parent_id}|${norm(r.name)}`, r.id]));
   const wardName = new Map(wardRows.map((r) => [r.id, r.name]));
   const callerByName = new Map(callerRows.map((r) => [String(r.username).trim().toLowerCase(), r]));
@@ -139,15 +141,10 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
   const assemblyByName = new Map(assemblyRows.map((r) => [norm(r.name), r.id]));
   const assemblyParent = new Map(assemblyRows.map((r) => [r.id, r.parent_id]));
   const districtName = new Map(districtRows.map((r) => [r.id, r.name]));
-  // district -> its Lok Sabha and that Lok Sabha's Zone (to keep a contact's own Lok Sabha / Zone
-  // in step when its district is changed — see the geography block below).
-  const lsRows = await query("SELECT id, parent_id FROM locations WHERE type = 'lok_sabha'");
-  const lsZone = new Map(lsRows.map((r) => [r.id, r.parent_id]));
-  const lsNameRows = await query("SELECT id, name FROM locations WHERE type = 'lok_sabha'");
-  for (const r of lsNameRows) lsByName.set(norm(r.name), r.id);
-  const lsName = new Map(lsNameRows.map((r) => [r.id, r.name]));
+  // district -> its Zone (the district's parent Zone; older districts under a former Lok Sabha resolve through it),
+  // to validate a Zone cell and keep a contact's own Zone in step when its district is changed.
+  const districtZone = new Map(districtRows.map((r) => [r.id, r.zone_id ?? null]));
   const zoneName = new Map(zoneRows.map((r) => [r.id, r.name]));
-  const districtLs = new Map(districtRows.map((r) => [r.id, lsZone.has(r.parent_id) ? r.parent_id : null]));
   const assemblyName = new Map(assemblyRows.map((r) => [r.id, r.name]));
   // Names are matched case- and spacing-insensitively ("State  General Secretary" = "State General Secretary").
   const nameKey = (x) => String(x ?? "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -265,7 +262,7 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
   const liveIds = new Map(); // id -> contact row (in scope)
   const anyIds = new Set();  // id exists at all (scope-independent) → tells "unmatched" from "out of scope"
   const byPhone = new Map(); // last10 -> [contact rows in scope]
-  const cols = ["c.id", "c.person_name", "c.phone_number", ...["address", "pincode", "village", "remarks", "designation_id", "district_id", "assembly_id", "zone_id", "lok_sabha_id", "ward_id", "qualification", "education_level", "vehicle", "photo_url", "assigned_to_user_id", "is_completed"].filter((f) => have.has(f)).map((f) => `c.${f}`)];
+  const cols = ["c.id", "c.person_name", "c.phone_number", ...["address", "pincode", "village", "remarks", "designation_id", "district_id", "assembly_id", "zone_id", "ward_id", "qualification", "education_level", "vehicle", "photo_url", "assigned_to_user_id", "is_completed"].filter((f) => have.has(f)).map((f) => `c.${f}`)];
   const ids = [...new Set(parsed.filter((r) => r.ident?.kind === "id").map((r) => r.ident.value))];
   if (ids.length) {
     for (let i = 0; i < ids.length; i += 500) {
@@ -521,10 +518,10 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
         if (!opts.canSetStatus) { (rec.notes ||= []).push(`Status not changed (${cur.is_completed ? "Done" : "Pending"} kept) — only an Admin can change Status`); continue; }
         rec.update.is_completed = sr.is_completed;
         rec.changes.push({ field: "is_completed", label: LABEL.is_completed, from: cur.is_completed ? "Done" : "Pending", to: sr.is_completed ? "Done" : "Pending" });
-      } else if (f === "zone" || f === "lok_sabha" || f === "block") {
+      } else if (f === "zone" || f === "block") {
         const v = cellStr(get(f));
         if (!v) continue;
-        if (isClear(v)) { rec.errors.push(`${LABEL[f === "zone" ? "zone_id" : f === "lok_sabha" ? "lok_sabha_id" : "ward_id"]} cannot be cleared`); continue; }
+        if (isClear(v)) { rec.errors.push(`${LABEL[f === "zone" ? "zone_id" : "ward_id"]} cannot be cleared`); continue; }
         rec[`_${f}`] = v;
       } else if (f === "district" || f === "assembly") {
         const v = cellStr(get(f));
@@ -564,14 +561,9 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
           if (newDistrict && have.has("district_id") && String(cur.district_id ?? "") !== String(newDistrict)) {
             rec.update.district_id = newDistrict;
             rec.changes.push({ field: "district_id", label: LABEL.district_id, from: districtName.get(cur.district_id) || "", to: districtName.get(newDistrict) });
-            // A contact that carries its OWN Lok Sabha / Zone would otherwise keep the old ones and
-            // the Contact Page (own value first) would not show the move. Move them with the district.
-            const newLs = districtLs.get(newDistrict) || null;
-            const newZone = newLs ? lsZone.get(newLs) || null : null;
-            if (newLs && cur.lok_sabha_id && String(cur.lok_sabha_id) !== String(newLs)) {
-              rec.update.lok_sabha_id = newLs;
-              rec.changes.push({ field: "lok_sabha_id", label: "Lok Sabha", from: "", to: "follows the new district" });
-            }
+            // A contact that carries its OWN Zone would otherwise keep the old one and the Contact
+            // Page (own value first) would not show the move. Move it with the district (district's Zone).
+            const newZone = districtZone.get(newDistrict) || null;
             if (newZone && cur.zone_id && String(cur.zone_id) !== String(newZone)) {
               rec.update.zone_id = newZone;
               rec.changes.push({ field: "zone_id", label: "Zone", from: "", to: "follows the new district" });
@@ -580,37 +572,25 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
         }
       }
     }
-    // Zone / Lok Sabha / Block (own values on the contact). Each must exist and be consistent with the level above.
-    if (!rec.errors.length && (rec._zone || rec._lok_sabha || rec._block)) {
-      // The Zone / Lok Sabha a contact SHOWS is its own value, else the one its district belongs to. A cell that just
-      // repeats that shown value (an exported sheet with only another column edited) is not a change and is ignored -
-      // it must never conflict with, or override, an edit of the District etc. in the same row.
-      const effLsCur0 = cur.lok_sabha_id || districtLs.get(cur.district_id) || null;
-      const effZoneCur0 = cur.zone_id || (effLsCur0 ? lsZone.get(effLsCur0) : null) || null;
+    // Zone / Block (own values on the contact). Each must exist and be consistent with the level above / below:
+    // the District the contact ends up with must belong to the Zone (district's Zone = its parent Zone).
+    if (!rec.errors.length && (rec._zone || rec._block)) {
+      // The Zone a contact SHOWS is its own value, else the one its district belongs to. A cell that just repeats that
+      // shown value (an exported sheet with only another column edited) is not a change and is ignored - it must never
+      // conflict with, or override, an edit of the District etc. in the same row.
+      const effZoneCur = cur.zone_id || districtZone.get(cur.district_id) || null;
       let zid = rec._zone ? zoneByName.get(norm(rec._zone)) : null;
-      let lid = rec._lok_sabha ? lsByName.get(norm(rec._lok_sabha)) : null;
       if (rec._zone && !zid) rec.errors.push(`Unknown zone "${rec._zone}"`);
-      if (rec._lok_sabha && !lid) rec.errors.push(`Unknown Lok Sabha "${rec._lok_sabha}"`);
-      if (zid && String(zid) === String(effZoneCur0)) zid = null;
-      if (lid && String(lid) === String(effLsCur0)) lid = null;
-      if (!rec.errors.length) {
-        const zoneEff = zid || (rec.update.zone_id ?? cur.zone_id) || (cur.lok_sabha_id ? lsZone.get(cur.lok_sabha_id) : null) || null;
-        // Validate the pair the contact will END UP with: the new Zone against the new Lok Sabha — or against the Lok Sabha it keeps
-        // (a cell repeating the current Lok Sabha is "no change", but it must still belong to a Zone changed in the same row).
-        const lsFinal = lid || (zid ? (rec.update.lok_sabha_id ?? effLsCur0) : null);
-        if (lsFinal && zoneEff && (lid || zid) && String(lsZone.get(lsFinal) ?? "") !== String(zoneEff)) rec.errors.push(`Lok Sabha "${lsName.get(lsFinal)}" is not in Zone "${zoneName.get(zoneEff) || zoneEff}"`);
-        else if (lid && hadDistrict) {
-          const dEff = rec.update.district_id ?? cur.district_id;
-          if (dEff && String(districtLs.get(dEff) ?? "") !== String(lid)) rec.errors.push(`District "${districtName.get(dEff)}" is not in Lok Sabha "${lsName.get(lid)}"`);
-        }
+      // A Zone cell equal to the Zone the row already ends up with (shown Zone, or the one that follows a District
+      // changed in this row) is no change.
+      const zoneAfterDistrict = rec.update.zone_id ?? (rec.update.district_id ? districtZone.get(rec.update.district_id) : null);
+      if (zid && (String(zid) === String(zoneAfterDistrict ?? "") || (!zoneAfterDistrict && String(zid) === String(effZoneCur ?? "")))) zid = null;
+      if (!rec.errors.length && zid) {
+        const dEff = rec.update.district_id ?? cur.district_id;
+        if (dEff && String(districtZone.get(dEff) ?? "") !== String(zid)) rec.errors.push(`District "${districtName.get(dEff) || dEff}" is not in Zone "${zoneName.get(zid) || zid}"`);
       }
       if (!rec.errors.length) {
-        // The Zone / Lok Sabha a contact SHOWS is its own value, else the one its district belongs to - compare against that,
-        // so an exported sheet (which carries the shown values) re-imports with no phantom change.
-        const effLsCur = cur.lok_sabha_id || districtLs.get(cur.district_id) || null;
-        const effZoneCur = cur.zone_id || (effLsCur ? lsZone.get(effLsCur) : null) || null;
-        if (zid && have.has("zone_id") && String(effZoneCur ?? "") !== String(zid)) { rec.update.zone_id = zid; rec.changes = rec.changes.filter((c) => c.field !== "zone_id"); rec.changes.push({ field: "zone_id", label: LABEL.zone_id, from: zoneName.get(cur.zone_id) || "", to: zoneName.get(zid) }); }
-        if (lid && have.has("lok_sabha_id") && String(effLsCur ?? "") !== String(lid)) { rec.update.lok_sabha_id = lid; rec.changes = rec.changes.filter((c) => c.field !== "lok_sabha_id"); rec.changes.push({ field: "lok_sabha_id", label: LABEL.lok_sabha_id, from: lsName.get(cur.lok_sabha_id) || "", to: lsName.get(lid) }); }
+        if (zid && have.has("zone_id")) { rec.update.zone_id = zid; rec.changes = rec.changes.filter((c) => c.field !== "zone_id"); rec.changes.push({ field: "zone_id", label: LABEL.zone_id, from: zoneName.get(cur.zone_id) || "", to: zoneName.get(zid) }); }
         if (rec._block) {
           const aEff = rec.update.assembly_id ?? cur.assembly_id;
           const wid = aEff ? wardByKey.get(`${aEff}|${norm(rec._block)}`) : null;
@@ -620,7 +600,7 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
         }
       }
     }
-    delete rec._district; delete rec._assembly; delete rec._zone; delete rec._lok_sabha; delete rec._block; delete rec._qDone;
+    delete rec._district; delete rec._assembly; delete rec._zone; delete rec._block; delete rec._qDone;
     if (newDesigIds) rec.designation_ids = newDesigIds;
 
     if (rec.errors.length) { rec.status = "error"; rec.changes = []; rec.update = {}; delete rec.designation_ids; delete rec.desig_rows; delete rec.assign_to; continue; }

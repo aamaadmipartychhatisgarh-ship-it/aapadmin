@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { laKeep } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
 import { assessmentTotal, assemblyComplete, syncAssemblies } from "@/lib/leaderAssessment";
@@ -25,7 +26,7 @@ export async function GET(req) {
     const district = searchParams.get("district")?.trim();
     const where = [];
     const params = [];
-    if (search) { where.push("(ml.name LIKE ? OR a.number LIKE ? OR dl.name LIKE ? OR a.lok_sabha LIKE ?)"); params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`); }
+    if (search) { where.push("(ml.name LIKE ? OR a.number LIKE ? OR dl.name LIKE ? OR zl.name LIKE ?)"); params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`); }
     if (district) { where.push("dl.name = ?"); params.push(district); }
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
     // INNER JOIN to the master assembly row: an la_assemblies row whose master
@@ -34,7 +35,8 @@ export async function GET(req) {
     // authoritative name + parent district are read straight from master.
     let rows = await query(
       `SELECT a.*, ml.name AS master_name, dl.name AS master_district, dl.id AS master_district_id,
-              ll.id AS master_lok_sabha_id, ll.name AS master_lok_sabha, ll.sort_order AS master_lok_sabha_sort,
+              dl.sort_order AS master_district_sort,
+              zl.id AS master_zone_id, zl.name AS master_zone, zl.sort_order AS master_zone_sort,
               im.id AS influencer_manager_id,
               COALESCE(NULLIF(TRIM(imi.name), ''), NULLIF(TRIM(imc.person_name), ''), imu.username) AS influencer_manager,
               COALESCE(NULLIF(TRIM(imi.photo_url), ''), NULLIF(TRIM(imc.photo_url), ''), NULLIF(TRIM(imu.photo_url), '')) AS influencer_manager_photo,
@@ -43,7 +45,7 @@ export async function GET(req) {
          FROM la_assemblies a
          JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
          LEFT JOIN locations dl ON dl.id = ml.parent_id AND dl.type = 'district'
-         LEFT JOIN locations ll ON ll.id = dl.parent_id AND ll.type = 'lok_sabha'
+         LEFT JOIN locations zl ON zl.id = ${districtZoneSql("dl.id")} AND zl.type = 'zone'
          LEFT JOIN la_mla_profiles m ON m.assembly_id = a.id
          LEFT JOIN influencer_manager_assemblies ima ON ima.assembly_id = ml.id
          LEFT JOIN influencer_managers im ON im.id = ima.manager_id
@@ -80,7 +82,8 @@ export async function GET(req) {
     // are added / removed / reassigned).
     const workerMap = await workersByDistrict();
     const assemblies = rows.map((r) => {
-      const { master_name, master_district, master_district_id, master_lok_sabha_id, master_lok_sabha, master_lok_sabha_sort, ...rest } = r;
+      // la_assemblies.lok_sabha (an older text column) stays in the DB but is not sent: Lok Sabha is no longer a political location.
+      const { master_name, master_district, master_district_id, master_district_sort, master_zone_id, master_zone, master_zone_sort, lok_sabha: _ls, ...rest } = r;
       // Live worker count keyed by the authoritative master district id (FK),
       // falling back to the mirrored district_id.
       const districtId = master_district_id != null ? master_district_id : r.district_id;
@@ -90,10 +93,11 @@ export async function GET(req) {
         name: master_name || r.name,
         district: master_district || r.district,
         district_id: districtId,
-        // Lok Sabha from the Master hierarchy (assembly → district → Lok Sabha), so the list can be grouped Lok Sabha → District.
-        lok_sabha_id: master_lok_sabha_id ?? null,
-        lok_sabha: master_lok_sabha || r.lok_sabha || null,
-        lok_sabha_sort: master_lok_sabha_sort ?? null,
+        district_sort: master_district_sort ?? null,
+        // Zone from the Master hierarchy (assembly → district → Zone), so the list can be grouped Zone → District.
+        zone_id: master_zone_id ?? null,
+        zone: master_zone || null,
+        zone_sort: master_zone_sort ?? null,
         candidate_count: Number(r.candidate_count) || 0,
         required_workers: r.required_workers != null ? Number(r.required_workers) : null,
         worker_count: districtId != null ? (workerMap.get(districtId) || 0) : 0,

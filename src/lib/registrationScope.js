@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { isCaller } from "@/lib/permissions";
 
 // Zone-wise access control for Worker/Voter Registration records.
@@ -12,7 +13,7 @@ import { isCaller } from "@/lib/permissions";
 //
 // Territory = the caller's ASSIGNED ZONE (users.scope_zone_id, read fresh per request by the
 // registration guard): every assembly under the zone, via the standard `locations` hierarchy
-// assembly -> district -> lok_sabha -> zone. An assembly assignment can only narrow that to one
+// assembly -> district -> zone (an older district through its Lok Sabha). An assembly assignment can only narrow that to one
 // assembly inside the Zone.
 
 // Resolve the caller's allowed-assembly set to a SQL fragment that yields assembly
@@ -32,8 +33,7 @@ function callerAssemblyScope(session) {
   return {
     sql: `SELECT a.id FROM locations a
             JOIN locations d ON d.id = a.parent_id AND d.type = 'district'
-            JOIN locations ls ON ls.id = d.parent_id AND ls.type = 'lok_sabha'
-           WHERE a.type = 'assembly' AND ls.parent_id = ?${asm ? " AND a.id = ?" : ""}`,
+           WHERE a.type = 'assembly' AND ${districtZoneSql("d.id")} = ?${asm ? " AND a.id = ?" : ""}`,
     params: asm ? [zone, asm] : [zone],
   };
 }

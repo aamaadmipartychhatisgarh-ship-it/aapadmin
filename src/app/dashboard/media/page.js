@@ -113,14 +113,14 @@ function Body() {
   async function buildMediaPayload() {
     const stamp = new Date().toLocaleString("en-GB");
     if (tab === "newspapers") {
-      const rows = (data.newspaperStats || []).map((np) => [np.name || "—", np.lok_sabha_all ? "All Lok Sabha" : (np.lok_sabha_name || "—"), String(Number(np.total) || 0)]);
+      const rows = (data.newspaperStats || []).map((np) => [np.name || "—", String(Number(np.total) || 0)]);
       return { title: "Newspapers", subtitle: `${rows.length} newspaper${rows.length === 1 ? "" : "s"} · ${stamp}`, orientation: "portrait",
-        table: { columns: [{ header: "Newspaper", flex: 2.4 }, { header: "Lok Sabha", flex: 2 }, { header: "Total Published", flex: 1, align: "right" }], rows } };
+        table: { columns: [{ header: "Newspaper", flex: 3 }, { header: "Total Published", flex: 1, align: "right" }], rows } };
     }
     if (tab === "channels") {
-      const rows = (data.channels || []).map((ch) => [ch.name || "—", ch.lok_sabha_name || "—", ch.tone || "—", String(Number(ch.total_debates) || 0)]);
+      const rows = (data.channels || []).map((ch) => [ch.name || "—", ch.tone || "—", String(Number(ch.total_debates) || 0)]);
       return { title: "News Channels", subtitle: `${rows.length} channel${rows.length === 1 ? "" : "s"} · ${stamp}`, orientation: "portrait",
-        table: { columns: [{ header: "Channel", flex: 2.2 }, { header: "Lok Sabha", flex: 2 }, { header: "Tone", flex: 1 }, { header: "Total Debates", flex: 1, align: "right" }], rows } };
+        table: { columns: [{ header: "Channel", flex: 3 }, { header: "Tone", flex: 1 }, { header: "Total Debates", flex: 1, align: "right" }], rows } };
     }
     if (tab === "conferences") {
       const rows = (data.conferences || []).map((c) => {
@@ -280,19 +280,9 @@ function NewspapersTab({ data, onChange, flash }) {
       onChange();
     } catch { flash?.("Could not delete the newspaper. Please try again."); }
   }
-  // Dedicated Lok Sabha-wise search over the newspaper cards. "" = no filter;
-  // "__all__" = papers mapped to All Lok Sabha; otherwise a specific Lok Sabha id.
-  const [lokSearch, setLokSearch] = useState("");
-  const [lokOptions, setLokOptions] = useState([]);
-
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/locations?type=lok_sabha")
-      .then((r) => (r.ok ? r.json() : { locations: [] }))
-      .then((d) => { if (alive) setLokOptions(d.locations || []); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
+  // Newspaper name search over the cards ("" = no filter). Newspapers are not location-specific any more (Lok Sabha was
+  // removed as a political location), so there is no location filter here.
+  const [nameSearch, setNameSearch] = useState("");
 
   // Open the upload flow pre-associated with this newspaper.
   const uploadForNewspaper = (np) => { setUploadFor(np.id); setShowAdd(true); };
@@ -300,48 +290,39 @@ function NewspapersTab({ data, onChange, flash }) {
   // inline section below the cards.
   const viewListFor = (np) => router.push(`/dashboard/media/newspapers/${np.id}/published-list`);
 
-  // Filter the cards by the selected Lok Sabha using the ID relationship (never
-  // the display name). No new list is created — the same cards are filtered.
+  // Filter the cards by the typed name. No new list is created — the same cards are filtered.
   const allCards = data.newspaperStats || [];
   // BUG 22 — the green indicator scales each newspaper's OWN published count
   // against the busiest newspaper (a single consistent scale across all cards),
   // computed live from the DB counts. Uses ALL newspapers (not the filtered
-  // view) so a card's shade is stable regardless of the Lok Sabha filter.
+  // view) so a card's shade is stable regardless of the search.
   const maxTotal = allCards.reduce((m, c) => Math.max(m, Number(c.total) || 0), 0);
-  const shownCards = allCards.filter((np) => {
-    if (!lokSearch) return true;
-    if (lokSearch === "__all__") return !!np.lok_sabha_all;
-    return String(np.lok_sabha_id || "") === String(lokSearch);
-  });
-  const selectedLokName = lokSearch === "__all__" ? "All Lok Sabha (constituency-wide)" : (lokOptions.find((o) => String(o.id) === String(lokSearch))?.name || "");
+  const q = nameSearch.trim().toLowerCase();
+  const shownCards = q ? allCards.filter((np) => String(np.name || "").toLowerCase().includes(q)) : allCards;
 
   return (
     <div className="space-y-6">
-      {/* Newspaper master — add a newspaper (with its Lok Sabha mapping). */}
+      {/* Newspaper master — add a newspaper. */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h3 className="font-bold text-gray-900">Newspapers</h3>
-          <p className="text-sm text-gray-500">Every newspaper uses the same card: name, Lok Sabha, total published, and Upload / Published List.</p>
+          <p className="text-sm text-gray-500">Every newspaper uses the same card: name, total published, and Upload / Published List.</p>
         </div>
         <button onClick={() => setShowAddNewspaper(true)} className="inline-flex items-center gap-1.5 bg-[#164FA3] hover:bg-blue-800 text-white px-3.5 py-2 rounded-lg text-sm font-semibold">
           <Plus size={15} /> Add Newspaper
         </button>
       </div>
 
-      {/* Dedicated Lok Sabha-wise search — separate from the cards. Options are
-          fetched live from the Lok Sabha Master (nothing hardcoded). */}
+      {/* Newspaper name search — separate from the cards. */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm font-semibold text-gray-700 inline-flex items-center gap-1.5"><Search size={15} className="text-[#164FA3]" /> Lok Sabha Search</span>
-          <select value={lokSearch} onChange={(e) => setLokSearch(e.target.value)} className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-[#164FA3] min-w-[200px]">
-            <option value="">All Lok Sabha (show all)</option>
-            <option value="__all__">All (constituency-wide papers)</option>
-            {lokOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-          {lokSearch && (
+          <span className="text-sm font-semibold text-gray-700 inline-flex items-center gap-1.5"><Search size={15} className="text-[#164FA3]" /> Search</span>
+          <input value={nameSearch} onChange={(e) => setNameSearch(e.target.value)} placeholder="Newspaper name" data-testid="newspaper-search"
+            className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-[#164FA3] min-w-[200px]" />
+          {nameSearch && (
             <>
-              <span className="text-xs text-gray-500">Showing newspapers mapped to <span className="font-semibold text-[#164FA3]">{selectedLokName || "—"}</span> ({shownCards.length})</span>
-              <button onClick={() => setLokSearch("")} className="text-sm text-gray-500 hover:text-red-600 inline-flex items-center gap-1 ml-auto"><X size={14} /> Clear</button>
+              <span className="text-xs text-gray-500">{shownCards.length} matching</span>
+              <button onClick={() => setNameSearch("")} className="text-sm text-gray-500 hover:text-red-600 inline-flex items-center gap-1 ml-auto"><X size={14} /> Clear</button>
             </>
           )}
         </div>
@@ -351,7 +332,7 @@ function NewspapersTab({ data, onChange, flash }) {
           dedicated per-newspaper page; nothing renders inline below the cards. */}
       {shownCards.length === 0 ? (
         <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-8 text-center text-sm text-gray-400">
-          {allCards.length === 0 ? "No newspapers yet — add one above." : "No newspapers are mapped to the selected Lok Sabha."}
+          {allCards.length === 0 ? "No newspapers yet — add one above." : "No newspapers match the search."}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -368,42 +349,20 @@ function NewspapersTab({ data, onChange, flash }) {
   );
 }
 
-// Add Newspaper — name + Lok Sabha mapping. The Lok Sabha options are fetched
-// live from the existing Lok Sabha Master (GET /api/locations?type=lok_sabha) —
-// the single source of truth — so updates to that master flow through here
-// automatically; nothing is hardcoded. An "All" option maps the newspaper to
-// every constituency (stored as a flag, not a fake Lok Sabha row).
+// Add / Edit Newspaper — the newspaper name. A newspaper is not mapped to a political location (Lok Sabha was removed as a
+// location); a stored Lok Sabha mapping of an older newspaper is left untouched by an edit.
 function NewspaperModal({ onClose, onSaved, editing }) {
   const isEdit = !!editing;
   const [name, setName] = useState(editing?.name || "");
-  // Prefill the Lok Sabha mapping from the newspaper being edited.
-  const [lokSabha, setLokSabha] = useState(
-    editing ? (editing.lok_sabha_all ? "all" : (editing.lok_sabha_id ? String(editing.lok_sabha_id) : "")) : ""
-  ); // "" | "all" | "<id>"
-  const [options, setOptions] = useState([]);
-  const [loadingLs, setLoadingLs] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/locations?type=lok_sabha")
-      .then((r) => (r.ok ? r.json() : { locations: [] }))
-      .then((d) => { if (alive) setOptions(d.locations || []); })
-      .catch(() => { if (alive) setError("Couldn't load the Lok Sabha list. Please try again."); })
-      .finally(() => { if (alive) setLoadingLs(false); });
-    return () => { alive = false; };
-  }, []);
 
   async function save() {
     if (saving) return;
     const clean = name.trim();
     if (!clean) { setError("Newspaper name is required."); return; }
-    if (!lokSabha) { setError("Please select a Lok Sabha (or choose “All”)."); return; }
     setSaving(true); setError("");
-    const body = lokSabha === "all"
-      ? { name: clean, lok_sabha_all: true }
-      : { name: clean, lok_sabha_id: Number(lokSabha) };
+    const body = { name: clean };
     try {
       const url = isEdit ? `/api/media/newspapers/${editing.id}` : "/api/media/newspapers";
       const method = isEdit ? "PUT" : "POST";
@@ -424,15 +383,6 @@ function NewspaperModal({ onClose, onSaved, editing }) {
           <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Newspaper Name <span className="text-red-500">*</span></label>
           <input autoFocus className={inp} value={name} onChange={(e) => { setName(e.target.value); setError(""); }} placeholder="e.g. Dainik Bhaskar" />
         </div>
-        <div>
-          <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Lok Sabha <span className="text-red-500">*</span></label>
-          <select className={inp} value={lokSabha} onChange={(e) => { setLokSabha(e.target.value); setError(""); }} disabled={loadingLs}>
-            <option value="">{loadingLs ? "Loading…" : "— select Lok Sabha —"}</option>
-            <option value="all">All (applies to all Lok Sabha)</option>
-            {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-          <p className="text-[11px] text-gray-400 mt-1">Sourced live from the Lok Sabha Master.</p>
-        </div>
         {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
@@ -451,9 +401,8 @@ function SentimentBadge({ s }) {
 
 // ONE reusable card for EVERY newspaper — identical design, layout, structure and
 // actions for all newspapers (no per-newspaper variants). Contains: Newspaper
-// Name, Lok Sabha Name, Total Published (live DB count), and Upload / Published
-// List actions. `np` comes from newspaperStats (real DB record: id, name,
-// lok_sabha_all, lok_sabha_name, total).
+// Name, Total Published (live DB count), and Upload / Published List actions.
+// `np` comes from newspaperStats (real DB record: id, name, total).
 // Green publication indicator (BUG 22): width + shade scale with this
 // newspaper's OWN published count relative to the busiest newspaper. Derived,
 // never a hardcoded green. ratio in [0,1] → light green (low) to strong green
@@ -466,7 +415,6 @@ function greenForRatio(ratio) {
 }
 
 function NewspaperCard({ np, maxTotal, onUpload, onViewList, onEdit, onDelete }) {
-  const lokSabha = np.lok_sabha_all ? "All Lok Sabha" : (np.lok_sabha_name || "—");
   const count = Number(np.total) || 0;
   const max = Number(maxTotal) || 0;
   const ratio = max > 0 ? count / max : 0; // this newspaper vs the busiest one
@@ -480,7 +428,6 @@ function NewspaperCard({ np, maxTotal, onUpload, onViewList, onEdit, onDelete })
         <div className="w-7 h-7 rounded-lg bg-[#164FA3]/10 text-[#164FA3] flex items-center justify-center shrink-0"><Newspaper size={15} /></div>
         <div className="min-w-0 flex-1">
           <div className="font-bold text-gray-900 text-sm truncate" title={np.name}>{np.name}</div>
-          <div className="text-[11px] font-medium text-gray-400 truncate" title={lokSabha}>{lokSabha}</div>
         </div>
         {/* Edit / Delete for every newspaper (BUG 21) */}
         {onEdit && <button onClick={() => onEdit(np)} title="Edit newspaper" className="p-1.5 text-gray-400 hover:text-[#164FA3] hover:bg-blue-50 rounded-lg shrink-0"><Pencil size={14} /></button>}
@@ -606,7 +553,7 @@ function fmtDebateWhen(start) {
 // (item 1), and it surfaces THIS channel's nearest upcoming debate (item 2) with
 // a real-time proximity colour (item 4). Clicking the card opens the two options.
 // Channel card — clicking the card / Channel Name opens the dedicated channel
-// page (by channel ID). It shows basic info (name, Lok Sabha, tone) and this
+// page (by channel ID). It shows basic info (name, tone) and this
 // channel's nearest upcoming debate with a real-time proximity colour. Schedule
 // Debate / Debate List now live on the detail page (not an inline menu here).
 function ChannelCard({ ch, debates, now, tone, onOpen, onSchedule, onEdit, onDelete }) {
@@ -629,7 +576,6 @@ function ChannelCard({ ch, debates, now, tone, onOpen, onSchedule, onEdit, onDel
       </div>
       {/* Channel name opens the channel's Debate List page. */}
       <button type="button" onClick={() => onOpen(ch)} className="font-bold text-gray-900 text-sm mt-2 truncate text-left hover:text-[#164FA3] hover:underline" title={`Open ${ch.name}`}>{ch.name}</button>
-      <div className="text-[11px] font-medium text-gray-500 truncate">Lok Sabha: <span className="text-gray-700">{ch.lok_sabha_name || "—"}</span></div>
       <span className={`mt-1 inline-block w-fit text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${tone[ch.tone] || tone.unknown}`}>{ch.tone}</span>
       {/* Total Debate — the real count of every debate on this channel (from DB). */}
       <div className="mt-2 text-xs font-semibold text-gray-700">Total Debate: <span className="text-[#164FA3]">{Number(ch.total_debates) || 0}</span></div>
@@ -658,38 +604,23 @@ function ChannelCard({ ch, debates, now, tone, onOpen, onSchedule, onEdit, onDel
   );
 }
 
-// Add Channel — exactly two fields: Channel Name + Lok Sabha. Lok Sabha options
-// come live from the existing Lok Sabha Master (GET /api/locations?type=lok_sabha),
-// the single source of truth — nothing hardcoded.
+// Add / Edit Channel — the Channel Name. A channel is not mapped to a political location (Lok Sabha was removed as a
+// location); a stored Lok Sabha mapping of an older channel is left untouched by an edit.
 function ChannelModal({ onClose, onSaved, editing }) {
   const isEdit = !!editing;
   const [name, setName] = useState(editing?.name || "");
-  const [lokSabha, setLokSabha] = useState(editing?.lok_sabha_id ? String(editing.lok_sabha_id) : "");
-  const [options, setOptions] = useState([]);
-  const [loadingLs, setLoadingLs] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/locations?type=lok_sabha")
-      .then((r) => (r.ok ? r.json() : { locations: [] }))
-      .then((d) => { if (alive) setOptions(d.locations || []); })
-      .catch(() => { if (alive) setError("Couldn't load the Lok Sabha list. Please try again."); })
-      .finally(() => { if (alive) setLoadingLs(false); });
-    return () => { alive = false; };
-  }, []);
 
   async function save() {
     if (saving) return;
     const clean = name.trim();
     if (!clean) { setError("Channel name is required."); return; }
-    if (!lokSabha) { setError("Please select a Lok Sabha."); return; }
     setSaving(true); setError("");
     try {
       const url = isEdit ? `/api/media/channels/${editing.id}` : "/api/media/channels";
       const method = isEdit ? "PUT" : "POST";
-      const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: clean, lok_sabha_id: Number(lokSabha) }) });
+      const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: clean }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setError(d.message || (isEdit ? "Could not update the channel." : "Could not add the channel.")); setSaving(false); return; }
       onSaved(isEdit ? "Channel updated successfully." : "Channel added successfully.");
@@ -705,14 +636,6 @@ function ChannelModal({ onClose, onSaved, editing }) {
         <div>
           <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Channel Name <span className="text-red-500">*</span></label>
           <input autoFocus className={inp} value={name} onChange={(e) => { setName(e.target.value); setError(""); }} placeholder="e.g. IBC24" />
-        </div>
-        <div>
-          <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Lok Sabha <span className="text-red-500">*</span></label>
-          <select className={inp} value={lokSabha} onChange={(e) => { setLokSabha(e.target.value); setError(""); }} disabled={loadingLs}>
-            <option value="">{loadingLs ? "Loading…" : "— select Lok Sabha —"}</option>
-            {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-          <p className="text-[11px] text-gray-400 mt-1">Sourced live from the Lok Sabha Master.</p>
         </div>
         {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
         <div className="flex justify-end gap-2 pt-1">
@@ -1250,29 +1173,14 @@ export function PressNoteModal({ newspapers, onClose, onSaved, editing, defaultN
     title: editing.title || "", summary: editing.summary || "", kind: editing.kind || "press_note",
     newspaper_id: editing.newspaper_id ? String(editing.newspaper_id) : "",
     newspaper_name: "",
-    // The publication's own saved Lok Sabha (pub_lok_sabha_id from the published
-    // list, or lok_sabha_id from the media list); falls back to blank for legacy.
-    lok_sabha_id: (editing.pub_lok_sabha_id ?? editing.lok_sabha_id) ? String(editing.pub_lok_sabha_id ?? editing.lok_sabha_id) : "",
     coverage_date: editing.coverage_date ? String(editing.coverage_date).slice(0, 10) : "",
     sentiment: editing.sentiment || "", file_url: editing.file_url || "",
   } : {
     title: "", summary: "", kind: "press_note",
     newspaper_id: defaultNewspaperId ? String(defaultNewspaperId) : "", newspaper_name: "",
-    // Default the publication's Lok Sabha to the newspaper's mapped constituency
-    // (when it maps to a specific one); still editable from the Master dropdown.
-    lok_sabha_id: lockedNewspaper?.lok_sabha_id ? String(lockedNewspaper.lok_sabha_id) : "",
     coverage_date: new Date().toISOString().slice(0, 10), sentiment: "", file_url: "",
   });
-  // Lok Sabha options come live from the existing Master Data — never hardcoded.
-  const [lokOptions, setLokOptions] = useState([]);
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/locations?type=lok_sabha")
-      .then((r) => r.json())
-      .then((d) => { if (alive) setLokOptions(d.locations || []); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
+  // (A publication is no longer tied to a Lok Sabha — removed as a political location; an older record keeps its stored value.)
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -1288,7 +1196,6 @@ export function PressNoteModal({ newspapers, onClose, onSaved, editing, defaultN
         title: form.title.trim(),
         summary: form.summary,
         kind: form.kind,
-        lok_sabha_id: form.lok_sabha_id || "",
         coverage_date: form.coverage_date || "",
         sentiment: form.sentiment || "",
         file_url: form.file_url || "",
@@ -1344,14 +1251,6 @@ export function PressNoteModal({ newspapers, onClose, onSaved, editing, defaultN
             <input className={inp} placeholder="Type the newspaper name" value={form.newspaper_name} onChange={(e) => set("newspaper_name", e.target.value)} />
           </div>
         )}
-        <div>
-          <label className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1 block">Lok Sabha</label>
-          <select className={inp} value={form.lok_sabha_id} onChange={(e) => set("lok_sabha_id", e.target.value)}>
-            <option value="">— Select Lok Sabha —</option>
-            {lokOptions.map((o) => <option key={o.id} value={String(o.id)}>{o.name}</option>)}
-          </select>
-          <p className="text-[10px] text-gray-400 mt-1">From the Lok Sabha Master.</p>
-        </div>
         <div>
           <label className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1 block">Date</label>
           <input type="date" className={inp} value={form.coverage_date} onChange={(e) => set("coverage_date", e.target.value)} />
@@ -1494,7 +1393,6 @@ export function DebateModal({ channels, spokespersons, onClose, onSaved, editing
   const lockedChannel = (channels || []).find((c) => String(c.id) === lockedChannelId) || null;
   const [form, setForm] = useState(editing ? {
     channel_id: editing.channel_id || "", topic: editing.topic || "",
-    lok_sabha_id: editing.lok_sabha_id ? String(editing.lok_sabha_id) : (lockedChannel?.lok_sabha_id ? String(lockedChannel.lok_sabha_id) : ""),
     debate_date: editing.debate_date ? editing.debate_date.slice(0, 10) : "",
     debate_time: editing.debate_time ? editing.debate_time.slice(0, 5) : "20:00",
     brief_pdf_url: editing.brief_pdf_url || "",
@@ -1504,21 +1402,9 @@ export function DebateModal({ channels, spokespersons, onClose, onSaved, editing
     spokesperson_ids: (editing.spokespersons || []).map((s) => s.id),
   } : {
     channel_id: lockedChannelId, topic: "",
-    // Default the debate's Lok Sabha to the channel's mapped constituency; still
-    // editable from the Master dropdown.
-    lok_sabha_id: lockedChannel?.lok_sabha_id ? String(lockedChannel.lok_sabha_id) : "",
     debate_date: "", debate_time: "20:00", brief_pdf_url: "", talking_points: "", spokesperson_ids: [],
   });
-  // Lok Sabha options — live from the existing Master Data, never hardcoded.
-  const [lokOptions, setLokOptions] = useState([]);
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/locations?type=lok_sabha")
-      .then((r) => r.json())
-      .then((d) => { if (alive) setLokOptions(d.locations || []); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
+  // (A debate is no longer tied to a Lok Sabha — removed as a political location; an older debate keeps its stored value.)
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   async function save() {
@@ -1557,13 +1443,6 @@ export function DebateModal({ channels, spokespersons, onClose, onSaved, editing
             <span className="font-medium truncate">{lockedChannel?.name || "Selected channel"}</span>
             <span className="ml-auto text-[10px] uppercase tracking-wide text-gray-400">Selected</span>
           </div>
-        </div>
-        <div>
-          <label className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1 block">Lok Sabha</label>
-          <select className={inp} value={form.lok_sabha_id} onChange={(e) => setForm({ ...form, lok_sabha_id: e.target.value })}>
-            <option value="">— Select Lok Sabha —</option>
-            {lokOptions.map((o) => <option key={o.id} value={String(o.id)}>{o.name}</option>)}
-          </select>
         </div>
         <div>
           <label className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1 block">Date *</label>

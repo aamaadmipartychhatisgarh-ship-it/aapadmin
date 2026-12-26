@@ -51,7 +51,6 @@ export default function NotInterestedView({ session, onCount }) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [zoneId, setZoneId] = useState("");
-  const [lokSabhaId, setLokSabhaId] = useState("");
   const [districtId, setDistrictId] = useState("");
   const [assemblyId, setAssemblyId] = useState("");
   const [designationId, setDesignationId] = useState("");
@@ -61,7 +60,6 @@ export default function NotInterestedView({ session, onCount }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assemblies, setAssemblies] = useState([]);
   const [designations, setDesignations] = useState([]);
@@ -69,21 +67,33 @@ export default function NotInterestedView({ session, onCount }) {
 
   useEffect(() => {
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || [])).catch(() => {});
-    fetch("/api/locations?type=lok_sabha").then((r) => r.json()).then((d) => setLokSabhas(d.locations || [])).catch(() => {});
-    fetch("/api/locations?type=district").then((r) => r.json()).then((d) => setDistricts(d.locations || [])).catch(() => {});
-    fetch("/api/locations?type=assembly").then((r) => r.json()).then((d) => setAssemblies(d.locations || [])).catch(() => {});
     fetch("/api/designations").then((r) => r.json()).then((d) => setDesignations(d.designations || [])).catch(() => {});
     if (canSeeCallers) {
       fetch("/api/users").then((r) => (r.ok ? r.json() : { users: [] }))
         .then((d) => setCallers((d.users || []).filter((u) => ["caller", "user", "agent"].includes(u.role)))).catch(() => {});
     }
   }, [canSeeCallers]);
+  // Zone → District → Assembly: each list shows only the locations under the one picked above it; a parent change
+  // resets the levels below.
+  useEffect(() => {
+    let alive = true;
+    const url = zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district";
+    fetch(url).then((r) => r.json()).then((d) => { if (alive) setDistricts((d.locations || []).filter((l) => l.type === "district")); }).catch(() => {});
+    setDistrictId(""); setAssemblyId("");
+    return () => { alive = false; };
+  }, [zoneId]);
+  useEffect(() => {
+    let alive = true;
+    const url = districtId ? `/api/locations?type=assembly&parent_id=${districtId}` : zoneId ? `/api/locations?assemblies_of_zone=${zoneId}` : "/api/locations?type=assembly";
+    fetch(url).then((r) => r.json()).then((d) => { if (alive) setAssemblies((d.locations || []).filter((l) => l.type === "assembly")); }).catch(() => {});
+    setAssemblyId("");
+    return () => { alive = false; };
+  }, [zoneId, districtId]);
 
   const qs = (pageNum) => {
     const p = new URLSearchParams();
     if (search) p.set("search", search);
     if (zoneId) p.set("zone_id", zoneId);
-    if (lokSabhaId) p.set("lok_sabha_id", lokSabhaId);
     if (districtId) p.set("district_id", districtId);
     if (assemblyId) p.set("assembly_id", assemblyId);
     if (designationId) p.set("designation_id", designationId);
@@ -154,12 +164,12 @@ export default function NotInterestedView({ session, onCount }) {
     const t = setTimeout(() => { setPage(1); load(1); }, search ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, zoneId, lokSabhaId, districtId, assemblyId, designationId, caller, reason, statusF, from, to]);
+  }, [search, zoneId, districtId, assemblyId, designationId, caller, reason, statusF, from, to]);
   useEffect(() => { load(page); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [page]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const sel = "h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white";
-  const HEADERS = ["Name", "Phone", "Designation", "Zone", "Lok Sabha", "Assembly", "District", "Address", "Status", "Assigned Caller", "Last Call Date", "Total Calls", "Reason", ...(canRestore ? ["Actions"] : [])];
+  const HEADERS = ["Name", "Phone", "Designation", "Zone", "District", "Assembly", "Address", "Status", "Assigned Caller", "Last Call Date", "Total Calls", "Reason", ...(canRestore ? ["Actions"] : [])];
 
   return (
     <div className="space-y-4">
@@ -168,7 +178,6 @@ export default function NotInterestedView({ session, onCount }) {
           <Search size={18} className="text-gray-400 ml-2" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or mobile" className="flex-1 min-w-[160px] outline-none text-sm py-2" />
           <select value={zoneId} onChange={(e) => setZoneId(e.target.value)} className={sel}><option value="">All zones</option>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>
-          <select value={lokSabhaId} onChange={(e) => setLokSabhaId(e.target.value)} className={sel}><option value="">All Lok Sabhas</option>{lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
           <select value={districtId} onChange={(e) => setDistrictId(e.target.value)} className={sel}><option value="">All districts</option>{districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
           <select value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)} className={sel}><option value="">All assemblies</option>{assemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           <select value={designationId} onChange={(e) => setDesignationId(e.target.value)} className={sel}><option value="">All designations</option>{designations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
@@ -213,9 +222,8 @@ export default function NotInterestedView({ session, onCount }) {
                     <td className="px-3 py-3 font-mono text-xs text-gray-700">{c.phone_number}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.designation_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.zone_name || "—"}</td>
-                    <td className="px-3 py-3 text-xs text-gray-600">{c.lok_sabha_name || "—"}</td>
-                    <td className="px-3 py-3 text-xs text-gray-600">{c.assembly_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.district_name || "—"}</td>
+                    <td className="px-3 py-3 text-xs text-gray-600">{c.assembly_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600 max-w-[160px] truncate" title={c.address || ""}>{c.address || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-700">{statusLabel(c)}</td>
                     <td className="px-3 py-3 text-xs text-gray-700">{c.assigned_caller_name || <span className="text-gray-300">Pool</span>}</td>

@@ -6,7 +6,7 @@ import { ensureFonts, FONT_FAMILY, cleanPdfText, breakLongTokens } from "@/lib/p
 
 // INFLUENCER PAGE PDFs
 //   • "Influencer-wise Count": the page's count cards (Total / BJP / INC / Others) and the Assembly-wise Influencer Count table,
-//     grouped Lok Sabha → District exactly like the page (with each group's total and, where assigned, the Assembly Manager).
+//     grouped Zone → District exactly like the page (with each group's total and, where assigned, the Assembly Manager).
 //   • "Influencer List": the influencers shown by the list (same search / filters), grouped by Joined By — each Joined By
 //     person with the complete list of influencers they added and their total — with a Joined By summary first.
 // Hindi names use the bundled Devanagari font.
@@ -72,19 +72,21 @@ const fitText = (cols, c, v) => {
 const al = (c) => (c.align ? { textAlign: c.align } : null);
 
 // ---- Influencer-wise Count -------------------------------------------------------------------------------------------
-// stats = influencerStats(scope); groups = the page's Lok Sabha → District grouping; managers: assembly id → manager name.
+// stats = influencerStats(scope); groups = the page's Zone → District grouping; managers: assembly id → manager name.
 export function groupAssemblies(assemblies) {
   const m = new Map();
   for (const a of assemblies || []) {
-    const key = a.lok_sabha_id != null ? `ls:${a.lok_sabha_id}` : "none";
-    if (!m.has(key)) m.set(key, { key, name: a.lok_sabha_name || "Lok Sabha not set", sort: a.lok_sabha_sort, none: key === "none", items: [] });
+    const key = a.zone_id != null ? `z:${a.zone_id}` : "none";
+    if (!m.has(key)) m.set(key, { key, name: a.zone_name || "Zone not set", sort: a.zone_sort, none: key === "none", items: [] });
     m.get(key).items.push(a);
   }
   const cmp = (x, y) => String(x || "").localeCompare(String(y || ""));
   return [...m.values()].sort((x, y) => (x.none - y.none) || ((x.sort ?? 1e9) - (y.sort ?? 1e9)) || cmp(x.name, y.name)).map((g) => {
     const d = new Map();
     for (const a of g.items) { const k = a.district_name || "District not set"; if (!d.has(k)) d.set(k, []); d.get(k).push(a); }
-    const districts = [...d.entries()].sort((x, y) => cmp(x[0], y[0])).map(([name, items]) => ({
+    // Districts in their Master Data (Excel) sequence, then name.
+    const dsort = (items) => Math.min(...items.map((a) => (a.district_sort ?? 1e9)));
+    const districts = [...d.entries()].sort((x, y) => (dsort(x[1]) - dsort(y[1])) || cmp(x[0], y[0])).map(([name, items]) => ({
       name, items: [...items].sort((x, y) => (y.total - x.total) || cmp(x.assembly_name, y.assembly_name)),
       total: items.reduce((t, a) => t + (Number(a.total) || 0), 0),
     }));
@@ -109,7 +111,7 @@ function CountsDoc({ stats, managers, photo, stamp, scopeNote }) {
   const body = [];
   for (const g of groups) {
     body.push(h(View, { key: `ls${g.key}`, style: styles.lsRow, wrap: false, minPresenceAhead: 40 },
-      T(styles.lsText, g.none ? g.name : `${cleanPdfText(g.name)} Lok Sabha`),
+      T(styles.lsText, g.none || /zone/i.test(g.name) ? cleanPdfText(g.name) : `${cleanPdfText(g.name)} Zone`),
       T(styles.lsText, `${n(g.count)} assembl${g.count === 1 ? "y" : "ies"} · ${n(g.total)} influencer${g.total === 1 ? "" : "s"}`)));
     for (const dg of g.districts) {
       body.push(h(View, { key: `d${g.key}${dg.name}`, style: styles.distRow, wrap: false, minPresenceAhead: 30 },
@@ -125,7 +127,7 @@ function CountsDoc({ stats, managers, photo, stamp, scopeNote }) {
   const unmapped = Object.fromEntries(["total", "bjp", "inc", "others"].map((k) => [k, Math.max(0, (Number(t[k]) || 0) - sum(k))]));
   return h(Document, { title },
     h(Page, { size: "A4", style: [styles.page, u], wrap: true },
-      ...heading(T, { photo, title, subtitle: `Influencer counts by Lok Sabha → District → Assembly${scopeNote ? ` · ${scopeNote}` : ""} · exported ${stamp}` }),
+      ...heading(T, { photo, title, subtitle: `Influencer counts by Zone → District → Assembly${scopeNote ? ` · ${scopeNote}` : ""} · exported ${stamp}` }),
       h(View, { style: styles.statRow, wrap: false },
         [["Total Influencers", t.total], ["BJP", t.bjp], ["INC", t.inc], ["Others", t.others]].map(([l, v], i) =>
           h(View, { key: i, style: styles.stat }, T(styles.statLabel, l), T(styles.statValue, n(v))))),

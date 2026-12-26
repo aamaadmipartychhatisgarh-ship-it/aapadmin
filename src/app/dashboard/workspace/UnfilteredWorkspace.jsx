@@ -3,7 +3,7 @@
 import { PHONE_PICKED_OPTIONS, NOT_ACTIVE_REASONS, UNFILTERED_FOLLOWUP_STATUSES, UNFILTERED_HIDDEN_STATUSES, UNFILTERED_FINAL_STATUSES, phonePickedLabel } from "@/lib/unfilteredPhonePicked";
 import { UNFILTERED_WRONG_REASONS, unfilteredWrongReasonLabel } from "@/lib/unfilteredWrongReasons";
 import { useCallback, useEffect, useRef, useState } from "react";
-import AssemblyBlockSelect from "@/components/AssemblyBlockSelect";
+import PoliticalLocationFields from "@/components/PoliticalLocationFields";
 import { useRouter } from "next/navigation";
 import { Play, Square, ListChecks, Users, Loader2, CheckCircle2, History, ChevronRight, Pencil, X, Search } from "lucide-react";
 import CallActionIcons from "@/components/CallActionIcons";
@@ -45,7 +45,7 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
   const submitLock = useRef(false);        // synchronous guard: two quick clicks can't both pass before state updates
   const attemptedRef = useRef(new Set());  // calls already worked this session (kept pending after e.g. Busy): never offered as "next" again
 
-  // Edit details (Photo, Address, Zone, Lok Sabha, District, Assembly, Block) - same fields as a regular call.
+  // Edit details (Photo, Address, Zone, District, Assembly, Block) - same fields as a regular call.
   // `editBase` is the snapshot the form was opened with: the server writes only what was changed from it.
   const [editing, setEditing] = useState(false);
   const [edit, setEdit] = useState(null);
@@ -53,19 +53,6 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
   const [editSaving, setEditSaving] = useState(false);
   const [editMsg, setEditMsg] = useState("");
   const [editErr, setEditErr] = useState("");
-  const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
-  const [districts, setDistricts] = useState([]);
-  const [editAssemblies, setEditAssemblies] = useState([]);
-  useEffect(() => {
-    if (!editing || zones.length) return;
-    const get = (t, set) => fetch(`/api/locations?type=${t}`).then((r) => r.json()).then((d) => set((d.locations || []).filter((l) => l.type === t))).catch(() => {});
-    get("zone", setZones); get("lok_sabha", setLokSabhas); get("district", setDistricts);
-  }, [editing, zones.length]);
-  useEffect(() => {
-    if (!editing || !edit?.district_id) { setEditAssemblies([]); return; }
-    fetch(`/api/locations?parent_id=${edit.district_id}`).then((r) => r.json()).then((d) => setEditAssemblies(d.locations || [])).catch(() => {});
-  }, [editing, edit?.district_id]);
 
   // Designation + Wing masters (Master Data) for the Designation field of the edit form.
   const [desigs, setDesigs] = useState([]);
@@ -92,7 +79,7 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
   }, [editing, desigs.length, wingMaster.length, edit?.drow]);
   const snapshot = (c) => ({
     person_name: c.person_name || "", phone_number: c.phone_key || "", drow: desigs.length ? [rowFor(c.designation)] : null,
-    address: c.address || "", zone_id: c.zone_id ? String(c.zone_id) : "", lok_sabha_id: c.lok_sabha_id ? String(c.lok_sabha_id) : "",
+    address: c.address || "", zone_id: c.zone_id ? String(c.zone_id) : "",
     district_id: c.district_id ? String(c.district_id) : "", assembly_id: c.assembly_id ? String(c.assembly_id) : "", ward_name: c.ward_name || "",
   });
   function openEdit() {
@@ -119,8 +106,8 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
           phone_number: edit.phone_number, phone_prev: editBase.phone_number,
           ...(edit.drow && edit.drow[0] ? { designation_row: edit.drow[0], designation_row_prev: editBase.drow?.[0] || { designation_id: "", wing: "" } } : {}),
           address: edit.address, address_prev: editBase.address,
-          zone_id: edit.zone_id, lok_sabha_id: edit.lok_sabha_id, district_id: edit.district_id, assembly_id: edit.assembly_id,
-          geo_prev: { zone_id: editBase.zone_id, lok_sabha_id: editBase.lok_sabha_id, district_id: editBase.district_id, assembly_id: editBase.assembly_id },
+          zone_id: edit.zone_id, district_id: edit.district_id, assembly_id: edit.assembly_id,
+          geo_prev: { zone_id: editBase.zone_id, district_id: editBase.district_id, assembly_id: editBase.assembly_id },
           ward_name: edit.ward_name, ward_prev: editBase.ward_name,
         }),
       });
@@ -530,9 +517,9 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
                   <h2 className="text-3xl font-bold">{active.person_name || "Unnamed"}</h2>
                   <div className="text-blue-100 text-sm mt-1">{[active.designation, active.assembly, active.district].filter(Boolean).join(" · ") || "No other details"}</div>
                   {active.address && <div className="text-blue-200 text-xs mt-0.5" data-testid="uw-active-address">{active.address}</div>}
-                  {(active.zone_name || active.lok_sabha_name || active.ward_name) && (
+                  {(active.zone_name || active.ward_name) && (
                     <div className="text-blue-200 text-xs mt-0.5" data-testid="uw-active-geo">
-                      {[active.zone_name && `Zone: ${active.zone_name}`, active.lok_sabha_name && `Lok Sabha: ${active.lok_sabha_name}`, active.ward_name && `Block: ${active.ward_name}`].filter(Boolean).join(" · ")}
+                      {[active.zone_name && `Zone: ${active.zone_name}`, active.ward_name && `Block: ${active.ward_name}`].filter(Boolean).join(" · ")}
                     </div>
                   )}
                   <div className="mt-3 flex items-center gap-3 flex-wrap">
@@ -579,38 +566,17 @@ export default function UnfilteredWorkspace({ statuses, onCounts, onBusy }) {
                     <textarea value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} rows={2} aria-label="Address" data-testid="uw-edit-address"
                       className="w-full bg-gray-50 border border-gray-200 text-gray-900 rounded-lg px-3 py-2 focus:ring-2 focus:ring-[#FCB712] outline-none resize-none" />
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">Zone</label>
-                    <select value={edit.zone_id} onChange={(e) => setEdit({ ...edit, zone_id: e.target.value })} className={inputCls} aria-label="Zone" data-testid="uw-edit-zone">
-                      <option value="">Select…</option>
-                      {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">Lok Sabha</label>
-                    <select value={edit.lok_sabha_id} onChange={(e) => setEdit({ ...edit, lok_sabha_id: e.target.value })} className={inputCls} aria-label="Lok Sabha" data-testid="uw-edit-ls">
-                      <option value="">Select…</option>
-                      {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">District</label>
-                    <select value={edit.district_id} onChange={(e) => setEdit({ ...edit, district_id: e.target.value, assembly_id: e.target.value === edit.district_id ? edit.assembly_id : "" })} className={inputCls} aria-label="District" data-testid="uw-edit-district">
-                      <option value="">Select…</option>
-                      {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">Assembly</label>
-                    <select value={edit.assembly_id} onChange={(e) => setEdit({ ...edit, assembly_id: e.target.value, ward_name: e.target.value === edit.assembly_id ? edit.ward_name : "" })} disabled={!edit.district_id} className={`${inputCls} disabled:opacity-60`} aria-label="Assembly" data-testid="uw-edit-assembly">
-                      <option value="">Select…</option>
-                      {editAssemblies.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </div>
+                  {/* Zone → District → Assembly → Block (Master Data): each level lists only the children of the level above; changing a
+                      level clears the levels below it. Block is stored by name (created under the Assembly when new). */}
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">Block</label>
-                    <AssemblyBlockSelect assemblyId={edit.assembly_id} value={edit.ward_name} onChange={(v) => setEdit({ ...edit, ward_name: v })} className={`${inputCls} disabled:opacity-60`} testId="uw-edit-block"
-                      hintClassName="text-sm text-gray-400 border border-dashed border-gray-200 rounded-lg px-3 py-2" />
+                    <PoliticalLocationFields
+                      value={edit}
+                      onChange={(patch) => { const { lok_sabha_id: _ls, ...rest } = patch; setEdit((e) => ({ ...e, ...rest })); }}
+                      blockValueKind="name"
+                      names={{ zone: active.zone_name, district: active.district, assembly: active.assembly, block: active.ward_name }}
+                      selectClass={`${inputCls} disabled:opacity-60`}
+                      testIdPrefix="uw-edit"
+                    />
                   </div>
                 </div>
                 <p className="text-[11px] text-gray-500 mt-3">The photo is changed from the picture above. Only the fields you change are saved; empty fields never clear existing data. Changes also update the linked Contact List record (never a new one).</p>

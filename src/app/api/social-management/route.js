@@ -1,18 +1,19 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { normalizeRole, ROLES, canAccessSocial } from "@/lib/permissions";
+import { canAccessSocial } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
 import { query } from "@/lib/db";
 import { ensureSocialPageSchema } from "@/lib/socialPageSchema";
 import { ensureSocialPostSchema } from "@/lib/socialPostSchema";
 import { destinationsByPost } from "@/lib/socialDestinations";
+import { ensureSocialPageArea, socialPageScope, pageAreaSelect } from "@/lib/socialFollowers";
 
 // Per-user, always-fresh: the Post Log must reflect the latest DB state right
 // after an edit/delete, never a cached copy. force-dynamic + no-store below.
 export const dynamic = "force-dynamic";
 
-// Aggregate data for the Social Management page (overview + per-LS rollups).
+// Aggregate data for the Social Management page (overview + per-page rollups).
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
@@ -26,31 +27,15 @@ export async function GET() {
     // Make sure the DP column + destinations table exist.
     await ensureSocialPageSchema();
     await ensureSocialPostSchema();
+    await ensureSocialPageArea();
 
-    // Social pages are keyed by lok_sabha_id. Scope per role:
-    //   zone_admin     → pages whose LS is in the zone
-    //   district_admin → pages whose LS contains their district
-    //   assembly_admin → pages whose LS contains the district that owns their assembly
-    const role = normalizeRole(session.user.role);
-    const u = session.user;
-    let lsFilter = "";
-    const lsParams = [];
-    if (role === ROLES.ZONE_ADMIN && u.scope_zone_id) {
-      lsFilter = "AND sp.lok_sabha_id IN (SELECT id FROM locations WHERE type='lok_sabha' AND parent_id = ?)";
-      lsParams.push(u.scope_zone_id);
-    } else if (role === ROLES.DISTRICT_ADMIN && u.home_district_id) {
-      lsFilter = "AND sp.lok_sabha_id = (SELECT parent_id FROM locations WHERE id = ?)";
-      lsParams.push(u.home_district_id);
-    } else if (role === ROLES.ASSEMBLY_ADMIN && u.scope_assembly_id) {
-      lsFilter = `AND sp.lok_sabha_id = (
-        SELECT ld.parent_id FROM locations ld
-        WHERE ld.id = (SELECT parent_id FROM locations WHERE id = ?)
-      )`;
-      lsParams.push(u.scope_assembly_id);
-    }
+    // Page scope per role, by the page's Zone / District (lib/socialFollowers socialPageScope — shared with the dashboard and
+    // the followers report). `sp` / `sp2` are the two aliases the queries below use.
+    const { where: pageScopeSql, params: pageScopeParams } = socialPageScope(session, "sp");
+    const f = socialPageScope(session, "sp2").where;
 
     const pages = await query(
-      `SELECT sp.*, u.username AS manager_name,
+      `SELECT sp.*, ${pageAreaSelect("sp")}, u.username AS manager_name,
               (SELECT COUNT(DISTINCT d.post_id) FROM social_post_destinations d JOIN social_posts p ON p.id = d.post_id WHERE d.page_id = sp.id) AS post_count,
               (SELECT COUNT(DISTINCT d.post_id) FROM social_post_destinations d JOIN social_posts p ON p.id = d.post_id WHERE d.page_id = sp.id AND DATE(COALESCE(p.posted_at, p.created_at)) = CURDATE()) AS today_posts,
               (SELECT COALESCE(SUM(p.views),0)  FROM social_posts p WHERE p.page_id = sp.id) AS total_views,
@@ -58,8 +43,8 @@ export async function GET() {
               (SELECT MAX(p.posted_at)          FROM social_posts p WHERE p.page_id = sp.id) AS last_posted_at
          FROM social_pages sp
          LEFT JOIN users u ON u.id = sp.managed_by_user_id
-        WHERE sp.is_active = 1 ${lsFilter}`,
-      lsParams
+        WHERE sp.is_active = 1 ${pageScopeSql}`,
+      pageScopeParams
     );
 
     // The COMPLETE post log for this user's scope — every platform (Facebook,
@@ -85,15 +70,15 @@ export async function GET() {
               DATE_FORMAT(p.posted_at,    '%Y-%m-%dT%H:%i') AS posted_at,
               DATE_FORMAT(p.scheduled_at, '%Y-%m-%dT%H:%i') AS scheduled_at,
               DATE_FORMAT(p.created_at,   '%Y-%m-%dT%H:%i') AS created_at,
-              sp.platform, sp.handle, sp.lok_sabha_name,
+              sp.platform, sp.handle, ${pageAreaSelect("sp")},
               u.username AS author_name
          FROM social_posts p
          LEFT JOIN social_pages sp ON sp.id = p.page_id
          LEFT JOIN users u ON u.id = p.created_by_user_id
-        WHERE 1=1 ${lsFilter}
+        WHERE 1=1 ${pageScopeSql}
         ORDER BY COALESCE(p.posted_at, p.created_at) DESC
         LIMIT 5000`,
-      lsParams
+      pageScopeParams
     );
 
     // Search-card metrics. The four platform cards (PROMPT 5) come straight
@@ -103,7 +88,6 @@ export async function GET() {
     // Followers Master (social_pages.followers). Nothing hardcoded; each refetch
     // reflects the current DB state. Legacy aggregate fields are kept for other
     // consumers.
-    const f = lsFilter.replace(/sp\./g, "sp2.");
     const [[overview]] = await query(
       `SELECT COALESCE(SUM(followers),0) AS total_followers,
               COUNT(*) AS active_pages,
@@ -114,8 +98,8 @@ export async function GET() {
               (SELECT COUNT(DISTINCT d.post_id) FROM social_post_destinations d JOIN social_pages sp2 ON sp2.id=d.page_id JOIN social_posts p ON p.id=d.post_id WHERE sp2.platform='instagram' AND DATE(COALESCE(p.posted_at, p.created_at)) = CURDATE() ${f}) AS ig_today_posts,
               (SELECT COALESCE(SUM(sp2.followers),0) FROM social_pages sp2 WHERE sp2.is_active=1 AND sp2.platform='facebook'  ${f}) AS fb_followers,
               (SELECT COALESCE(SUM(sp2.followers),0) FROM social_pages sp2 WHERE sp2.is_active=1 AND sp2.platform='instagram' ${f}) AS ig_followers
-         FROM social_pages sp WHERE is_active = 1 ${lsFilter}`,
-      [...lsParams, ...lsParams, ...lsParams, ...lsParams, ...lsParams, ...lsParams, ...lsParams, ...lsParams]
+         FROM social_pages sp WHERE is_active = 1 ${pageScopeSql}`,
+      [...pageScopeParams, ...pageScopeParams, ...pageScopeParams, ...pageScopeParams, ...pageScopeParams, ...pageScopeParams, ...pageScopeParams, ...pageScopeParams]
     ).then((r) => [r]);
 
     // Total Posts (Post Log card): the COMPLETE count of posts in the DB for this
@@ -123,7 +107,7 @@ export async function GET() {
     // scope (${f}) as the other metrics, so it matches what the user can see.
     const totalRows = await query(
       `SELECT COUNT(*) AS total_posts FROM social_posts p JOIN social_pages sp2 ON sp2.id = p.page_id WHERE 1=1 ${f}`,
-      lsParams
+      pageScopeParams
     );
     overview.total_posts = Number(totalRows[0]?.total_posts || 0);
 
@@ -132,7 +116,9 @@ export async function GET() {
     const dmap = await destinationsByPost(recentPosts.map((p) => p.id));
     for (const p of recentPosts) p.destinations = dmap[p.id] || [];
 
-    return NextResponse.json({ pages, recentPosts, overview }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+    // Lok Sabha is no longer a political location: a page's stored lok_sabha_id / lok_sabha_name are not sent.
+    const noLs = ({ lok_sabha_id: _a, lok_sabha_name: _b, ...r }) => r;
+    return NextResponse.json({ pages: pages.map(noLs), recentPosts, overview }, { headers: { "Cache-Control": "no-store, max-age=0" } });
   } catch (err) {
     console.error("social-management GET error:", err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

@@ -132,15 +132,13 @@ export default function ContactsModule({ session, mode }) {
   const cfg = MODES[mode];
   const [scopeLoading, setScopeLoading] = useState(cfg.territoryScoped);
   const [hasScope, setHasScope] = useState(!cfg.territoryScoped);
-  const [territory, setTerritory] = useState(null); // { level, zone, lok_sabha, district, assembly } — supervisor mode only
+  const [territory, setTerritory] = useState(null); // { level, zone, district, assembly } — supervisor mode only
 
   const [contacts, setContacts] = useState([]);
   const [total, setTotal] = useState(0);
   const [users, setUsers] = useState([]); // callers
   const [zones, setZones] = useState([]);
   const [zoneId, setZoneId] = useState("");
-  const [lokSabhas, setLokSabhas] = useState([]);
-  const [lokSabhaId, setLokSabhaId] = useState("");
   const [districts, setDistricts] = useState([]);
   const [designations, setDesignations] = useState([]);
   const [designationIds, setDesignationIds] = useState([]);
@@ -270,7 +268,6 @@ export default function ContactsModule({ session, mode }) {
       setTerritory(d.territory || null);
       if (d.territory) {
         if (d.territory.zone) setZoneId(String(d.territory.zone.id));
-        if (d.territory.lok_sabha) setLokSabhaId(String(d.territory.lok_sabha.id));
         if (d.territory.district) setDistrictId(String(d.territory.district.id));
         if (d.territory.assembly) setAssemblyIds([d.territory.assembly.id]);
       }
@@ -280,11 +277,11 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Reload the page of results whenever a filter or the page number changes.
-  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, designationQueryIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, hasBusF, sortKey, sortDir]);
+  useEffect(() => { if (!scopeLoading) load({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, filter, zoneId, districtId, assemblyIds, designationIds, designationQueryIds, wingSel, assignedTo, sourceF, rfaF, addedMode, addedOn, addedFrom, addedTo, page, pageSize, hasAddressF, hasPhotoF, hasBusF, sortKey, sortDir]);
   // Any filter change (not a page change) jumps back to page 1 and drops any
   // bulk selection — a selection made under one filter view shouldn't silently
   // carry over and get acted on under a different one.
-  useEffect(() => { setPage(1); setSelectedIds(new Set()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, search, hasAddressF, hasPhotoF, hasBusF, addedMode, addedOn, addedFrom, addedTo]);
+  useEffect(() => { setPage(1); setSelectedIds(new Set()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter, zoneId, districtId, assemblyIds, designationIds, wingSel, assignedTo, sourceF, rfaF, search, hasAddressF, hasPhotoF, hasBusF, addedMode, addedOn, addedFrom, addedTo]);
   // A SORT change re-orders the whole set, so jump to page 1 — but KEEP the
   // selection (it's tracked by id and stays valid regardless of order/page).
   useEffect(() => { setPage(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [sortKey, sortDir]);
@@ -307,12 +304,11 @@ export default function ContactsModule({ session, mode }) {
   }, []);
 
   // Assignment Summary counts — independent of the active status pill.
-  useEffect(() => { if (!scopeLoading) loadCounts({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, zoneId, lokSabhaId, districtId, assemblyIds, designationIds, designationQueryIds, assignedTo]);
+  useEffect(() => { if (!scopeLoading) loadCounts({ dedupe: true }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scopeLoading, zoneId, districtId, assemblyIds, designationIds, designationQueryIds, assignedTo]);
   const lastCountsKey = useRef({ key: "", at: 0 });
   async function loadCounts({ dedupe = false } = {}) {
     const base = new URLSearchParams();
     if (zoneId) base.set("zone_id", zoneId);
-    if (lokSabhaId) base.set("lok_sabha_id", lokSabhaId);
     if (districtId) base.set("district_id", districtId);
     if (assemblyIds.length) base.set("assembly_ids", assemblyIds.join(","));
     if (designationIds.length) base.set("designation_ids", designationQueryIds.join(","));
@@ -429,7 +425,6 @@ export default function ContactsModule({ session, mode }) {
             // Send EVERY active list filter so distribution acts on exactly the
             // same people the filtered list shows.
             zone_id: zoneId || undefined,
-            lok_sabha_id: lokSabhaId || undefined,
             district_id: districtId || undefined,
             assembly_ids: assemblyIds.length ? assemblyIds.join(",") : undefined,
             designation_ids: designationIds.length ? designationQueryIds.join(",") : undefined,
@@ -490,7 +485,6 @@ export default function ContactsModule({ session, mode }) {
             assigned_to: assignedTo.length ? assignedTo.join(",") : undefined,
             status: filter,
             zone_id: zoneId || undefined,
-            lok_sabha_id: lokSabhaId || undefined,
             district_id: districtId || undefined,
             assembly_ids: assemblyIds.length ? assemblyIds.join(",") : undefined,
             designation_ids: designationIds.length ? designationQueryIds.join(",") : undefined,
@@ -513,16 +507,15 @@ export default function ContactsModule({ session, mode }) {
 
   // Cascading location filters. In supervisor mode, dropdowns AT/ABOVE the
   // territory anchor are locked and this cascade skips them entirely; below
-  // the anchor (and always, in admin mode) it behaves identically — Lok
-  // Sabha follows Zone, selecting a Lok Sabha shows ALL of its Vidhan Sabhas
-  // (assemblies) directly, District is an optional narrower filter.
+  // the anchor (and always, in admin mode) it behaves identically — Zone →
+  // District → Assembly: a picked Zone offers only its Districts, a picked
+  // Zone (with no District) shows ALL of its Assemblies directly, District is
+  // an optional narrower filter. A parent change resets its children.
   useEffect(() => {
     // Locked only when a CONFIGURED supervisor sits below the zone level. An
     // unconfigured supervisor (territory === null) cascades freely, like admin.
     if (cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi") return;
-    const url = zoneId ? `/api/locations?parent_id=${zoneId}` : "/api/locations?type=lok_sabha";
-    fetch(url).then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
-    if (!cfg.territoryScoped) { setLokSabhaId(""); setDistrictId(""); setAssemblyIds([]); }
+    if (!cfg.territoryScoped) { setDistrictId(""); setAssemblyIds([]); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoneId, territory]);
   useEffect(() => {
@@ -532,24 +525,22 @@ export default function ContactsModule({ session, mode }) {
       if (territory.level !== "zone" && territory.level !== "multi" && territory.level !== "district") return;
       if (territory.level === "district") return; // district is the fixed anchor, no cascade needed
     }
-    // Zone → District: a picked Zone offers only its Districts (a Lok Sabha, where older data still has one, narrows further).
-    const url = lokSabhaId ? `/api/locations?parent_id=${lokSabhaId}` : zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district";
+    // Zone → District: a picked Zone offers only its Districts.
+    const url = zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district";
     // Several assigned districts (multi): only those districts are offered.
     const own = territory?.level === "multi" ? new Set((territory.districts || []).map((x) => String(x.id))) : null;
     fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))))));
     if (!cfg.territoryScoped) setDistrictId("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lokSabhaId, zoneId, territory]);
+  }, [zoneId, territory]);
 
-  // Assembly (Vidhan Sabha) options: if a district is picked, narrow to it; otherwise a picked Lok Sabha's, else a picked
-  // Zone's assemblies; with NOTHING picked, every assembly — the dropdown always opens (and is searchable), no Zone / Lok Sabha /
-  // District needed first.
+  // Assembly (Vidhan Sabha) options: if a district is picked, narrow to it; otherwise a picked Zone's assemblies; with
+  // NOTHING picked, every assembly — the dropdown always opens (and is searchable), no Zone / District needed first.
   useEffect(() => {
     // Locked only for a CONFIGURED assembly-level supervisor; unconfigured cascades.
     if (cfg.territoryScoped && territory && territory.level === "assembly") return; // already at the finest grain
     let url = null;
-    if (districtId) url = `/api/locations?parent_id=${districtId}`;
-    else if (lokSabhaId) url = `/api/locations?assemblies_of_lok_sabha=${lokSabhaId}`;
+    if (districtId) url = `/api/locations?type=assembly&parent_id=${districtId}`;
     else if (zoneId) url = `/api/locations?assemblies_of_zone=${zoneId}`;
     else url = "/api/locations?type=assembly";
     let alive = true;
@@ -557,7 +548,7 @@ export default function ContactsModule({ session, mode }) {
     setAssemblyIds([]);
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [districtId, lokSabhaId, zoneId, territory]);
+  }, [districtId, zoneId, territory]);
 
   // Shared by the main table load AND the Edit modal's "jump to the next/prev
   // page's first/last contact" boundary crossing — both must query the exact
@@ -565,7 +556,7 @@ export default function ContactsModule({ session, mode }) {
   const addedRangeInvalid = addedMode === "range" && !!addedFrom && !!addedTo && addedFrom > addedTo;
   const addedActive = addedMode === "single" ? !!addedOn : !!(addedFrom || addedTo);
   // Any search / filter applied → a dot on the Search icon (the panel itself may be closed).
-  const filtersApplied = !!(search.trim() || zoneId || lokSabhaId || districtId || assemblyIds.length || designationIds.length
+  const filtersApplied = !!(search.trim() || zoneId || districtId || assemblyIds.length || designationIds.length
     || wingSel.size || assignedTo.length || sourceF || rfaF || addedActive || !!hasAddressF || !!hasPhotoF || !!hasBusF || (filter && filter !== "all"));
   const clearAdded = () => { setAddedOn(""); setAddedFrom(""); setAddedTo(""); };
   const fmtDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -577,7 +568,6 @@ export default function ContactsModule({ session, mode }) {
     else if (filter !== "all") params.set("status", filter);
     if (search) params.set("search", search);
     if (zoneId) params.set("zone_id", zoneId);
-    if (lokSabhaId) params.set("lok_sabha_id", lokSabhaId);
     if (districtId) params.set("district_id", districtId);
     if (assemblyIds.length) params.set("assembly_ids", assemblyIds.join(","));
     if (designationIds.length) params.set("designation_ids", designationQueryIds.join(","));
@@ -864,7 +854,7 @@ export default function ContactsModule({ session, mode }) {
   // their data strictly (an unscoped account simply sees an empty table via the
   // normal empty state, never everyone else's contacts).
 
-  const territoryLabel = territory ? [territory.zone?.name, territory.lok_sabha?.name, territory.district?.name, territory.assembly?.name].filter(Boolean).join(" → ") : "";
+  const territoryLabel = territory ? [territory.zone?.name, territory.district?.name, territory.assembly?.name].filter(Boolean).join(" → ") : "";
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -929,7 +919,7 @@ export default function ContactsModule({ session, mode }) {
         <ImportModal
           url={cfg.importExcelUrl}
           templateUrl="/api/contacts/import-edit/template"
-          hint="Columns are matched by heading — the template lists every contact field (Name, Mobile Number, Address, Qualification, Education Level, Vehicle, Designation, Wing, Zone, Lok Sabha, District, Assembly, Block, Photo URL, Assigned Caller, Status, Remarks…). Numbers already in Contacts are skipped; use Import Edit to update them."
+          hint="Columns are matched by heading — the template lists every contact field (Name, Mobile Number, Address, Qualification, Education Level, Vehicle, Designation, Wing, Zone, District, Assembly, Block, Photo URL, Assigned Caller, Status, Remarks…). Numbers already in Contacts are skipped; use Import Edit to update them."
           onClose={() => setShowImport(false)}
           onImported={() => load()}
         />
@@ -1039,15 +1029,6 @@ export default function ContactsModule({ session, mode }) {
             </>
           )}
         </select>
-        {/* Lok Sabha is no longer part of the hierarchy (Zone → District → Assembly → Block); the filter shows only where older data still has Lok Sabhas. */}
-        {(lokSabhas.length > 0 || lokSabhaId || territory?.lok_sabha) && <select value={lokSabhaId} disabled={cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi"} onChange={(e) => setLokSabhaId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
-          {!cfg.territoryScoped || !territory || (territory.level === "zone" || territory.level === "multi") ? (
-            <>
-              <option value="">All Lok Sabhas</option>
-              {lokSabhas.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </>
-          ) : territory?.lok_sabha ? <option value={territory.lok_sabha.id}>{territory.lok_sabha.name}</option> : <option value="">—</option>}
-        </select>}
         <select value={districtId} disabled={cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi"} onChange={(e) => setDistrictId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
           {!cfg.territoryScoped || !territory || (territory.level === "zone" || territory.level === "multi") ? (
             <>
@@ -1303,14 +1284,13 @@ export default function ContactsModule({ session, mode }) {
                   <input type="checkbox" checked={pageFullySelected} onChange={toggleSelectPage} aria-label="Select all on this page" />
                 </th>
                 {/* Fixed logical column order (PROMPT 3): Name · Phone · Designation
-                    · Zone · Lok Sabha · District · Assembly · Block · Address ·
+                    · Zone · District · Assembly · Block · Address ·
                     Status · Assigned To · Convert · Action. Header and every row
                     cell below follow this exact sequence. */}
                 {sortTh("Name", "name")}
                 {sortTh("Phone Number", "phone")}
                 {sortTh("Designation & Wing", "designation")}
                 {sortTh("Zone", "zone")}
-                {sortTh("Lok Sabha", "lok_sabha")}
                 {sortTh("District", "district")}
                 {sortTh("Assembly", "assembly")}
                 <th className="px-4 py-3 font-semibold text-gray-600">Block</th>
@@ -1398,7 +1378,6 @@ export default function ContactsModule({ session, mode }) {
                     <DesignationWingList contact={c} />
                   </td>
                   <td className="px-4 py-3 text-gray-600">{c.zone_name || "—"}</td>
-                  <td className="px-4 py-3 text-gray-600">{c.lok_sabha_name || "—"}</td>
                   <td className="px-4 py-3 text-gray-600">{c.district_name || "—"}</td>
                   <td className="px-4 py-3 text-gray-600">{c.assembly_name || "—"}</td>
                   <td className="px-4 py-3 text-gray-600">{c.ward_name || "—"}</td>
@@ -1803,7 +1782,6 @@ function contactToForm(contact, canEditGeo) {
   return {
     ...base,
     zone_id: contact.zone_id || "",
-    lok_sabha_id: contact.lok_sabha_id || "",
     district_id: contact.district_id || "",
     assembly_id: contact.assembly_id || "",
     ward_id: contact.ward_id || "",
@@ -1848,8 +1826,6 @@ export function EditContactById({ contactId, contactUrl = (id) => `/api/contacts
 function EditContactModal({ contact, contactUrl, canEditGeo, position, total, hasPrev, hasNext, navBusy, onPrev, onNext, onClose, onSaved }) {
   const [form, setForm] = useState(() => contactToForm(contact, canEditGeo));
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
-  const [districts, setDistricts] = useState([]);
   const [designations, setDesignations] = useState([]);
   const [wingOptions, setWingOptions] = useState([]); // [{value,label}] from Master Data
   const [wingMaster, setWingMaster] = useState(null); // raw /api/wings entries (null = loading)
@@ -1915,7 +1891,7 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirty, hasPrev, hasNext]);
 
-  // Location cascade (Zone → Lok Sabha → District → Assembly → Block) — the
+  // Location cascade (Zone → District → Assembly → Block) — the
   // SAME dependent behavior as Add Contact. On open the pre-filled ids drive
   // each fetch so every existing selection's option list is present and the
   // value shows; changing an upper level refetches and clears the lower ones.
@@ -1936,18 +1912,6 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
     });
     setDwPrev(rows); setDwRows(rows.length ? rows : [{ designation_id: "", wing: "" }]);
   }, [dwRows, wingMaster, designations, contact]);
-  useEffect(() => {
-    if (!canEditGeo) return;
-    const url = form.zone_id ? `/api/locations?parent_id=${form.zone_id}` : "/api/locations?type=lok_sabha";
-    fetch(url).then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
-  }, [canEditGeo, form.zone_id]);
-  useEffect(() => {
-    if (!canEditGeo) return;
-    const url = form.lok_sabha_id ? `/api/locations?parent_id=${form.lok_sabha_id}` : "/api/locations?type=district";
-    // (Edit form: geography is editable only in admin mode, which has no supervisor territory — every district is offered.
-    // It used to read the Add form's `territory` here, which does not exist in this component and crashed the form.)
-    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district")));
-  }, [canEditGeo, form.lok_sabha_id]);
   useEffect(() => {
     if (!canEditGeo || !form.district_id) { setAssemblies([]); return; }
     fetch(`/api/locations?parent_id=${form.district_id}`).then((r) => r.json()).then((d) => setAssemblies((d.locations || []).filter((l) => l.type === "assembly")));
@@ -1980,13 +1944,12 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
       ...((form.photo_url || "") !== (contact.photo_url || "") && form.photo_url ? { photo_url: form.photo_url, photo_url_prev: contact.photo_url || null } : {}),
       ...(canEditGeo ? {
         zone_id: form.zone_id || null,
-        lok_sabha_id: form.lok_sabha_id || null,
         district_id: form.district_id || null,
         assembly_id: form.assembly_id || null,
         ward_id: form.ward_id || null,
         booth_id: form.booth_id || null,
         // The locations this form was opened with: a blank only clears a field that had a value (server rule).
-        location_prev: { zone_id: contact.zone_id || "", lok_sabha_id: contact.lok_sabha_id || "", district_id: contact.district_id || "",
+        location_prev: { zone_id: contact.zone_id || "", district_id: contact.district_id || "",
                          assembly_id: contact.assembly_id || "", ward_id: contact.ward_id || "", booth_id: contact.booth_id || "" },
       } : {}),
     };
@@ -2061,12 +2024,11 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
             onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         ) : (
           // Supervisor: geography is fixed to their territory and not editable
-          // here (server-enforced), so the contact's current Zone / Lok Sabha /
-          // District / Assembly are shown read-only rather than as dropdowns.
-          (contact.zone_name || contact.lok_sabha_name || contact.district_name || contact.assembly_name) && (
+          // here (server-enforced), so the contact's current Zone / District /
+          // Assembly are shown read-only rather than as dropdowns.
+          (contact.zone_name || contact.district_name || contact.assembly_name) && (
             <div className="grid grid-cols-2 gap-2">
               {contact.zone_name && <div className={lockedGeo}>Zone: <span className="font-medium text-gray-700">{contact.zone_name}</span></div>}
-              {contact.lok_sabha_name && <div className={lockedGeo}>Lok Sabha: <span className="font-medium text-gray-700">{contact.lok_sabha_name}</span></div>}
               {contact.district_name && <div className={lockedGeo}>District: <span className="font-medium text-gray-700">{contact.district_name}</span></div>}
               {contact.assembly_name && <div className={lockedGeo}>Assembly: <span className="font-medium text-gray-700">{contact.assembly_name}</span></div>}
             </div>
@@ -2099,7 +2061,7 @@ function ChevronRightIcon() { return <svg width="16" height="16" viewBox="0 0 24
 // Exported so the Caller workspace reuses this EXACT form (same fields, validation
 // and payload) with addUrl pointed at the caller Add Contact endpoint (/api/contacts/pending — saved straight into the Contact List). `notice`
 // (optional) renders an info banner at the top of the form.
-// `preset` (optional) pre-fills the form — e.g. Incomplete Designation → "Blank": { lok_sabha_id, district_id, assembly_id,
+// `preset` (optional) pre-fills the form — e.g. Incomplete Designation → "Blank": { zone_id, district_id, assembly_id,
 // ward_id, designation_id, wing } of the vacant post, so only the person's own details need typing.
 export function AddContactModal({ addUrl, territory = null, territoryLabel = "", scopedDistricts = null, notice = "", onClose, onSaved, preset = null }) {
   const districtLocked = !!(territory && territory.district); // district/assembly anchor → fixed
@@ -2111,15 +2073,13 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
     // Full location hierarchy. For a supervisor the levels their territory fixes
     // are pre-filled (and shown locked); the rest cascade from what's chosen.
     zone_id: territory?.zone ? String(territory.zone.id) : (preset?.zone_id ? String(preset.zone_id) : ""),
-    lok_sabha_id: territory?.lok_sabha ? String(territory.lok_sabha.id) : (preset?.lok_sabha_id ? String(preset.lok_sabha_id) : ""),
     district_id: territory?.district ? String(territory.district.id) : (preset?.district_id ? String(preset.district_id) : ""),
     assembly_id: territory?.assembly ? String(territory.assembly.id) : (preset?.assembly_id ? String(preset.assembly_id) : ""),
     ward_id: preset?.ward_id ? String(preset.ward_id) : "",
   });
   // Cascading option lists — every value comes from the location master data.
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
-  const [districts, setDistricts] = useState(scopedDistricts || []);
+  const [districts] = useState(scopedDistricts || []);
   const [assemblies, setAssemblies] = useState([]);
   const [blocks, setBlocks] = useState([]);
   const [designations, setDesignations] = useState([]);
@@ -2147,30 +2107,15 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
     fetch("/api/wings").then((r) => (r.ok ? r.json() : { wings: [] })).then((d) => setWingMaster(d.wings || [])).catch(() => {});
   }, []);
 
-  // ----- Location cascade (Zone → Lok Sabha → District → Assembly → Block) ----
-  // An admin picks freely from the top; a supervisor's upper levels are fixed by
-  // territory, so those fetches are skipped and only Assembly/Block cascade.
+  // ----- Location cascade (Zone → District → Assembly → Block) ----
+  // An admin picks freely from the top (PoliticalLocationFields loads its own
+  // options); a supervisor's upper levels are fixed by territory, so only the
+  // District (among their scoped districts) / Assembly / Block cascade here.
   const adminGeo = !territory; // full free hierarchy only for admins
   useEffect(() => {
     if (!adminGeo) return;
     fetch("/api/locations?type=zone").then((r) => r.json()).then((d) => setZones(d.locations || []));
   }, [adminGeo]);
-  // Lok Sabha is the COMPLETE master list, independent of the chosen Zone — a
-  // user's zone must NOT hide any Lok Sabha. It drives District → Assembly → Block
-  // below, so the cascade (and District/Assembly scoping) is unchanged; only the
-  // Lok Sabha choices are no longer narrowed by Zone.
-  useEffect(() => {
-    if (!adminGeo) return;
-    fetch("/api/locations?type=lok_sabha").then((r) => r.json()).then((d) => setLokSabhas((d.locations || []).filter((l) => l.type === "lok_sabha")));
-  }, [adminGeo]);
-  // District follows the chosen Lok Sabha (all districts when none picked).
-  useEffect(() => {
-    if (!adminGeo) return;
-    const url = form.lok_sabha_id ? `/api/locations?parent_id=${form.lok_sabha_id}` : "/api/locations?type=district";
-    // Several assigned districts (multi): only those districts are offered.
-    const own = territory?.level === "multi" ? new Set((territory.districts || []).map((x) => String(x.id))) : null;
-    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))))));
-  }, [adminGeo, form.lok_sabha_id]);
   // Assembly follows the district (admin AND supervisor).
   useEffect(() => {
     if (!form.district_id) { setAssemblies([]); return; }
@@ -2242,7 +2187,6 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
           <div className="space-y-2">
             {/* Supervisor: upper geography comes from their territory. */}
             {territory.zone && <div className={locked}>Zone: <span className="font-medium text-gray-700">{territory.zone.name}</span></div>}
-            {territory.lok_sabha && <div className={locked}>Lok Sabha: <span className="font-medium text-gray-700">{territory.lok_sabha.name}</span></div>}
             {districtLocked ? (
               <div className={locked}>District: <span className="font-medium text-gray-700">{territory.district.name}</span></div>
             ) : (

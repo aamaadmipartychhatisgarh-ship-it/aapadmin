@@ -1,11 +1,12 @@
 import { query } from "@/lib/db";
 
 // USER TERRITORY — besides the existing Zone (scope_zone_id) and District (home_district_id) a user can be assigned ONE OR
-// MORE Lok Sabhas and ONE OR MORE Districts (User Management). Stored as id lists on `users` (columns added once, never
-// dropped):
-//   scope_lok_sabha_ids  "12,15"      every assigned Lok Sabha
+// MORE Districts (User Management). Stored as id lists on `users` (columns added once, never dropped):
 //   scope_district_ids   "3,7,9"      every assigned District (home_district_id is always the first of them)
-// The territory the access rules use = the assigned Districts + every District of the assigned Lok Sabhas.
+//   scope_lok_sabha_ids  "12,15"      OLDER data only: Lok Sabha is no longer a political location and can no longer be
+//                                     assigned. A user who still carries a list keeps it (never rewritten here) and keeps
+//                                     reaching the districts that were under those Lok Sabhas until an Admin assigns Districts.
+// The territory the access rules use = the assigned Districts + every District of the older Lok Sabhas.
 // territory = { ls: [ids], d: [ids], all: [district ids] } — or null when the user has no Lok Sabha / District list (then
 // the old single Zone / District rules apply unchanged).
 
@@ -34,11 +35,22 @@ export async function territoryOf(row) {
   if (!ls.length && !d.length) return null;
   let lsDistricts = [];
   if (ls.length) {
-    lsDistricts = (await query(`SELECT id FROM locations WHERE type = 'district' AND parent_id IN (${ls.map(() => "?").join(",")})`, ls)).map((r) => Number(r.id));
+    lsDistricts = (await districtsOfOldLokSabhas(ls)).map(Number);
   }
   const home = Number(row?.home_district_id) || null;
   const all = [...new Set([...d, ...lsDistricts, ...(home && d.length ? [home] : [])])];
   return { ls, d, all };
+}
+
+// Districts that were under older Lok Sabhas: the district's former Lok Sabha is kept in locations.lok_sabha_parent_id
+// once districts are re-parented under Zones; before that (or on a database without the column) it is still the parent.
+export async function districtsOfOldLokSabhas(lsIds) {
+  const ls = parseIds(lsIds);
+  if (!ls.length) return [];
+  const ph = ls.map(() => "?").join(",");
+  const rows = await query(`SELECT id FROM locations WHERE type = 'district' AND (lok_sabha_parent_id IN (${ph}) OR parent_id IN (${ph}))`, [...ls, ...ls])
+    .catch(() => query(`SELECT id FROM locations WHERE type = 'district' AND parent_id IN (${ph})`, ls));
+  return rows.map((r) => Number(r.id));
 }
 
 // Fresh scope values of a user (for the session): the single Zone / District / Assembly columns and the territory.
@@ -57,19 +69,14 @@ export async function loadScopeRow(userId) {
   };
 }
 
-// Save a user's Lok Sabha / District lists (either may be omitted = unchanged). home_district_id / scope_lok_sabha_id keep
-// pointing at one of the assigned ones (the current one if it is still assigned, else the first), so every older page that
-// reads the single columns keeps working.
-export async function saveTerritory(userId, { lok_sabha_ids, district_ids }) {
+// Save a user's District list (omitted = unchanged). home_district_id keeps pointing at one of the assigned ones (the
+// current one if it is still assigned, else the first), so every older page that reads the single column keeps working.
+// Lok Sabha lists are never written any more (older stored values are left exactly as they are).
+export async function saveTerritory(userId, { district_ids }) {
   await ensureTerritoryColumns();
-  const [cur] = await query("SELECT home_district_id, scope_lok_sabha_id FROM users WHERE id = ?", [userId]);
+  const [cur] = await query("SELECT home_district_id FROM users WHERE id = ?", [userId]);
   if (!cur) return;
   const sets = [], vals = [];
-  if (lok_sabha_ids !== undefined) {
-    const ls = parseIds(lok_sabha_ids);
-    sets.push("scope_lok_sabha_ids = ?"); vals.push(ls.length ? ls.join(",") : null);
-    sets.push("scope_lok_sabha_id = ?"); vals.push(ls.includes(Number(cur.scope_lok_sabha_id)) ? cur.scope_lok_sabha_id : (ls[0] || null));
-  }
   if (district_ids !== undefined) {
     const d = parseIds(district_ids);
     const home = d.includes(Number(cur.home_district_id)) ? Number(cur.home_district_id) : (d[0] || null);
@@ -83,7 +90,7 @@ export async function saveTerritory(userId, { lok_sabha_ids, district_ids }) {
   await query(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, vals);
 }
 
-// id lists → names, for display ({ lok_sabhas: [{id,name}], districts: [{id,name}] }).
+// id lists → Map(id → name), for display.
 export async function namesFor(ids) {
   const all = parseIds(ids);
   if (!all.length) return new Map();

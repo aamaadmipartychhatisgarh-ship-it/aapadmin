@@ -5,14 +5,13 @@ import { canAccessMedia } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { ensurePressNotesSchema } from "@/lib/pressNotesSchema";
 
-// BUG 21 — Edit a newspaper (name + Lok Sabha mapping + optional legacy fields).
-// Lok Sabha is now editable (it wasn't before): "All" sets the flag, otherwise a
-// specific master id is validated against locations(type='lok_sabha').
+// BUG 21 — Edit a newspaper (name + optional legacy fields). A newspaper is no longer mapped to a Lok Sabha: any
+// lok_sabha_id / lok_sabha_all in the body is ignored, and the stored values of older rows are left untouched.
 export async function PUT(req, { params }) {
   try {
     const session = await getServerSession(authOptions);
     if (!session || !canAccessMedia(session)) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    await ensurePressNotesSchema(); // ensure lok_sabha_* columns exist
+    await ensurePressNotesSchema();
     const { id } = await params;
     const d = await req.json().catch(() => ({}));
 
@@ -21,21 +20,6 @@ export async function PUT(req, { params }) {
       const name = String(d.name ?? "").trim();
       if (!name) return NextResponse.json({ message: "Newspaper name is required." }, { status: 400 });
       sets.push("name = ?"); vals.push(name);
-    }
-    // Lok Sabha mapping — "All" flag or a specific Lok Sabha from the master.
-    if ("lok_sabha_all" in d || "lok_sabha_id" in d) {
-      const lokSabhaAll = d.lok_sabha_all === true || d.lok_sabha_id === "all";
-      if (lokSabhaAll) {
-        sets.push("lok_sabha_all = 1", "lok_sabha_id = NULL");
-      } else {
-        if (d.lok_sabha_id == null || d.lok_sabha_id === "" || !/^\d+$/.test(String(d.lok_sabha_id))) {
-          return NextResponse.json({ message: "Please select a Lok Sabha (or choose “All”)." }, { status: 400 });
-        }
-        const lokSabhaId = Number(d.lok_sabha_id);
-        const [ls] = await query("SELECT id FROM locations WHERE id = ? AND type = 'lok_sabha'", [lokSabhaId]);
-        if (!ls) return NextResponse.json({ message: "The selected Lok Sabha no longer exists. Refresh and try again." }, { status: 400 });
-        sets.push("lok_sabha_all = 0", "lok_sabha_id = ?"); vals.push(lokSabhaId);
-      }
     }
     // Legacy optional fields, unchanged.
     for (const f of ["circulation", "contact_email", "contact_phone", "sort_order"]) {

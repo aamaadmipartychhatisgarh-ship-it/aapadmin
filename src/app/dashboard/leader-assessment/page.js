@@ -134,14 +134,15 @@ async function fetchLocations(type, parentIds) {
     }
     const lists = await Promise.all(
       parentIds.map((id) =>
-        fetch(`/api/locations?parent_id=${id}`, { cache: "no-store" })
+        // Districts of a Zone use the Zone → District lookup (covers every district of the zone); other levels are direct children.
+        fetch(type === "district" ? `/api/locations?type=district&zone_id=${id}` : `/api/locations?parent_id=${id}`, { cache: "no-store" })
           .then((r) => r.json()).then((d) => d.locations || []).catch(() => [])
       )
     );
     const merged = new Map();
     for (const list of lists) for (const loc of list) if (loc.type === type) merged.set(loc.id, loc);
-    // Lok Sabha follows its stored master sequence; other types (no sort_order)
-    // stay alphabetical via the name fallback.
+    // Locations follow their stored Master Data sequence (sort_order); rows
+    // without one stay alphabetical via the name fallback.
     return [...merged.values()].sort((a, b) => {
       const ao = a.sort_order, bo = b.sort_order;
       if (ao != null && bo != null && ao !== bo) return ao - bo;
@@ -424,7 +425,7 @@ function AssemblyHeader({ a, status }) {
   const items = [
     ["Total Voters", nfmt(a.total_voters)], ["Male Voters", nfmt(a.male_voters)], ["Female Voters", nfmt(a.female_voters)],
     ["Total Booths", nfmt(a.total_booths)], ["Polling Stations", a.total_polling_stations], ["District", a.district],
-    ["Lok Sabha", a.lok_sabha], ["Last Election", a.election_year],
+    ["Last Election", a.election_year],
   ];
   return (
     <div className="bg-gradient-to-br from-[#164FA3] to-[#0B3A82] rounded-2xl p-5 text-white shadow-sm">
@@ -494,26 +495,27 @@ function Overview({ flash, fail }) {
     setOpenId(id);
   }, []);
 
-  // Assemblies list grouped Lok Sabha → District → Assembly (Master hierarchy; Lok Sabha by its Master order then name, District and
-  // Assembly by name). Assemblies whose District has no Lok Sabha are kept, under "Lok Sabha not set", last.
-  const [lsFilter, setLsFilter] = useState("");
-  const lsGroups = useMemo(() => {
+  // Assemblies list grouped Zone → District → Assembly (Master hierarchy; Zone and District by their Master Data sequence then name,
+  // Assembly by name). Assemblies whose District has no Zone are kept, under "Zone not set", last.
+  const [zoneFilter, setZoneFilter] = useState("");
+  const zoneGroups = useMemo(() => {
     const m = new Map();
     for (const a of assemblies) {
-      const key = a.lok_sabha_id != null ? `id:${a.lok_sabha_id}` : a.lok_sabha ? `n:${a.lok_sabha}` : "none";
-      if (!m.has(key)) m.set(key, { key, name: a.lok_sabha || "Lok Sabha not set", sort: a.lok_sabha_sort, none: key === "none", items: [] });
+      const key = a.zone_id != null ? `id:${a.zone_id}` : "none";
+      if (!m.has(key)) m.set(key, { key, name: a.zone || "Zone not set", sort: a.zone_sort, none: key === "none", items: [] });
       m.get(key).items.push(a);
     }
     const cmp = (x, y) => String(x || "").localeCompare(String(y || ""));
     return [...m.values()].sort((x, y) => (x.none - y.none)
       || ((x.sort ?? 1e9) - (y.sort ?? 1e9)) || cmp(x.name, y.name)).map((g) => {
       const d = new Map();
-      for (const a of g.items) { const k = a.district || "District not set"; if (!d.has(k)) d.set(k, []); d.get(k).push(a); }
-      const districts = [...d.entries()].sort((x, y) => cmp(x[0], y[0])).map(([name, items]) => ({ name, items: items.sort((x, y) => cmp(x.name, y.name)) }));
+      for (const a of g.items) { const k = a.district || "District not set"; if (!d.has(k)) d.set(k, { sort: a.district_sort, items: [] }); d.get(k).items.push(a); }
+      const districts = [...d.entries()].sort((x, y) => ((x[1].sort ?? 1e9) - (y[1].sort ?? 1e9)) || cmp(x[0], y[0]))
+        .map(([name, v]) => ({ name, items: v.items.sort((x, y) => cmp(x.name, y.name)) }));
       return { key: g.key, name: g.name, none: g.none, count: g.items.length, districts };
     });
   }, [assemblies]);
-  useEffect(() => { if (lsFilter && !lsGroups.some((g) => g.key === lsFilter)) setLsFilter(""); }, [lsGroups, lsFilter]);
+  useEffect(() => { if (zoneFilter && !zoneGroups.some((g) => g.key === zoneFilter)) setZoneFilter(""); }, [zoneGroups, zoneFilter]);
 
   const s = data?.stats;
   return (
@@ -550,7 +552,7 @@ function Overview({ flash, fail }) {
               {
                 title: "Assemblies",
                 columns: [
-                  { header: "Lok Sabha", flex: 1.3 },
+                  { header: "Zone", flex: 1.3 },
                   { header: "District", flex: 1.3 },
                   { header: "Assembly", flex: 1.6 },
                   { header: "Current MLA", flex: 1.8 },
@@ -559,9 +561,9 @@ function Overview({ flash, fail }) {
                   { header: "Score", flex: 0.8, align: "right" },
                   { header: "Influencer Manager", flex: 1.4 },
                 ],
-                // Same order as the screen: Lok Sabha → District → Assembly.
-                rows: lsGroups.flatMap((g) => g.districts.flatMap((dg) => dg.items.map((a) => [g.name, dg.name, a]))).map(([ls, dist, a]) => [
-                  ls,
+                // Same order as the screen: Zone → District → Assembly.
+                rows: zoneGroups.flatMap((g) => g.districts.flatMap((dg) => dg.items.map((a) => [g.name, dg.name, a]))).map(([zn, dist, a]) => [
+                  zn,
                   dist,
                   a.name || "—",
                   a.mla_name || "No MLA",
@@ -643,22 +645,22 @@ function Overview({ flash, fail }) {
       {/* Overview status cards moved to the TOP of the dashboard (BUG 30) — see the
           two-row Stat grid above Find an Assembly. Counts/logic unchanged. */}
 
-      <Card title="Assemblies" icon={Building2} sub="Grouped Lok Sabha-wise, then District-wise (from Master Data).">
+      <Card title="Assemblies" icon={Building2} sub="Grouped Zone-wise, then District-wise (from Master Data).">
         {assemblies.length === 0 ? <Empty msg="No assemblies yet. Add one on the Assemblies tab." /> : (
           <>
           <div className="flex flex-wrap items-center gap-2 mb-3">
-            <select value={lsFilter} onChange={(e) => setLsFilter(e.target.value)} data-testid="la-ls-filter" aria-label="Lok Sabha"
-              className={`h-9 px-2 rounded-lg border text-sm bg-white max-w-full ${lsFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
-              <option value="">All Lok Sabha</option>
-              {lsGroups.map((g) => <option key={g.key} value={g.key}>{g.name} ({g.count})</option>)}
+            <select value={zoneFilter} onChange={(e) => setZoneFilter(e.target.value)} data-testid="la-zone-filter" aria-label="Zone"
+              className={`h-9 px-2 rounded-lg border text-sm bg-white max-w-full ${zoneFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
+              <option value="">All Zones</option>
+              {zoneGroups.map((g) => <option key={g.key} value={g.key}>{g.name} ({g.count})</option>)}
             </select>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-left text-gray-500"><tr>{["Assembly", "Current MLA", "Candidates", "Top Candidate", "Score", "Influencer Manager"].map((h, i) => <th key={i} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
-              {lsGroups.filter((g) => !lsFilter || g.key === lsFilter).map((g) => (
-              <tbody key={g.key} className="divide-y divide-gray-100" data-testid="la-ls-group">
-                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={6} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-ls-heading">{g.none ? g.name : `${g.name} Lok Sabha`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
+              {zoneGroups.filter((g) => !zoneFilter || g.key === zoneFilter).map((g) => (
+              <tbody key={g.key} className="divide-y divide-gray-100" data-testid="la-zone-group">
+                <tr className="bg-[#164FA3]/[0.07]"><td colSpan={6} className="px-3 py-2 font-bold text-[#164FA3] text-sm" data-testid="la-zone-heading">{g.none || /zone/i.test(g.name) ? g.name : `${g.name} Zone`} <span className="font-normal text-xs text-gray-500">· {g.count} assembl{g.count === 1 ? "y" : "ies"}</span></td></tr>
                 {g.districts.map((dg) => (
                 <Fragment key={dg.name}>
                 <tr className="bg-gray-50/70"><td colSpan={6} className="px-3 py-1.5 pl-5 text-xs font-semibold text-gray-600 uppercase tracking-wide" data-testid="la-district-heading">{dg.name} District <span className="font-normal normal-case text-gray-400">· {dg.items.length}</span></td></tr>
@@ -1076,7 +1078,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
   const [q, setQ] = useState("");                        // MLA-list search
   const [partyFilter, setPartyFilter] = useState("");    // "" | bjp | inc | other
   const [districtFilter, setDistrictFilter] = useState(""); // "" = all districts
-  const [lokSabhaFilter, setLokSabhaFilter] = useState(""); // "" = all Lok Sabhas (narrows the District list too)
+  const [zoneFilter, setZoneFilter] = useState("");       // "" = all Zones (narrows the District list too)
   const [showPhotoAudit, setShowPhotoAudit] = useState(false);
 
   const loadAssemblies = useCallback(async () => {
@@ -1141,23 +1143,23 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
   // SAME searched set, so selecting a party yields exactly the card's count.
   const needle = q.trim().toLowerCase();
   // District filter narrows it too (before the party counts, so the cards count the chosen district).
-  const lokSabhaOptions = useMemo(() => {
+  const zoneOptions = useMemo(() => {
     const m = new Map();
-    for (const x of baseMlas) { const l = String(x.lok_sabha || "").trim(); if (l) m.set(l, (m.get(l) || 0) + 1); }
+    for (const x of baseMlas) { const l = String(x.zone || "").trim(); if (l) m.set(l, (m.get(l) || 0) + 1); }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count }));
   }, [baseMlas]);
-  const inLokSabha = (m) => !lokSabhaFilter || String(m.lok_sabha || "").trim() === lokSabhaFilter;
+  const inZone = (m) => !zoneFilter || String(m.zone || "").trim() === zoneFilter;
   const districtOptions = useMemo(() => {
     const m = new Map();
-    for (const x of baseMlas) { if (!inLokSabha(x)) continue; const d = String(x.district || "").trim(); if (d) m.set(d, (m.get(d) || 0) + 1); }
+    for (const x of baseMlas) { if (!inZone(x)) continue; const d = String(x.district || "").trim(); if (d) m.set(d, (m.get(d) || 0) + 1); }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count }));
-  }, [baseMlas, lokSabhaFilter]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [baseMlas, zoneFilter]);   // eslint-disable-line react-hooks/exhaustive-deps
   const searchFiltered = useMemo(() => {
-    let list = baseMlas.filter(inLokSabha);
+    let list = baseMlas.filter(inZone);
     if (districtFilter) list = list.filter((m) => String(m.district || "").trim() === districtFilter);
     if (needle) list = list.filter((m) => `${m.name || ""} ${m.assembly_name || ""} ${m.district || ""} ${m.party || ""}`.toLowerCase().includes(needle));
     return list;
-  }, [baseMlas, needle, districtFilter, lokSabhaFilter]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [baseMlas, needle, districtFilter, zoneFilter]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Party-wise counts — same data + same classifier the list filter uses,
   // ordered highest→lowest (most MLAs first). No hardcoded or separately
@@ -1190,7 +1192,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
       const columns = exportColumnsParam(exportColumns, MLA_COL_KEYS); // null → all
       const r = await fetch("/api/leader-assessment/mlas/export", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows, format, columns, subtitle: `${shown.length} MLA${shown.length === 1 ? "" : "s"}${lokSabhaFilter ? ` · ${lokSabhaFilter} Lok Sabha` : ""}${districtFilter ? ` · ${districtFilter} district` : ""}${partyFilter ? ` · ${partyFilter.toUpperCase()}` : ""} · ${new Date().toLocaleString("en-GB")}` }),
+        body: JSON.stringify({ rows, format, columns, subtitle: `${shown.length} MLA${shown.length === 1 ? "" : "s"}${zoneFilter ? ` · ${zoneFilter}` : ""}${districtFilter ? ` · ${districtFilter} district` : ""}${partyFilter ? ` · ${partyFilter.toUpperCase()}` : ""} · ${new Date().toLocaleString("en-GB")}` }),
       });
       if (!r.ok) { const d = await r.json().catch(() => ({})); fail?.(d.message || "Export failed."); return; }
       const blob = await r.blob();
@@ -1259,12 +1261,12 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search MLA, assembly, district or party…" className="flex-1 outline-none text-sm bg-transparent" />
                 {q && <button onClick={() => setQ("")} className="text-gray-400 hover:text-gray-600"><X size={15} /></button>}
               </div>
-              {/* Lok Sabha-wise and District-wise filters of the MLA list (the party cards and exports follow them). Choosing a
-                  Lok Sabha narrows the District list to its districts. */}
-              <select value={lokSabhaFilter} onChange={(e) => { setLokSabhaFilter(e.target.value); setDistrictFilter(""); }} data-testid="mla-loksabha-filter" aria-label="Lok Sabha"
-                className={`h-10 px-3 rounded-xl border text-sm bg-white max-w-full ${lokSabhaFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
-                <option value="">All Lok Sabhas</option>
-                {lokSabhaOptions.map((d) => <option key={d.name} value={d.name}>{d.name} ({d.count})</option>)}
+              {/* Zone-wise and District-wise filters of the MLA list (the party cards and exports follow them). Choosing a
+                  Zone narrows the District list to its districts. */}
+              <select value={zoneFilter} onChange={(e) => { setZoneFilter(e.target.value); setDistrictFilter(""); }} data-testid="mla-zone-filter" aria-label="Zone"
+                className={`h-10 px-3 rounded-xl border text-sm bg-white max-w-full ${zoneFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
+                <option value="">All Zones</option>
+                {zoneOptions.map((d) => <option key={d.name} value={d.name}>{d.name} ({d.count})</option>)}
               </select>
               <select value={districtFilter} onChange={(e) => setDistrictFilter(e.target.value)} data-testid="mla-district-filter" aria-label="District"
                 className={`h-10 px-3 rounded-xl border text-sm bg-white max-w-full ${districtFilter ? "border-[#164FA3] text-[#164FA3] font-semibold" : "border-gray-200 text-gray-700"}`}>
@@ -1272,7 +1274,7 @@ function MlaManager({ flash, fail, editAssemblyId, onEditConsumed }) {
                 {districtOptions.map((d) => <option key={d.name} value={d.name}>{d.name} ({d.count})</option>)}
               </select>
             </div>
-            {shown.length === 0 ? <div className="text-sm text-gray-400 py-6 text-center">No MLAs match the current filter.{(partyFilter || q || districtFilter || lokSabhaFilter) && <button onClick={() => { setPartyFilter(""); setQ(""); setDistrictFilter(""); setLokSabhaFilter(""); }} className="ml-1 text-[#164FA3] font-semibold hover:underline">Clear</button>}</div> : (
+            {shown.length === 0 ? <div className="text-sm text-gray-400 py-6 text-center">No MLAs match the current filter.{(partyFilter || q || districtFilter || zoneFilter) && <button onClick={() => { setPartyFilter(""); setQ(""); setDistrictFilter(""); setZoneFilter(""); }} className="ml-1 text-[#164FA3] font-semibold hover:underline">Clear</button>}</div> : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               {/* Fixed share per column so Assembly / District / Party sit evenly spaced (the MLA column no longer swallows the width). */}
@@ -2909,14 +2911,14 @@ export function PollingMaster({ flash, fail }) {
   }
 
   const q = search.trim().toLowerCase();
-  const visible = items.filter((r) => !q || `${r.assembly_name} ${r.district || ""} ${r.lok_sabha || ""} ${r.zone || ""}`.toLowerCase().includes(q));
+  const visible = items.filter((r) => !q || `${r.assembly_name} ${r.district || ""} ${r.zone || ""}`.toLowerCase().includes(q));
 
   return (
     <div className="space-y-4">
       <Card
         title="Voter Master"
         icon={Building2}
-        sub="Assembly-wise voter & booth data. District, Lok Sabha and Zone are derived automatically from Master Data by the selected Assembly (never typed). Each record is tied to its Assembly by ID; select an assembly to view or edit only its data."
+        sub="Assembly-wise voter & booth data. District and Zone are derived automatically from Master Data by the selected Assembly (never typed). Each record is tied to its Assembly by ID; select an assembly to view or edit only its data."
         right={
           <div className="flex items-center gap-2 shrink-0">
             <button onClick={downloadTemplate} disabled={templateBusy} title="Download a sample .xlsx template pre-filled with valid assembly names" className="inline-flex items-center gap-1.5 border border-gray-200 hover:bg-gray-50 text-gray-600 px-3 py-2 rounded-lg text-sm font-semibold disabled:opacity-50">
@@ -2930,7 +2932,7 @@ export function PollingMaster({ flash, fail }) {
       >
         <div className="relative max-w-md mb-4">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search assembly, district, Lok Sabha or zone…" className={`${inp} pl-9`} />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search assembly, district or zone…" className={`${inp} pl-9`} />
         </div>
 
         {loading ? (
@@ -2944,7 +2946,6 @@ export function PollingMaster({ flash, fail }) {
                 <tr className="text-left text-[11px] font-semibold uppercase tracking-wide text-gray-400 border-b border-gray-100">
                   <th className="py-2 pr-3">Assembly</th>
                   <th className="py-2 pr-3">District</th>
-                  <th className="py-2 pr-3">Lok Sabha</th>
                   <th className="py-2 pr-3">Zone</th>
                   <th className="py-2 pr-3 text-right">Total Voters</th>
                   <th className="py-2 pr-3 text-right">Male</th>
@@ -2958,7 +2959,6 @@ export function PollingMaster({ flash, fail }) {
                   <tr key={r.assembly_id} className="border-b border-gray-50 hover:bg-gray-50/60">
                     <td className="py-2.5 pr-3 font-semibold text-gray-800">{r.assembly_name}</td>
                     <td className="py-2.5 pr-3 text-gray-600">{r.district || "—"}</td>
-                    <td className="py-2.5 pr-3 text-gray-600">{r.lok_sabha || "—"}</td>
                     <td className="py-2.5 pr-3 text-gray-600">{r.zone || "—"}</td>
                     {r.has_data ? (
                       <>
@@ -3060,7 +3060,7 @@ function PollingImportModal({ onClose, onImported, flash }) {
             <p className="text-sm text-gray-500">
               One row per <span className="font-medium text-gray-700">Assembly</span>, with Total Voters, Male, Female and Total Booths.
               Assemblies are matched to Master Data by name — <span className="font-medium text-gray-700">new assemblies are never created</span>,
-              and District / Lok Sabha / Zone are derived automatically. Use the <span className="font-medium text-gray-700">Template</span> for the exact columns.
+              and District / Zone are derived automatically. Use the <span className="font-medium text-gray-700">Template</span> for the exact columns.
             </p>
 
             <input
@@ -3177,7 +3177,7 @@ function PollingImportModal({ onClose, onImported, flash }) {
 function PollingEditor({ row, onClose, onSaved, fail }) {
   const [form, setForm] = useState({ total_booths: "", total_voters: "", male_voters: "", female_voters: "" });
   const [meta, setMeta] = useState(null); // { auto_booths, auto_polling_stations }
-  const [geo, setGeo] = useState({ district: row.district || null, lok_sabha: row.lok_sabha || null, zone: row.zone || null });
+  const [geo, setGeo] = useState({ district: row.district || null, zone: row.zone || null });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
@@ -3189,9 +3189,9 @@ function PollingEditor({ row, onClose, onSaved, fail }) {
         const d = await api(`/api/leader-assessment/polling/${row.assembly_id}`);
         if (!alive) return;
         const p = d.polling || {};
-        // District / Lok Sabha / Zone come from the server (Master Data tree) for
+        // District / Zone come from the server (Master Data tree) for
         // the selected assembly — auto-loaded, never asked from the user.
-        setGeo({ district: d.assembly?.district || null, lok_sabha: d.assembly?.lok_sabha || null, zone: d.assembly?.zone || null });
+        setGeo({ district: d.assembly?.district || null, zone: d.assembly?.zone || null });
         setForm({
           total_booths: p.total_booths ?? "",
           total_voters: p.total_voters ?? "",
@@ -3202,7 +3202,7 @@ function PollingEditor({ row, onClose, onSaved, fail }) {
       } catch (e) { setErr(e.message); } finally { if (alive) setLoading(false); }
     })();
     return () => { alive = false; };
-  }, [row.assembly_id, row.district, row.lok_sabha, row.zone]);
+  }, [row.assembly_id, row.district, row.zone]);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const num = (v) => { const s = String(v ?? "").trim(); return s === "" ? null : Number(s); };
@@ -3240,8 +3240,8 @@ function PollingEditor({ row, onClose, onSaved, fail }) {
         <div className="space-y-4">
           {/* Auto-derived from Master Data by the selected Assembly — read-only,
               never manually entered. */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {[["Assembly", row.assembly_name], ["District", geo.district], ["Lok Sabha", geo.lok_sabha], ["Zone", geo.zone]].map(([k, v]) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {[["Assembly", row.assembly_name], ["District", geo.district], ["Zone", geo.zone]].map(([k, v]) => (
               <div key={k} className="rounded-xl border border-gray-100 bg-gray-50/60 px-3 py-2">
                 <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">{k}</div>
                 <div className="text-sm font-semibold text-gray-800 truncate" title={v || ""}>{v || "—"}</div>
@@ -3346,7 +3346,7 @@ function AgeLine({ person }) {
 // never disagree (§14). Pagination only slices the current page — totals,
 // summary and exports always use the COMPLETE filtered dataset (§13).
 // ===========================================================================
-const emptyGeo = () => ({ zone_id: [], lok_sabha_id: [], district_id: [], assembly_id: [] });
+const emptyGeo = () => ({ zone_id: [], district_id: [], assembly_id: [] });
 
 // Vote value → Indian-grouped string, or "Not Available" when the DB has no value
 // (never a fake 0 — §7).
@@ -3446,7 +3446,6 @@ function VoteComparisonTab({ flash, fail, onEditMla }) {
   const [category, setCategory] = useState("");
   const [partyCounts, setPartyCounts] = useState([]);
   const [zones, setZones] = useState([]);
-  const [lokSabhas, setLokSabhas] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [assemblies, setAssemblies] = useState([]);
 
@@ -3462,7 +3461,7 @@ function VoteComparisonTab({ flash, fail, onEditMla }) {
   // Build the shared filter query string used by both the list and the exports.
   const geoParams = useCallback(() => {
     const p = new URLSearchParams();
-    for (const k of ["zone_id", "lok_sabha_id", "district_id", "assembly_id"]) {
+    for (const k of ["zone_id", "district_id", "assembly_id"]) {
       if (geo[k]?.length) p.set(k, geo[k].join(","));
     }
     if (party) p.set("party", party);
@@ -3470,20 +3469,14 @@ function VoteComparisonTab({ flash, fail, onEditMla }) {
     return p;
   }, [geo, party, category]);
 
-  // Zones bootstrap once; the lower levels cascade from the selected parents.
+  // Zones bootstrap once; the lower levels cascade from the selected parents (Zone → District → Assembly).
   useEffect(() => { fetchLocations("zone", []).then(setZones); }, []);
   useEffect(() => {
-    fetchLocations("lok_sabha", geo.zone_id).then((list) => {
-      setLokSabhas(list);
-      setGeo((g) => { const ok = new Set(list.map((x) => x.id)); const f = g.lok_sabha_id.filter((id) => ok.has(id)); return f.length === g.lok_sabha_id.length ? g : { ...g, lok_sabha_id: f }; });
-    });
-  }, [geo.zone_id]);
-  useEffect(() => {
-    fetchLocations("district", geo.lok_sabha_id).then((list) => {
+    fetchLocations("district", geo.zone_id).then((list) => {
       setDistricts(list);
       setGeo((g) => { const ok = new Set(list.map((x) => x.id)); const f = g.district_id.filter((id) => ok.has(id)); return f.length === g.district_id.length ? g : { ...g, district_id: f }; });
     });
-  }, [geo.lok_sabha_id]);
+  }, [geo.zone_id]);
   useEffect(() => {
     fetchLocations("assembly", geo.district_id).then((list) => {
       setAssemblies(list);
@@ -3562,7 +3555,7 @@ function VoteComparisonTab({ flash, fail, onEditMla }) {
   }
 
   const clearFilters = () => { setGeo(emptyGeo()); setParty(""); setCategory(""); };
-  const hasFilters = geo.zone_id.length || geo.lok_sabha_id.length || geo.district_id.length || geo.assembly_id.length || party || category;
+  const hasFilters = geo.zone_id.length || geo.district_id.length || geo.assembly_id.length || party || category;
   // Party options: every party saved as a Current MLA's OR a competitor's party in
   // the current area (with its assembly + MLA counts), plus the remaining Party
   // Master parties (0) so any party can be searched and picked.
@@ -3650,7 +3643,6 @@ function VoteComparisonTab({ flash, fail, onEditMla }) {
         {/* Filters (§9) — reuse the shared cascading multi-select. */}
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <FilterMultiSelect label="zones" items={zones.map((z) => ({ id: z.id, name: z.name }))} selected={geo.zone_id} onChange={(v) => setGeo((g) => ({ ...g, zone_id: v }))} />
-          <FilterMultiSelect label="Lok Sabhas" items={lokSabhas.map((l) => ({ id: l.id, name: l.name }))} selected={geo.lok_sabha_id} onChange={(v) => setGeo((g) => ({ ...g, lok_sabha_id: v }))} />
           <FilterMultiSelect label="districts" items={districts.map((d) => ({ id: d.id, name: d.name }))} selected={geo.district_id} onChange={(v) => setGeo((g) => ({ ...g, district_id: v }))} />
           <FilterMultiSelect label="assemblies" items={assemblies.map((a) => ({ id: a.id, name: a.name }))} selected={geo.assembly_id} onChange={(v) => setGeo((g) => ({ ...g, assembly_id: v }))} />
           <PartyFilter options={partyOptions} value={party} onChange={setParty} partyByName={partyByName} />

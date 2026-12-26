@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { normalizeRole, ROLES } from "@/lib/permissions";
 import { isTemporaryCaller } from "@/lib/callerType";
 
 // LEADER ASSESSMENT + POLLING STATION AREA — ZONE-WISE ACCESS FOR CALLERS.
 // Every (Permanent) Caller with an assigned Zone (users.scope_zone_id, read fresh on every request) gets the full Leader
-// Assessment page and the Polling Station Area, limited to the assemblies of THEIR Zone (assembly → district → Lok Sabha →
-// Zone in Master Data). Each record belongs to one assembly:
+// Assessment page and the Polling Station Area, limited to the assemblies of THEIR Zone (assembly → district → Zone in
+// Master Data; an older district is reached through its Lok Sabha). Each record belongs to one assembly:
 //   assembly (la_assemblies.id) · MLA (la_mla_profiles.assembly_id) · AAP candidate (la_aap_candidates.assembly_id) ·
 //   MLA election (la_mla_elections.assembly_id) · polling village (la_polling_villages.assembly_id) · polling data (assembly).
 // Lists / counts / exports are filtered to the Zone's assemblies; a single record of another Zone is refused (403) for
@@ -22,8 +23,7 @@ export async function laCallerZone(session) {
     `SELECT a.id FROM la_assemblies a
        JOIN locations ml ON ml.id = a.location_id AND ml.type = 'assembly'
        JOIN locations dl ON dl.id = ml.parent_id AND dl.type = 'district'
-       JOIN locations lsl ON lsl.id = dl.parent_id AND lsl.type = 'lok_sabha'
-      WHERE lsl.parent_id = ?`, [u.z]).catch(() => []);
+      WHERE ${districtZoneSql("dl.id")} = ?`, [u.z]).catch(() => []);
   return { zoneId: u.z, zoneName: u.name || null, laIds: new Set(rows.map((r) => Number(r.id))) };
 }
 

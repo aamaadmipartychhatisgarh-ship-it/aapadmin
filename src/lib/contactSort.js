@@ -4,7 +4,7 @@ import { zoneNameSql } from "@/lib/assignmentRules";
 // in the database over the COMPLETE filtered dataset (never a client-side sort of
 // one page), and the SAME order is reused by the Excel / PDF / Print exports.
 //
-// Every alias used here (c, w, dsg, cz, lz, cls, lls, ld, la) exists in BOTH the
+// Every alias used here (c, w, dsg, ld, la) exists in BOTH the
 // list query and the export query (contactExport.fetchContactExportRows), and the
 // designation subquery is alias-independent (keyed on c.id), so ONE expression
 // sorts screen and export identically. Only columns guaranteed to exist in every
@@ -23,7 +23,7 @@ const SORT_COLUMNS = {
     (SELECT dgl.sort_order FROM designations dgl WHERE dgl.id = c.designation_id),
     1000000)`,
   zone: zoneNameSql("c"),
-  lok_sabha: "COALESCE(cls.name, lls.name)",
+  // (No Lok Sabha key: Lok Sabha is no longer a political location — a stale ?sort=lok_sabha falls back to default.)
   district: "ld.name",
   assembly: "la.name",
   address: "c.address",
@@ -48,7 +48,7 @@ export const SORTABLE_KEYS = Object.keys(SORT_COLUMNS);
 
 // --- Default Contact List order: photo first, then designation priority -------
 // Priority 1: contacts WITH a photo come first.
-// Priority 2: within each group, designation level State → Lok Sabha → District
+// Priority 2: within each group, designation (party organisation) level State → Lok Sabha → District
 //             → Assembly → Block → Member (unknown last).
 // Priority 3: a stable, deterministic tiebreak (existing default) so equal-rank
 //             rows never shuffle between page loads.

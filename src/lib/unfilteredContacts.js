@@ -14,6 +14,7 @@ import { releaseOutOfZoneAssignment } from "@/lib/contactZone";
 import { logAudit } from "@/lib/audit";
 import { validateRows } from "@/lib/contactDesignationRows";
 import { syncContactWings } from "@/lib/contactWings";
+import { validateLocationChain } from "@/lib/politicalHierarchy";
 
 // Unfiltered Contacts — raw bulk-imported numbers kept in their OWN table,
 // logically separate from `contacts` (nothing here reads-for-write or writes the
@@ -407,15 +408,14 @@ export async function myUnfilteredCalls(userId, { view = "pending", onlyId = nul
   const rows = await query(
     `SELECT u.id, u.person_name, u.phone_number, u.phone_key, u.address, u.designation, u.call_status_id,
             COALESCE(ld.name, u.district_name) AS district, COALESCE(la.name, u.assembly_name) AS assembly,
-            u.photo_url, u.zone_id, u.lok_sabha_id, u.district_id, u.assembly_id, u.ward_id, u.contact_id,
-            lz.name AS zone_name, lls.name AS lok_sabha_name, lw.name AS ward_name,
+            u.photo_url, u.zone_id, u.district_id, u.assembly_id, u.ward_id, u.contact_id,
+            lz.name AS zone_name, lw.name AS ward_name,
             u.assigned_at, u.completed_at, u.call_status_name, u.call_notes, u.call_sentiment, u.wrong_number_reason, u.follow_up_date, u.follow_up_time,
             (SELECT COUNT(*) FROM unfiltered_call_logs l WHERE l.unfiltered_contact_id = u.id) AS attempts
        FROM unfiltered_contacts u
        LEFT JOIN locations ld ON ld.id = u.district_id
        LEFT JOIN locations la ON la.id = u.assembly_id
        LEFT JOIN locations lz ON lz.id = u.zone_id
-       LEFT JOIN locations lls ON lls.id = u.lok_sabha_id
        LEFT JOIN locations lw ON lw.id = u.ward_id
       WHERE u.assigned_to_user_id = ? AND ${cond}${phoneCond}
       ORDER BY ${view === "completed" ? "u.completed_at DESC" : view === "followups" ? "u.follow_up_date ASC, u.follow_up_time IS NULL ASC, u.follow_up_time ASC, u.id ASC" : "u.assigned_at ASC, u.id ASC"}
@@ -498,7 +498,7 @@ export async function ensureUnfilteredContactLinkSchema() {
   // details a caller can edit from My Workspace (same set as a regular call's edit form)
   await add("unfiltered_contacts", c, "photo_url", "VARCHAR(255) NULL");
   await add("unfiltered_contacts", c, "zone_id", "INT NULL");
-  await add("unfiltered_contacts", c, "lok_sabha_id", "INT NULL");
+  await add("unfiltered_contacts", c, "lok_sabha_id", "INT NULL"); // legacy column, kept (no longer written)
   await add("unfiltered_contacts", c, "ward_id", "INT NULL");
   c = await cols("unfiltered_call_logs");
   await add("unfiltered_call_logs", c, "sentiment", "VARCHAR(30) NULL");
@@ -561,7 +561,6 @@ export async function syncUnfilteredToContact(conn, row, { sentiment, userId }) 
     fill("assembly_id", row.assembly_id || null);
     fill("photo_url", row.photo_url || null);
     fill("zone_id", row.zone_id || null);
-    fill("lok_sabha_id", row.lok_sabha_id || null);
     fill("ward_id", row.ward_id || null);
     fill("designation_id", desig?.id || null);
     if (have.has("source_unfiltered_contact_id") && existing.source_unfiltered_contact_id == null) { sets.push("source_unfiltered_contact_id = ?"); vals.push(row.id); }
@@ -585,7 +584,7 @@ export async function syncUnfilteredToContact(conn, row, { sentiment, userId }) 
   const desired = {
     person_name: name, phone_number: phone, address: row.address ? String(row.address).trim() : null,
     district_id: row.district_id || null, assembly_id: row.assembly_id || null,
-    photo_url: row.photo_url || null, zone_id: row.zone_id || null, lok_sabha_id: row.lok_sabha_id || null, ward_id: row.ward_id || null,
+    photo_url: row.photo_url || null, zone_id: row.zone_id || null, ward_id: row.ward_id || null,
     designation_id: desig?.id || null,
     remarks: `${note}${extraNote}`,
     created_by_user_id: userId || null,
@@ -780,15 +779,16 @@ export async function unfilteredCallHistory({ id, callerId }) {
 
 
 // ---------------------------------------------------------------------------
-// Edit an Unfiltered Call's details from My Workspace (Photo, Address, Zone, Lok Sabha, District,
+// Edit an Unfiltered Call's details from My Workspace (Photo, Address, Zone, District,
 // Assembly, Block) - the same fields, and the same stale-form protection, as a regular call's edit.
 // Only the ASSIGNED caller may edit. The edit form is a snapshot, so only deliberately changed
 // fields are written (address_prev / photo_url_prev / geo_prev baselines); blanks never clear a
 // value, and only managers (canClear) may remove an address. When the record is already linked to
 // a Contact List record the same changes are applied to THAT contact (never a new one).
 // ---------------------------------------------------------------------------
-const GEO_KEYS = ["zone_id", "lok_sabha_id", "district_id", "assembly_id"];
-const GEO_TYPE = { zone_id: "zone", lok_sabha_id: "lok_sabha", district_id: "district", assembly_id: "assembly" };
+// Lok Sabha is no longer a political location: a lok_sabha_id in the request is ignored and the stored value is left alone.
+const GEO_KEYS = ["zone_id", "district_id", "assembly_id"];
+const GEO_TYPE = { zone_id: "zone", district_id: "district", assembly_id: "assembly" };
 const idOrNull = (v) => (v == null || String(v).trim() === "" ? null : Number(v));
 
 export async function updateUnfilteredContact({ session, id, callerId, data, canClear = false }) {
@@ -872,9 +872,10 @@ export async function updateUnfilteredContact({ session, id, callerId, data, can
     }
     const finalDistrict = next.district_id ?? row.district_id;
     const finalAssembly = next.assembly_id ?? row.assembly_id;
-    if ((next.assembly_id || next.district_id) && finalAssembly && finalDistrict) {
-      const [[a]] = await conn.query("SELECT parent_id FROM locations WHERE id = ?", [finalAssembly]);
-      if (!a || Number(a.parent_id) !== Number(finalDistrict)) { await conn.rollback(); return { status: 400, message: "The Assembly does not belong to the selected District. Please choose an Assembly of that District." }; }
+    // Zone → District → Assembly must be a valid chain whenever any of them was changed (an untouched older combination stays).
+    if (Object.keys(next).length) {
+      const err = await validateLocationChain({ zone_id: next.zone_id ?? row.zone_id, district_id: finalDistrict, assembly_id: finalAssembly });
+      if (err) { await conn.rollback(); return { status: 400, message: err }; }
     }
     Object.assign(sets, next);
     if ("district_id" in next) { const [[d]] = await conn.query("SELECT name FROM locations WHERE id = ?", [next.district_id]); sets.district_name = d?.name || null; }
@@ -908,7 +909,7 @@ export async function updateUnfilteredContact({ session, id, callerId, data, can
       const cset = {};
       if ("person_name" in sets) cset.person_name = sets.person_name;
       if ("phone_number" in sets) cset.phone_number = sets.phone_number;
-      for (const k of ["address", "photo_url", "zone_id", "lok_sabha_id", "district_id", "assembly_id", "ward_id"]) if (k in sets) cset[k] = sets[k];
+      for (const k of ["address", "photo_url", "zone_id", "district_id", "assembly_id", "ward_id"]) if (k in sets) cset[k] = sets[k];
       const ck = Object.keys(cset);
       if (ck.length) {
         await conn.query(`UPDATE contacts SET ${ck.map((c) => `\`${c}\` = ?`).join(", ")} WHERE id = ?`, [...ck.map((c) => cset[c]), linkedId]);
