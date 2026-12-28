@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Loader2, Copy, RefreshCw, X, ClipboardList, ArrowUpDown, ArrowUp, ArrowDown, Plus, Trash2, BadgeCheck, Clock } from "lucide-react";
+import { Loader2, Copy, RefreshCw, FileSpreadsheet, X, ClipboardList, ArrowUpDown, ArrowUp, ArrowDown, Plus, Trash2, BadgeCheck, Clock } from "lucide-react";
 import { ANN_COLUMNS, writePendingClip } from "@/lib/announcementClip";
 
 // ANNOUNCEMENT PENDING — RfA "Correct" people and their announcement state, Zone-wise.
@@ -164,6 +164,27 @@ export default function AnnouncementPending() {
     setMsg(`${ok ? "Copied" : "Ready to paste"}: ${data.length} row${data.length === 1 ? "" : "s"} × ${labels.length} column${labels.length === 1 ? "" : "s"}. In Announcement Letters, click “Paste” (or click a table cell and press Ctrl+V) — it is converted to Hindi.`);
   }
 
+  // Excel export: the selected rows (else every row of this view), in the order shown on screen, with the chosen columns.
+  const [exporting, setExporting] = useState(false);
+  async function exportXlsx() {
+    setMsg(""); setErr(""); setExporting(true);
+    try {
+      const shown = zones.flatMap((z) => z.rows);
+      const ids = (sel.length ? shown.filter((r) => sel.includes(r.rfa_id)) : shown).map((r) => r.rfa_id);
+      if (!ids.length) throw new Error("Nothing to export.");
+      const qs = new URLSearchParams({ view, format: "xlsx", ids: ids.join(","), cols: (cols.length ? cols : ANN_COLUMNS.map((c) => c.key)).join(",") });
+      const r = await fetch(`/api/announcement-pending?${qs}`, { cache: "no-store" });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.message || "Export failed."); }
+      const blob = await r.blob();
+      const m = (r.headers.get("content-disposition") || "").match(/filename="?([^"]+)"?/i);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = m ? m[1] : "Announcement_Pending.xlsx";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      setMsg(`Excel exported: ${ids.length} row${ids.length === 1 ? "" : "s"}${sel.length ? " (selected)" : ""}.`);
+    } catch (e) { setErr(e.message); } finally { setExporting(false); }
+  }
+
   async function act(action, ids) {
     setMsg(""); setErr(""); setBusy(action);
     try {
@@ -221,6 +242,10 @@ export default function AnnouncementPending() {
           <span className="w-px h-6 bg-gray-200 mx-1" />
           <button type="button" onClick={copy} disabled={!sel.length || !cols.length} data-testid="ann-copy"
             className="h-9 px-4 rounded-lg bg-[#164FA3] text-white text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"><Copy size={15} /> Copy {sel.length} row{sel.length === 1 ? "" : "s"} × {cols.length} col{cols.length === 1 ? "" : "s"}</button>
+          <button type="button" onClick={exportXlsx} disabled={exporting || !rows.length} data-testid="ann-export-xlsx"
+            title={sel.length ? "Export the selected rows to Excel" : "Export every row of this list to Excel"}
+            className="h-9 px-4 rounded-lg border border-emerald-600 text-emerald-700 bg-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-50 disabled:opacity-50">
+            {exporting ? <Loader2 size={15} className="animate-spin" /> : <FileSpreadsheet size={15} />} Export Excel{sel.length ? ` (${sel.length})` : ` (${rows.length})`}</button>
           <button type="button" onClick={() => act("announced", chosen.filter((r) => r.state !== "announced").map((r) => r.rfa_id))} disabled={!nPending || !!busy} data-testid="ann-mark-announced"
             title="Mark the selected rows as Announced"
             className="h-9 px-3 rounded-lg bg-emerald-600 text-white text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-40">
