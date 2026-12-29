@@ -504,6 +504,19 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
     setDwPrev(rows); setDwRows(rows.length ? rows : [{ designation_id: "", wing: "" }]);
   }, [active, dwRows, wingMaster, designations]);
 
+  // When a contact opens, bring its call card into view if it is off screen (narrow windows stack it below the lists).
+  const activeCardRef = useRef(null);
+  useEffect(() => {
+    if (!active?.id) return;
+    const t = setTimeout(() => {
+      const el = activeCardRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.top < 0 || r.top > window.innerHeight - 120) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [active?.id]);
+
   function startActive(contact, startedAtMs = Date.now()) {
     setActive({ ...contact, started_at: startedAtMs });
     setForm({ ...initialForm(), person_name: contact.person_name, phone_number: contact.phone_number });
@@ -751,7 +764,10 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
       if (isMember) {
         const goWrong = statusNameNow === "Wrong Number" || (isPicked && (memberSentiment === "wrong_number" || memberSentiment === "member_opponent"));
         const goNI = isPicked && memberSentiment === "not_interested";
-        if ((goWrong || goNI) && pageAccess.has("wrong_numbers") && !previewingCaller) {
+        // Inside an assigned / follow-up run (or a selected section) the caller is never taken to another page: the call is
+        // saved and the next contact of the same list opens here.
+        const inRun = !!fuRunRef.current || queueTab !== "all";
+        if ((goWrong || goNI) && pageAccess.has("wrong_numbers") && !previewingCaller && !inRun) {
           setActive(null); setForm(initialForm()); setElapsed(0);
           router.push(goWrong ? "/dashboard/admin/wrong-numbers?tab=wrong" : "/dashboard/admin/wrong-numbers?tab=not_interested");
           return;
@@ -782,6 +798,13 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
           const at = run.ids.indexOf(savedId);
           const after = at >= 0 ? run.ids.slice(at + 1) : [];
           candidates = [...after.filter((id) => waiting.includes(id)), ...waiting.filter((id) => !after.includes(id))];
+        } else if (run.src === "done") {
+          // ASSIGNED TO YOU · ALREADY DONE: Save & Next stays in that same list - the next Done contact after the saved one (in
+          // the order shown), then any earlier one not yet called in this run. Never a fresh / follow-up / pool contact.
+          const stillDone = new Set((q?.done || []).map((c) => Number(c.id)));
+          const at = run.ids.indexOf(savedId);
+          const order = at >= 0 ? [...run.ids.slice(at + 1), ...run.ids.slice(0, at)] : run.ids;
+          candidates = [...order.filter((id) => stillDone.has(id)), ...[...stillDone].filter((id) => !order.includes(id))];
         } else {
           // The Follow-up Calls list as it was shown: the ones after the saved call first, then any earlier one still pending.
           const pending = new Set((q?.scheduled || []).map((c) => Number(c.id)));
@@ -791,13 +814,13 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
         }
         candidates = candidates.filter((id) => !run.done.has(id));
         for (const id of candidates) {
-          if (await claim(id)) { setMessage(`Saved (${savedDuration}s).${followMsg} ${run.src === "fresh" ? "Next assigned contact opened." : "Next follow-up call opened."}`); return; }
+          if (await claim(id)) { setMessage(`Saved (${savedDuration}s).${followMsg} ${run.src === "fresh" ? "Next assigned contact opened." : run.src === "done" ? "Next assigned (already Done) contact opened." : "Next follow-up call opened."}`); return; }
           if (claimBrokeRef.current) break;
           run.done.add(id);   // not claimable right now (held by someone else / no longer pending) - try the next one
         }
         fuRunRef.current = null;
         setError("");
-        setMessage(`Saved (${savedDuration}s).${followMsg} ${run.src === "fresh" ? "All your assigned contacts are done. Use Start Next Call for new contacts." : "No more pending follow-up calls — all follow-ups are done. Use Start Next Call for new contacts."}`);
+        setMessage(`Saved (${savedDuration}s).${followMsg} ${run.src === "fresh" ? "All your assigned contacts are done. Use Start Next Call for new contacts." : run.src === "done" ? "That was the last contact of “Assigned to you · already Done” — every one has been called again." : "No more pending follow-up calls — all follow-ups are done. Use Start Next Call for new contacts."}`);
         return;
       }
       const claimed = await claim();
@@ -1265,7 +1288,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                     <div className="text-sm font-semibold text-gray-900 truncate">{c.person_name || "—"}</div>
                     <div className="text-[11px] text-gray-500 truncate">{c.phone_number}{[c.zone_name, c.district_name].filter(Boolean).map((v) => ` · ${v}`).join("")}{c.last_status ? ` · ${c.last_status}` : ""}</div>
                   </div>
-                  <button type="button" onClick={() => claim(c.id)} disabled={!!active || claiming} data-testid="ws-done-open"
+                  <button type="button" onClick={() => { startFollowUpRun("done", (queue.done || []).map((x) => x.id)); claim(c.id); }} disabled={!!active || claiming} data-testid="ws-done-open"
                     className="shrink-0 text-xs font-semibold text-[#164FA3] border border-blue-200 rounded-lg px-2.5 py-1 hover:bg-blue-50 disabled:opacity-40">Open</button>
                 </li>
               ))}
@@ -1277,7 +1300,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
       </div>
 
       {/* RIGHT: active call */}
-      <div className="lg:col-span-2 space-y-4">
+      <div className="lg:col-span-2 space-y-4 scroll-mt-4" ref={activeCardRef} data-testid="ws-active-col">
         {message && <div data-testid="ws-message" className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl p-3 flex items-center gap-2"><CheckCircle2 size={18} />{message}</div>}
         {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3">{error}</div>}
 
