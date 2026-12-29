@@ -4,7 +4,10 @@
 // nothing is deleted or unassigned.
 //   • "Block General Secretary" (by name)
 //   • every Lok Sabha-level designation (designations.level = 'lok_sabha', or a name starting "Lok Sabha …")
-const RETIRED = [/^block general secretary(\s*,\s*.*wing)?$/i, /^lok\s*sabha\b/i];
+//   • "Chunav Prabhari" and "Chunav Sah Prabhari" (any level / Wing; also written "Sah-Prabhari", "Sahprabhari", or in
+//     Hindi चुनाव प्रभारी / चुनाव सह प्रभारी)
+const RETIRED = [/^block general secretary(\s*,\s*.*wing)?$/i, /^lok\s*sabha\b/i,
+  /^(chunav|चुनाव)\s*((sah|सह)[\s-]*)?(prabhari|प्रभारी)(\s*,\s*.*wing)?$/i];
 export const RETIRED_LEVELS = ["lok_sabha"];
 
 export function isRetiredDesignationName(name) {
@@ -23,7 +26,8 @@ export function activeDesignationSql(a = "d") {
   const p = a ? `${a}.` : "";
   return `(COALESCE(${p}level,'') NOT IN (${RETIRED_LEVELS.map((l) => `'${l}'`).join(",")})
     AND TRIM(${p}name) NOT REGEXP '^[Ll][Oo][Kk][[:space:]]*[Ss][Aa][Bb][Hh][Aa]([^[:alnum:]]|$)'
-    AND TRIM(${p}name) NOT REGEXP '^[Bb]lock [Gg]eneral [Ss]ecretary([[:space:]]*,.*[Ww]ing)?$')`;
+    AND TRIM(${p}name) NOT REGEXP '^[Bb]lock [Gg]eneral [Ss]ecretary([[:space:]]*,.*[Ww]ing)?$'
+    AND TRIM(${p}name) NOT REGEXP '^([Cc][Hh][Uu][Nn][Aa][Vv]|चुनाव)[[:space:]]*(([Ss][Aa][Hh]|सह)[[:space:]-]*)?([Pp][Rr][Aa][Bb][Hh][Aa][Rr][Ii]|प्रभारी)([[:space:]]*,.*[Ww][Ii][Nn][Gg])?$')`;
 }
 
 // REVIEW LIST (SELECT only — nothing is changed, unassigned or deleted): every contact that still holds a retired designation,
