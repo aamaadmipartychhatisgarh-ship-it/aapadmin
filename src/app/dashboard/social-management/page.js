@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo, useDeferredValue } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { usePageGuard } from "@/components/usePageGuard";
@@ -638,6 +638,7 @@ function postDests(p) {
   return [];
 }
 
+const LOG_PAGE_SIZE = 50;
 function LogTab({ data, onEdit, onReload }) {
   const posts = data.recentPosts || [];
   const [date, setDate] = useState("");     // "" = all dates
@@ -666,20 +667,35 @@ function LogTab({ data, onEdit, onReload }) {
     return p.handle || "—";
   };
 
-  const needle = q.trim().toLowerCase();
+  // The search text is applied DEFERRED, so typing stays responsive however long the log is.
+  const deferredQ = useDeferredValue(q);
+  const needle = deferredQ.trim().toLowerCase();
+  // Each post's destinations, date key and search text are worked out ONCE per load (not on every keystroke / render).
+  const indexed = useMemo(() => posts.map((p) => {
+    const dests = postDests(p);
+    return { p, dests, day: postDateKey(p), hay: `${p.caption || ""} ${dests.map((d) => d.page_name || "").join(" ")}`.toLowerCase() };
+  }), [posts]);
   // Filtering runs over the real records + their destinations (a post matches a
   // platform/page filter if ANY of its destinations does).
-  const shown = posts.filter((p) => {
-    const dests = postDests(p);
-    if (date && postDateKey(p) !== date) return false;
+  const shown = useMemo(() => indexed.filter(({ dests, day, hay }) => {
+    if (date && day !== date) return false;
     if (platform && !dests.some((d) => d.platform === platform)) return false;
     if (pageId && !dests.some((d) => String(d.page_id) === String(pageId))) return false;
-    if (needle) {
-      const hay = `${p.caption || ""} ${dests.map((d) => d.page_name || "").join(" ")}`.toLowerCase();
-      if (!hay.includes(needle)) return false;
-    }
+    if (needle && !hay.includes(needle)) return false;
     return true;
-  });
+  }).map((x) => x.p), [indexed, date, platform, pageId, needle]);
+  // The table shows LOG_PAGE_SIZE posts at a time (Print / PDF still cover every filtered post). Drawing the whole log
+  // at once — 1,500 rows and hundreds of full-size screenshots — froze the browser ("This page isn't responding").
+  // Any filter change goes back to page 1 (the page number is remembered per filter combination).
+  const filterKey = `${date}|${platform}|${pageId}|${needle}`;
+  const [pageState, setPageState] = useState({ key: filterKey, no: 1 });
+  if (pageState.key !== filterKey) setPageState({ key: filterKey, no: 1 });   // filters changed → page 1 (adjust-on-change)
+  const pageNo = pageState.key === filterKey ? pageState.no : 1;
+  const setPageNo = (no) => setPageState({ key: filterKey, no });
+  const pageCount = Math.max(1, Math.ceil(shown.length / LOG_PAGE_SIZE));
+  const curPage = Math.min(pageNo, pageCount);
+  const [printAll, setPrintAll] = useState(false);   // Print shows every filtered post, only while printing
+  const pageRows = printAll ? shown : shown.slice((curPage - 1) * LOG_PAGE_SIZE, curPage * LOG_PAGE_SIZE);
   // Pages to offer in the page filter (only ones that appear as destinations).
   const filterPages = (data.pages || []).filter((pg) => !platform || pg.platform === platform);
 
@@ -705,7 +721,9 @@ function LogTab({ data, onEdit, onReload }) {
           <button onClick={() => { setDate(""); setPlatform(""); setPageId(""); setQ(""); }} className="text-xs text-gray-500 hover:text-red-600 inline-flex items-center gap-1"><X size={13} /> Clear</button>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <CommonPrintButton title="Social Media Post Log" />
+          <CommonPrintButton title="Social Media Post Log"
+            beforePrint={() => new Promise((r) => { setPrintAll(true); setTimeout(r, 300); })}
+            afterPrint={() => setPrintAll(false)} />
           <CommonPDFExportButton
             filename="social-media-post-log.pdf"
             getPayload={() => ({
@@ -763,7 +781,7 @@ function LogTab({ data, onEdit, onReload }) {
           <tbody>
             {shown.length === 0 ? (
               <tr><td colSpan={8} className="px-4 py-10 text-center text-gray-400 text-sm">{posts.length === 0 ? "No posts yet — use “Log a Post”." : "No posts match the selected filters."}</td></tr>
-            ) : shown.map((p) => {
+            ) : pageRows.map((p) => {
               const scheduled = p.publish_status === "scheduled";
               const dests = postDests(p);
               return (
@@ -797,7 +815,7 @@ function LogTab({ data, onEdit, onReload }) {
                   </td>
                   <td className="px-4 py-3">
                     {p.media_url ? (
-                      <a href={p.media_url} target="_blank" rel="noreferrer" title="Open screenshot"><img src={p.media_url} alt="" className="w-10 h-10 rounded object-cover border border-gray-200" /></a>
+                      <a href={p.media_url} target="_blank" rel="noreferrer" title="Open screenshot"><img src={p.media_url} alt="" width={40} height={40} loading="lazy" decoding="async" className="w-10 h-10 rounded object-cover border border-gray-200" /></a>
                     ) : <span className="text-gray-300 text-xs">—</span>}
                   </td>
                   {/* Format — always the plain text label ("Photo" / "Video" /
@@ -818,6 +836,18 @@ function LogTab({ data, onEdit, onReload }) {
           </tbody>
         </table>
         </div>
+        {shown.length > LOG_PAGE_SIZE && !printAll && (
+          <div className="no-print flex items-center justify-between gap-3 flex-wrap border-t border-gray-100 px-4 py-2.5 text-xs text-gray-600" data-testid="log-pager">
+            <span data-testid="log-range">Showing {((curPage - 1) * LOG_PAGE_SIZE + 1).toLocaleString("en-IN")}–{Math.min(curPage * LOG_PAGE_SIZE, shown.length).toLocaleString("en-IN")} of {shown.length.toLocaleString("en-IN")} posts</span>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={() => setPageNo(1)} disabled={curPage === 1} className="px-2 py-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40">« First</button>
+              <button type="button" onClick={() => setPageNo(curPage - 1)} disabled={curPage === 1} data-testid="log-prev" className="px-2.5 py-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40">‹ Prev</button>
+              <span className="px-2 font-semibold text-gray-800" data-testid="log-page">Page {curPage} of {pageCount}</span>
+              <button type="button" onClick={() => setPageNo(curPage + 1)} disabled={curPage === pageCount} data-testid="log-next" className="px-2.5 py-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40">Next ›</button>
+              <button type="button" onClick={() => setPageNo(pageCount)} disabled={curPage === pageCount} className="px-2 py-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40">Last »</button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
