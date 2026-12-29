@@ -3,6 +3,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Loader2, ClipboardCheck, AlertCircle, FileSpreadsheet, FileText, MoreVertical, History, X } from "lucide-react";
+import { useSession } from "next-auth/react";
+import PersonDetailModal from "@/components/PersonDetailModal";
+import { normalizeRole, ROLES } from "@/lib/permissions";
 import { qualificationLabel } from "@/lib/qualificationOptions";
 import { vehicleLabel } from "@/lib/vehicleOptions";
 
@@ -17,8 +20,8 @@ const WF_ACTIONS = {
   announced: [["convert_contact", "Convert to Contact", "rfa-act-convert"], ["pending", "Pending", "rfa-act-pending"]],
   pending: [["convert_announcement", "Convert to Announcement", "rfa-act-announcement"]],
 };
-const WF_STATE_LABEL = { review: "RfA Review List", announced: "Announced", pending: "Pending", deleted: "Deleted (Announcement Pending)" };
-const HIST_ACTION = { announced: "Announced", convert_contact: "Converted to Contact", pending: "Moved to Pending", convert_announcement: "Converted to Announcement",
+const WF_STATE_LABEL = { incorrect: "Incorrect", correct: "Correct", review: "RfA Review List", announced: "Announced", pending: "Pending", deleted: "Deleted (Announcement Pending)" };
+const HIST_ACTION = { recorrect: "Re-Corrected (Incorrect → Correct)", announced: "Announced", convert_contact: "Converted to Contact", pending: "Moved to Pending", convert_announcement: "Converted to Announcement",
   ann_page_announced: "Announced (Announcement Pending page)", ann_page_pending: "Pending (Announcement Pending page)", ann_page_delete: "Deleted (Announcement Pending page)", letter_final: "Announced by a Final letter" };
 const EMPTY_FILTERS = { start_date: "", end_date: "", state_id: "", zone_id: "", district_id: "", assembly_id: "", block_id: "", designation_id: "", q: "" };
 const jsonOr = (r, empty) => (r.ok ? r.json() : empty);
@@ -40,6 +43,27 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  // Contact Edit Form: clicking a contact's name opens the same View + Edit card as the Contact List (server-scoped edits:
+  // Super Admin anything, Supervisor-2 their territory, a Zone Caller their Zone).
+  const { data: session } = useSession();
+  const role = normalizeRole(session?.user?.role);
+  const isSupervisor = role === ROLES.SUPERVISOR;
+  const [viewing, setViewing] = useState(null);
+  const [designations, setDesignations] = useState([]);
+  async function openContact(row) {
+    if (!row.contact_id || !row.person_name) return;
+    setErr("");
+    try {
+      const [r, d] = await Promise.all([
+        fetch(`/api/contacts/${row.contact_id}`, { cache: "no-store" }),
+        designations.length ? null : fetch("/api/designations").then((x) => (x.ok ? x.json() : { designations: [] })).catch(() => ({ designations: [] })),
+      ]);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.contact) { setErr(j.message || "This contact could not be opened."); return; }
+      if (d) setDesignations(d.designations || []);
+      setViewing(j.contact);
+    } catch { setErr("This contact could not be opened."); }
+  }
   const [qInput, setQInput] = useState("");
   const setF = (patch) => setFilters((f) => ({ ...f, ...patch }));
   // Search is applied after a short pause in typing.
@@ -177,6 +201,20 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
     } catch { setErr("Could not remove the record from the RfA list."); }
     finally { setBusyId(null); }
   }
+  // Re-Correct: an Incorrect record becomes Correct (same record). Its earlier reason stays in History.
+  async function reCorrect(row) {
+    if (!window.confirm(`Re-Correct ${row.person_name || "this record"}?\n\nIts status changes from Incorrect to Correct (it then appears under Correct and in Announcement Pending). The earlier reason is kept in History.`)) return;
+    setMenuFor(null); setBusyId(row.id); setErr(""); setMsg(""); setUndo(null);
+    try {
+      const r = await fetch(`/api/rfa/${row.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "recorrect" }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) setErr(d.message || "Could not Re-Correct the record.");
+      else setMsg(`${row.person_name || `RfA #${row.id}`}: ${d.message || "Re-Corrected."}`);
+      await load();
+      if (histFor === row.id) loadHistory(row.id);
+    } catch { setErr("Could not Re-Correct the record."); }
+    finally { setBusyId(null); }
+  }
   async function act(row, action) {
     setMenuFor(null); setBusyId(row.id); setErr(""); setMsg(""); setUndo(null);
     try {
@@ -297,7 +335,10 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
                 <Fragment key={r.id}>
                   <tr data-testid="rfa-row" data-wf-state={wf || ""}>
                     <td className="px-4 py-2.5 align-top">
-                      <div className="font-medium text-gray-900" data-testid="rfa-name">{r.person_name || `Contact #${r.contact_id} (no longer exists)`}</div>
+                      {r.person_name
+                        ? <button type="button" onClick={() => openContact(r)} data-testid="rfa-name" title="Open the Contact Edit Form"
+                            className="font-medium text-[#164FA3] hover:underline text-left">{r.person_name}</button>
+                        : <div className="font-medium text-gray-900" data-testid="rfa-name">{`Contact #${r.contact_id} (no longer exists)`}</div>}
                       {r.designation_name && <div className="text-xs text-gray-500">{r.designation_name}</div>}
                       {r.already_entered && <span data-testid="rfa-already-entered" title="This person is already in the Contact List with the same Name, Phone, Zone, District, Assembly and Designation"
                         className="inline-block mt-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md border bg-sky-50 text-sky-700 border-sky-200">Already Entered</span>}
@@ -341,8 +382,13 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
                                   {l}{a === "convert_contact" && r.converted ? " (already converted)" : ""}</button>
                               ))}
                               {!items.length && <div className="px-3 py-1.5 text-xs text-gray-500" data-testid="rfa-act-none">
-                                {r.status !== "Correct" || !wf ? "Only a Correct, active RfA record can be announced." : wf === "deleted" ? "Deleted on Announcement Pending — no action." : r.already_entered ? "Already Entered — remove it instead." : "No action available."}</div>}
+                                {r.status === "Incorrect" ? "Incorrect — use Re-Correct to make it Correct." : r.status !== "Correct" || !wf ? "Only a Correct, active RfA record can be announced." : wf === "deleted" ? "Deleted on Announcement Pending — no action." : r.already_entered ? "Already Entered — remove it instead." : "No action available."}</div>}
                               <div className="border-t border-gray-100 my-1" />
+                              {r.status === "Incorrect" && (
+                                <button role="menuitem" onClick={() => reCorrect(r)} data-testid="rfa-act-recorrect"
+                                  title="Change this Incorrect record to Correct"
+                                  className="block w-full px-3 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Re-Correct</button>
+                              )}
                               <button role="menuitem" onClick={() => listRemove(r)} data-testid="rfa-act-list-remove"
                                 title="Remove from the RfA list only — nothing is deleted and no other list changes"
                                 className="block w-full px-3 py-1.5 text-left text-xs font-semibold text-red-600 hover:bg-red-50">Remove from RfA list</button>
@@ -384,6 +430,14 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
           </tbody>
         </table>
       </div>
+      {viewing && (
+        <PersonDetailModal type="contact" data={viewing} onClose={() => setViewing(null)}
+          canEdit canEditGeo canEditPhoto canRemovePhoto={!zoneMode} canAssign={!zoneMode} canEditStatus={role === ROLES.SUPER_ADMIN}
+          contactUrl={(id) => (isSupervisor ? `/api/supervisor/contacts/${id}` : `/api/contacts/${id}`)}
+          photoUrl={(id) => (isSupervisor ? `/api/supervisor/contacts/${id}/photo` : `/api/contacts/${id}/photo`)}
+          designations={designations}
+          onSaved={(u) => { setViewing((v) => (v ? { ...v, ...u } : v)); load(); }} />
+      )}
       {incFor && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setIncFor(null)}>
           <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5" onClick={(e) => e.stopPropagation()} data-testid="rfa-incorrect-dialog">

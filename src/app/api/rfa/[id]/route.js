@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
 import { ensureRfaSchema, rfaAccess, rfaReviewVisible as reviewVisible, alreadyEnteredMap } from "@/lib/rfa";
+import { recordRfaHistory } from "@/lib/announcementPending";
 
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
@@ -26,6 +27,39 @@ export async function PATCH(req, { params }) {
     // A Zone Caller may review only the contacts of their own Zone (checked here, not just hidden in the UI).
     if (!(await reviewVisible(rid, access))) return NextResponse.json({ message: "This review is not in your Zone." }, { status: 404, headers: NO_STORE });
     const body = await req.json().catch(() => ({}));
+    // RE-CORRECT { action: "recorrect" } — an INCORRECT review is changed to CORRECT (the same record; no new submission).
+    // It takes the contact's active slot again, so it fails cleanly (409) if the contact already has another Pending /
+    // Correct review. The earlier Incorrect reason is kept in the History and the audit log.
+    if (body?.action === "recorrect") {
+      if (!Number.isInteger(rid) || rid <= 0) return NextResponse.json({ message: "Invalid request." }, { status: 400, headers: NO_STORE });
+      const [cur] = await query("SELECT id, contact_id, status, review_remark, removed_at FROM contact_rfa_reviews WHERE id = ?", [rid]);
+      if (!cur || cur.removed_at) return NextResponse.json({ message: "Review not found." }, { status: 404, headers: NO_STORE });
+      if (cur.status !== "Incorrect") return NextResponse.json({ message: `Only an Incorrect record can be Re-Corrected (this one is ${cur.status}).` }, { status: 409, headers: NO_STORE });
+      const who = String(session.user.name || session.user.username || "").slice(0, 150) || null;
+      const note = String(body?.remark ?? "").trim().slice(0, 1000) || null;
+      let res;
+      try {
+        res = await query(
+          `UPDATE contact_rfa_reviews
+              SET status = 'Correct', active_contact_id = contact_id,
+                  reviewed_by_user_id = ?, reviewed_by_name = ?, reviewed_at = NOW(), review_remark = ?
+            WHERE id = ? AND status = 'Incorrect' AND removed_at IS NULL`,
+          [session.user.id, who, note, rid]
+        );
+      } catch (e) {
+        if (e?.code === "ER_DUP_ENTRY") {
+          const [other] = await query("SELECT id, status FROM contact_rfa_reviews WHERE active_contact_id = ?", [cur.contact_id]);
+          return NextResponse.json({ message: `This contact already has another active RfA record (${other?.status || "active"}${other?.id ? `, #${other.id}` : ""}), so this one cannot be made Correct.` }, { status: 409, headers: NO_STORE });
+        }
+        throw e;
+      }
+      if (!res.affectedRows) return NextResponse.json({ message: "This record is no longer Incorrect." }, { status: 409, headers: NO_STORE });
+      await recordRfaHistory({ rfaReviewId: rid, contactId: cur.contact_id, action: "recorrect", fromState: "incorrect", toState: "correct",
+        userId: session.user.id, userName: who, note: cur.review_remark ? `Earlier Incorrect reason: ${cur.review_remark}` : null });
+      logAudit(session, { action: "rfa_recorrect", entityType: "contact", entityId: String(cur.contact_id), details: { review_id: rid, previous_reason: cur.review_remark || null, remark: note } });
+      const [row] = await query("SELECT * FROM contact_rfa_reviews WHERE id = ?", [rid]);
+      return NextResponse.json({ review: row, message: "Re-Corrected: the record is now Correct." }, { headers: NO_STORE });
+    }
     const status = body?.status;
     if (!Number.isInteger(rid) || rid <= 0 || !["Correct", "Incorrect"].includes(status)) return NextResponse.json({ message: "Invalid request." }, { status: 400, headers: NO_STORE });
     const remark = String(body?.remark ?? "").trim().slice(0, 1000) || null;
