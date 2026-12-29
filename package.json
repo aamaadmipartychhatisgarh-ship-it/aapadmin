@@ -1,6 +1,6 @@
 {
   "name": "tempapp",
-  "version": "0.1.726",
+  "version": "0.1.727",
   "private": true,
   "scripts": {
     "dev": "next dev",

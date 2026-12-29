@@ -114,7 +114,7 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
   const [reasonErr, setReasonErr] = useState("");
 
   async function decide(row, status, remark = "") {
-    setBusyId(row.id); setErr(""); setMsg("");
+    setBusyId(row.id); setErr(""); setMsg(""); setUndo(null);
     try {
       const r = await fetch(`/api/rfa/${row.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, remark }) });
       const d = await r.json().catch(() => ({}));
@@ -131,7 +131,7 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
   // "Already Entered" → Remove: takes the entry off the RfA list only. The Contact List record is never touched.
   async function removeEntry(row) {
     if (!window.confirm(`Remove ${row.person_name || "this entry"} from the RfA list? It is already in the Contact List; the contact itself is not changed.`)) return;
-    setBusyId(row.id); setErr(""); setMsg("");
+    setBusyId(row.id); setErr(""); setMsg(""); setUndo(null);
     try {
       const r = await fetch(`/api/rfa/${row.id}`, { method: "DELETE" });
       const d = await r.json().catch(() => ({}));
@@ -161,8 +161,24 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
     if (histFor === id) { setHistFor(null); return; }
     setHistFor(id); loadHistory(id);
   }
+  // Action → Remove: hides the record from the RfA list only (nothing is deleted; the contact, Announcement Pending /
+  // Register and every other list are unchanged). Undo puts it straight back.
+  const [undo, setUndo] = useState(null);
+  async function listRemove(row, restore = false) {
+    if (!restore && !window.confirm(`Remove ${row.person_name || "this record"} from the RfA list?\n\nOnly this list changes. The contact, its RfA and announcement status, Announcement Pending and every other list are not changed or deleted.`)) return;
+    setMenuFor(null); setBusyId(row.id); setErr(""); setMsg(""); setUndo(null);
+    try {
+      const r = await fetch(`/api/rfa/${row.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: restore ? "restore_to_list" : "remove_from_list" }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) setErr(d.message || "Could not remove the record from the RfA list.");
+      else { setMsg(d.message || (restore ? "Back on the RfA list." : "Removed from the RfA list.")); if (!restore) setUndo(row); }
+      if (histFor === row.id) setHistFor(null);
+      await load();
+    } catch { setErr("Could not remove the record from the RfA list."); }
+    finally { setBusyId(null); }
+  }
   async function act(row, action) {
-    setMenuFor(null); setBusyId(row.id); setErr(""); setMsg("");
+    setMenuFor(null); setBusyId(row.id); setErr(""); setMsg(""); setUndo(null);
     try {
       const r = await fetch(`/api/rfa/${row.id}/workflow`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
       const d = await r.json().catch(() => ({}));
@@ -253,7 +269,8 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
         </div>
       )}
       {err && <div className="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="rfa-err">{err}</div>}
-      {msg && <div className="px-4 py-2 text-sm text-green-800 bg-green-50" data-testid="rfa-msg">{msg}</div>}
+      {msg && <div className="px-4 py-2 text-sm text-green-800 bg-green-50" data-testid="rfa-msg">{msg}
+        {undo && <button type="button" onClick={() => listRemove(undo, true)} data-testid="rfa-list-undo" className="ml-2 font-semibold underline text-green-900 hover:text-green-700">Undo</button>}</div>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm min-w-[1100px]">
           <thead className="bg-gray-50 text-left text-[11px] uppercase tracking-wide text-gray-500">
@@ -326,6 +343,9 @@ export default function RfaReviewList({ compact = false, zoneMode = false }) {
                               {!items.length && <div className="px-3 py-1.5 text-xs text-gray-500" data-testid="rfa-act-none">
                                 {r.status !== "Correct" || !wf ? "Only a Correct, active RfA record can be announced." : wf === "deleted" ? "Deleted on Announcement Pending — no action." : r.already_entered ? "Already Entered — remove it instead." : "No action available."}</div>}
                               <div className="border-t border-gray-100 my-1" />
+                              <button role="menuitem" onClick={() => listRemove(r)} data-testid="rfa-act-list-remove"
+                                title="Remove from the RfA list only — nothing is deleted and no other list changes"
+                                className="block w-full px-3 py-1.5 text-left text-xs font-semibold text-red-600 hover:bg-red-50">Remove from RfA list</button>
                               <button role="menuitem" onClick={() => { setMenuFor(null); toggleHistory(r.id); }} className="block w-full px-3 py-1.5 text-left text-xs text-gray-600 hover:bg-gray-50">
                                 {histFor === r.id ? "Hide history" : "Show history"}</button>
                             </div>

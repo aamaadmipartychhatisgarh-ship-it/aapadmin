@@ -49,7 +49,10 @@ export async function ensureRfaSchema() {
   //   removed_*          — "Already Entered" entry removed from the RfA list (the contact itself is never touched)
   const have = new Set((await query(`SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'contact_rfa_reviews'`)).map((r) => r.c));
   for (const [n, ddl] of [["caller_remark", "TEXT NULL"], ["submitted_by_role", "VARCHAR(20) NULL"], ["removed_at", "DATETIME NULL"],
-    ["removed_by_user_id", "INT NULL"], ["removed_by_name", "VARCHAR(150) NULL"], ["removed_match_contact_id", "INT NULL"]]) {
+    ["removed_by_user_id", "INT NULL"], ["removed_by_name", "VARCHAR(150) NULL"], ["removed_match_contact_id", "INT NULL"],
+    // list_removed_* — "Remove" in the RfA Review list's Action column: hides the record from the RfA list ONLY. The review,
+    // its status, the contact, Announcement Pending / Register and every other list are not changed.
+    ["list_removed_at", "DATETIME NULL"], ["list_removed_by_user_id", "INT NULL"], ["list_removed_by_name", "VARCHAR(150) NULL"]]) {
     if (have.has(n)) continue;
     try { await query(`ALTER TABLE contact_rfa_reviews ADD COLUMN ${n} ${ddl}`); }
     catch (e) { if (!/duplicate column/i.test(e?.message || "")) throw e; }

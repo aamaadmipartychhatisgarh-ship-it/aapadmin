@@ -77,3 +77,38 @@ export async function DELETE(_req, { params }) {
     return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });
   }
 }
+
+// POST /api/rfa/[id] { action: "remove_from_list" | "restore_to_list" } — Action → Remove in the RfA Review list.
+// Hides the record from the RfA Review list ONLY (list_removed_at). Nothing is deleted: the review row, its status and
+// remark, the contact, its RfA / announcement status, Announcement Pending and Announcement Register are unchanged.
+// Same access as the list (Super Admin, Supervisor-2, a Zone Caller for their own Zone).
+export async function POST(req, { params }) {
+  try {
+    const session = await getServerSession(authOptions);
+    if (!session) return NextResponse.json({ message: "Unauthorized" }, { status: 401, headers: NO_STORE });
+    const access = await rfaAccess(session);
+    if (!access) return NextResponse.json({ message: "Forbidden" }, { status: 403, headers: NO_STORE });
+    await ensureRfaSchema();
+    const { id } = await params;
+    const rid = parseInt(id, 10);
+    const body = await req.json().catch(() => ({}));
+    const action = String(body?.action || "");
+    if (!Number.isInteger(rid) || rid <= 0 || !["remove_from_list", "restore_to_list"].includes(action)) return NextResponse.json({ message: "Invalid request." }, { status: 400, headers: NO_STORE });
+    if (!(await reviewVisible(rid, access))) return NextResponse.json({ message: "Review not found." }, { status: 404, headers: NO_STORE });
+    const [row] = await query("SELECT r.id, r.contact_id, r.status, r.list_removed_at, c.person_name FROM contact_rfa_reviews r LEFT JOIN contacts c ON c.id = r.contact_id WHERE r.id = ?", [rid]);
+    if (!row) return NextResponse.json({ message: "Review not found." }, { status: 404, headers: NO_STORE });
+    const who = String(session.user.name || session.user.username || "").slice(0, 150) || null;
+    const remove = action === "remove_from_list";
+    const res = remove
+      ? await query("UPDATE contact_rfa_reviews SET list_removed_at = NOW(), list_removed_by_user_id = ?, list_removed_by_name = ? WHERE id = ? AND list_removed_at IS NULL", [session.user.id, who, rid])
+      : await query("UPDATE contact_rfa_reviews SET list_removed_at = NULL, list_removed_by_user_id = NULL, list_removed_by_name = NULL WHERE id = ? AND list_removed_at IS NOT NULL", [rid]);
+    if (!res.affectedRows) return NextResponse.json({ message: remove ? "This record was already removed from the RfA list." : "This record is already on the RfA list." }, { status: 409, headers: NO_STORE });
+    logAudit(session, { action: remove ? "rfa_list_remove" : "rfa_list_restore", entityType: "contact", entityId: String(row.contact_id), details: { review_id: rid, status: row.status } });
+    const name = row.person_name || "The record";
+    return NextResponse.json({ ok: true, id: rid, removed: remove,
+      message: remove ? `${name} was removed from the RfA list. The contact and every other list are unchanged.` : `${name} is back on the RfA list.` }, { headers: NO_STORE });
+  } catch (err) {
+    console.error("[rfa] list remove:", err?.sqlMessage || err?.message || err);
+    return NextResponse.json({ message: "Internal server error" }, { status: 500, headers: NO_STORE });
+  }
+}

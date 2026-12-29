@@ -63,8 +63,8 @@ export async function GET(req) {
     const FROM = `FROM contact_rfa_reviews r
          LEFT JOIN contacts c ON c.id = r.contact_id
          LEFT JOIN announcement_pending_done d ON d.rfa_review_id = r.id`;
-    // Removed ("Already Entered") entries are no longer listed.
-    const base = `WHERE r.removed_at IS NULL${scope.where}${f.where}`;
+    // Removed ("Already Entered") entries, and records removed from this list with Action → Remove, are no longer listed.
+    const base = `WHERE r.removed_at IS NULL AND r.list_removed_at IS NULL${scope.where}${f.where}`;
     const baseParams = [...scope.params, ...f.params];
     const rows = await query(
       // Everything about the Contact is read LIVE from the linked contacts row (never
@@ -158,7 +158,14 @@ export async function POST(req) {
       return NextResponse.json({ review: { id: res.insertId, contact_id: contactId, status: "Pending" } }, { status: 201, headers: NO_STORE });
     } catch (e) {
       if (e?.code === "ER_DUP_ENTRY") {
-        const [cur] = await query("SELECT status FROM contact_rfa_reviews WHERE active_contact_id = ?", [contactId]);
+        const [cur] = await query("SELECT id, status, list_removed_at FROM contact_rfa_reviews WHERE active_contact_id = ?", [contactId]);
+        // The contact's active review was only removed from the RfA list — submitting again puts that same record back.
+        if (cur?.list_removed_at) {
+          await query("UPDATE contact_rfa_reviews SET list_removed_at = NULL, list_removed_by_user_id = NULL, list_removed_by_name = NULL WHERE id = ?", [cur.id]);
+          logAudit(session, { action: "rfa_list_restore", entityType: "contact", entityId: String(contactId), details: { review_id: cur.id, status: cur.status, via: "resubmit" } });
+          return NextResponse.json({ review: { id: cur.id, contact_id: contactId, status: cur.status }, restored: true,
+            message: `This contact's RfA record (${cur.status}) had been removed from the RfA list — it is back on the list.` }, { headers: NO_STORE });
+        }
         return NextResponse.json({ message: `This contact already has an RfA review (${cur?.status || "active"}).`, status: cur?.status || null }, { status: 409, headers: NO_STORE });
       }
       throw e;
