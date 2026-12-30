@@ -11,7 +11,7 @@ import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichTex
 import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
-  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
+  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
   resolveTextStyle, letterheadBase, LETTERHEAD_LINES, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
@@ -95,15 +95,39 @@ export function cleanSignature(src) {
         const x = c.getContext("2d", { willReadFrequently: true });
         x.drawImage(img, 0, 0, w, h);
         const d = x.getImageData(0, 0, w, h), a = d.data;
-        // Paper brightness = 80th percentile of the (opaque) pixels' brightness.
-        const hist = new Array(256).fill(0); let n = 0;
-        for (let i = 0; i < a.length; i += 4) { if (a[i + 3] < 128) continue; hist[Math.round(0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2])]++; n++; }
-        let acc = 0, paper = 255;
-        for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * 0.8) { paper = v; break; } }
-        const cut = paper - 28, full = Math.max(0, paper - 95);   // ≥ cut → transparent, ≤ full → fully opaque
+        // Paper brightness is measured LOCALLY (a phone photo is lit unevenly — darker at one side / in a shadow): the picture
+        // is cut into tiles, each tile's paper = the 85th-percentile brightness of its pixels (ink is a small part of any tile),
+        // and every pixel is compared with the paper around it (bilinear between tile centres). Close to its paper →
+        // transparent; much darker → ink, fully opaque; in between → a soft edge.
+        const T = Math.max(12, Math.round(Math.max(w, h) / 24));
+        const tx = Math.ceil(w / T), ty = Math.ceil(h / T);
+        const lumAt = (i) => 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
+        const paperT = new Float32Array(tx * ty);
+        for (let by = 0; by < ty; by++) for (let bx = 0; bx < tx; bx++) {
+          const hist = new Uint32Array(256); let n = 0;
+          for (let y = by * T; y < Math.min(h, (by + 1) * T); y++) for (let xx = bx * T; xx < Math.min(w, (bx + 1) * T); xx++) {
+            const i = (y * w + xx) * 4; if (a[i + 3] < 128) continue; hist[Math.round(lumAt(i))]++; n++;
+          }
+          let acc = 0, v = 255;
+          if (n) for (let q = 0; q < 256; q++) { acc += hist[q]; if (acc >= n * 0.85) { v = q; break; } }
+          paperT[by * tx + bx] = v;
+        }
+        // A tile that is mostly ink reads darker than real paper: lift it to its brighter neighbours.
+        const lifted = paperT.slice();
+        for (let by = 0; by < ty; by++) for (let bx = 0; bx < tx; bx++) {
+          let m = 0; for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) { const X = bx + ox, Y = by + oy; if (X >= 0 && Y >= 0 && X < tx && Y < ty) m = Math.max(m, paperT[Y * tx + X]); }
+          lifted[by * tx + bx] = Math.max(paperT[by * tx + bx], m - 12);
+        }
+        const paperAt = (px, py) => {
+          const fx = Math.min(tx - 1, Math.max(0, px / T - 0.5)), fy = Math.min(ty - 1, Math.max(0, py / T - 0.5));
+          const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(tx - 1, x0 + 1), y1 = Math.min(ty - 1, y0 + 1), u = fx - x0, v = fy - y0;
+          return (lifted[y0 * tx + x0] * (1 - u) + lifted[y0 * tx + x1] * u) * (1 - v) + (lifted[y1 * tx + x0] * (1 - u) + lifted[y1 * tx + x1] * u) * v;
+        };
         let minX = w, minY = h, maxX = -1, maxY = -1;
         for (let i = 0; i < a.length; i += 4) {
-          const lum = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
+          const p = i / 4, px = p % w, py = (p - px) / w;
+          const lum = lumAt(i), paper = paperAt(px, py);
+          const cut = paper - 30, full = Math.max(0, paper - 95);   // ≥ cut → transparent, ≤ full → fully opaque
           let alpha = lum >= cut ? 0 : lum <= full ? 255 : Math.round(((cut - lum) / (cut - full)) * 255);
           alpha = Math.min(alpha, a[i + 3]);
           a[i + 3] = alpha;
@@ -111,7 +135,7 @@ export function cleanSignature(src) {
             // deepen faint ink a little so it prints crisply
             const f = lum > 90 ? 0.75 : 1; a[i] *= f; a[i + 1] *= f; a[i + 2] *= f;
           }
-          if (alpha > 40) { const p = i / 4, px = p % w, py = (p - px) / w; if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py; }
+          if (alpha > 40) { if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py; }
         }
         x.putImageData(d, 0, 0);
         if (maxX < 0) return resolve(c.toDataURL("image/png"));           // nothing dark found — keep as is (transparent)
@@ -582,7 +606,12 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                     <div key={g.id} data-testid="pv-signature" className="flex flex-col"
                       style={{ ...(g.width ? { width: g.width, flexShrink: 0 } : L.arrange === "spread" ? { flex: "1 1 0", minWidth: 0 } : { width: 150, flexShrink: 0 }),
                         marginLeft: i ? L.gap : 0, alignItems: AI[g.align], position: "relative", left: g.dx, top: g.dy }}>
-                      {g.img ? <img src={g.img} alt="Signature" style={{ width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" }} />
+                      {g.img && L.area === "box" && L.img_pos === "overlap" ? (
+                        // Grey box kept as the background; the signature sits over its right half — half inside, half outside.
+                        <div data-testid={`pv-sig-overlap-${i}`} style={{ position: "relative", width: "100%", maxWidth: 120, height: L.img_h, borderRadius: 3, background: L.box_color }}>
+                          <img src={g.img} alt="Signature" style={{ position: "absolute", left: "50%", top: -L.img_h * 0.15, width: "100%", height: L.img_h * 1.3, objectFit: "contain", maxWidth: "none" }} />
+                        </div>
+                      ) : g.img ? <img src={g.img} alt="Signature" style={{ width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" }} />
                         : (
                           // The signature area — same as printed (box / line / space). Click it to add the signature image.
                           <label key={L.area} className="cursor-pointer group/sig relative block" data-testid={`pv-sig-area-${i}`} onMouseDown={(e) => e.stopPropagation()}
@@ -1153,6 +1182,11 @@ export default function LetterEditor() {
 
   // Signatures (max 5, side by side)
   const setSigLayout = (patch) => set({ sig_layout: { ...doc.sig_layout, ...patch } });
+  // A signature image added to a letter whose signatures have none yet (Box area) goes over the grey box's right half.
+  const putSigImg = (i, img) => setDoc((d) => {
+    const first = d.sig_layout.area === "box" && !d.signatures.some((g) => g.img);
+    return { ...d, signatures: d.signatures.map((g, j) => (j === i ? { ...g, img, clean: true } : g)), sig_layout: first ? { ...d.sig_layout, img_pos: "overlap" } : d.sig_layout };
+  });
   const setSig = (i, patch) => set({ signatures: doc.signatures.map((g, j) => (j === i ? { ...g, ...patch } : g)) });
   const addSig = () => { if (doc.signatures.length < MAX_SIGNATURES) set({ signatures: [...doc.signatures, newSignature()] }); };
   const removeSig = (i) => set({ signatures: doc.signatures.filter((_, j) => j !== i) });
@@ -1606,6 +1640,15 @@ export default function LetterEditor() {
                   </label>
                 )}
                 <span className="text-[10px] text-gray-400 w-full">Shown on the page and printed in the PDF, so it can be signed by hand. Click the area on the page to add a signature image.</span>
+                {doc.sig_layout.area === "box" && (
+                  <div className="flex items-center gap-1.5 w-full flex-wrap">
+                    <span className="text-gray-600 font-semibold">Signature image</span>
+                    {SIG_IMG_POS.map((a) => (
+                      <button key={a.key} type="button" onClick={() => setSigLayout({ img_pos: a.key })} aria-pressed={doc.sig_layout.img_pos === a.key} data-testid={`sig-imgpos-${a.key}`}
+                        className={`h-7 px-2.5 rounded-md border text-xs font-medium ${doc.sig_layout.img_pos === a.key ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>{a.label}</button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
             {doc.signatures.map((g, i) => (
@@ -1619,7 +1662,7 @@ export default function LetterEditor() {
                 <div className="flex items-center gap-2">
                   {g.img ? <img src={g.img} alt="" className="h-9 max-w-[110px] object-contain border border-gray-100 rounded" /> : <span className="text-[11px] text-gray-400">No signature image</span>}
                   <label className="ml-auto h-8 px-2.5 rounded-lg border border-gray-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-gray-50">
-                    <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={upload(async (u) => setSig(i, { img: await cleanSignature(u), clean: true }), 1200)} data-testid={i === 0 ? "letter-sign-upload" : `sig-upload-${i}`} />
+                    <ImagePlus size={13} /> Upload<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={upload(async (u) => { putSigImg(i, await cleanSignature(u)); setDirty(true); }, 1200)} data-testid={i === 0 ? "letter-sign-upload" : `sig-upload-${i}`} />
                   </label>
                   {g.img && <button type="button" onClick={() => setSig(i, { img: "" })} className="text-red-400 hover:text-red-600" aria-label="Remove image"><Trash2 size={13} /></button>}
                 </div>
@@ -1742,7 +1785,7 @@ export default function LetterEditor() {
               cellSel={cellSel} onCell={(t, r, c, n, ext) => onCell(i, t, r, c, n, ext)}
               selItem={i === pageIdx ? selItem : null} onSelectItem={setSelItem} onItemChange={updateItemAt(i)}
               active={active} setActive={(a) => { setActive(a); setSelItem(null); }} onEditor={setEditor}
-              onSigUpload={(si) => upload(async (u) => setSig(si, { img: await cleanSignature(u), clean: true }), 1200)} />
+              onSigUpload={(si) => upload(async (u) => { putSigImg(si, await cleanSignature(u)); setDirty(true); }, 1200)} />
           ))}
           <button type="button" onClick={() => addPage("text")} className="w-full h-12 rounded-xl border-2 border-dashed border-gray-300 text-gray-500 text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:border-[#164FA3] hover:text-[#164FA3]">
             <Plus size={16} /> Add page</button>

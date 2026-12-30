@@ -194,7 +194,11 @@ function Signatures({ doc }) {
     ...sigs.map((g, i) => {
       const slot = g.width ? { width: g.width } : L.arrange === "spread" ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { width: 150 };
       return h(View, { key: i, style: { ...slot, marginLeft: i ? L.gap : 0, alignItems: AI[g.align] || "center", position: "relative", left: g.dx, top: g.dy } },
-        isImg(g.img) ? h(Image, { src: g.img, style: { width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" } })
+        isImg(g.img) && L.area === "box" && L.img_pos === "overlap"
+          // Grey box kept as the background; the signature over its right half (half inside, half outside).
+          ? h(View, { style: { position: "relative", width: "100%", maxWidth: 120, height: L.img_h, backgroundColor: L.box_color || "#e5e7eb", borderRadius: 3 } },
+              h(Image, { src: g.img, style: { position: "absolute", left: "50%", top: -L.img_h * 0.15, width: "100%", height: L.img_h * 1.3, objectFit: "contain" } }))
+        : isImg(g.img) ? h(Image, { src: g.img, style: { width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" } })
           // No image yet: the signature area prints too (box / line), so it can be signed by hand after printing.
           : L.area === "box" ? h(View, { style: { width: "100%", maxWidth: 120, height: L.img_h, backgroundColor: L.box_color || "#e5e7eb", borderRadius: 3 } })
             : L.area === "line" ? h(View, { style: { width: "100%", maxWidth: 120, height: L.img_h, borderBottomWidth: 0.8, borderColor: "#374151" } })
