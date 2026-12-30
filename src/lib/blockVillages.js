@@ -68,6 +68,19 @@ export async function populatedBlockCount(assemblyId) {
   return Number(r?.n) || 0;
 }
 
+// The Blocks of an Assembly marked ★ (Populated) in Master Data → Assembly-wise Blocks, in Master Data order:
+// [{ id, name, name_hi }]. Read live, so starring / unstarring shows on the next read.
+export async function populatedBlocks(assemblyId) {
+  await ensureBlockVillages();
+  const rows = await query(
+    `SELECT w.id, w.name, w.name_hi FROM block_population bp JOIN locations w ON w.id = bp.block_id
+      WHERE bp.populated = 1 AND w.type = 'ward' AND w.parent_id = ? AND COALESCE(w.status,'active') NOT IN ('removed','legacy')
+      ORDER BY COALESCE(w.sort_order, 999999), w.name`,
+    [Number(assemblyId)]
+  );
+  return rows.map((r) => ({ id: r.id, name: r.name, name_hi: r.name_hi || null }));
+}
+
 // "" / null → null (cleared); otherwise a whole number 0 … 100000, or an error.
 export function parseVillageCount(v) {
   if (v === undefined || v === null || String(v).trim() === "") return { value: null };

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { populatedBlockCount } from "@/lib/blockVillages";
+import { populatedBlocks } from "@/lib/blockVillages";
 import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 // structure + AAP candidates (with assessments, auto totals, auto ranking) +
 // strategy + a computed completion status. One call drives the whole page, so
 // switching assembly swaps every section with zero data leakage.
-export async function GET(_req, { params }) {
+export async function GET(req, { params }) {
   const { error, zone } = await guard();
   if (error) return error;
   try {
@@ -32,6 +32,11 @@ export async function GET(_req, { params }) {
       [id]
     );
     if (!assembly) return NextResponse.json({ message: "Assembly not found." }, { status: 404 });
+    // ?only=populated → just the live Populated Block list (the card re-reads it when the page regains focus).
+    if (new URL(req.url).searchParams.get("only") === "populated") {
+      const list = assembly.location_id ? await populatedBlocks(assembly.location_id).catch(() => null) : null;
+      return NextResponse.json({ populated_block_list: list, populated_blocks: list ? list.length : null }, { headers: noStore });
+    }
     if (assembly.master_district_name) assembly.district = assembly.master_district_name;
     delete assembly.master_district_name;
     assembly.zone = assembly.master_zone_name || null;
@@ -52,7 +57,8 @@ export async function GET(_req, { params }) {
     assembly.female_voters = polling.female_voters;
     // Populated Block — the Blocks of this Assembly marked ★ in Master Data → Assembly-wise Blocks (counted live on every load,
     // so marking / unmarking a Block there shows here at once).
-    assembly.populated_blocks = assembly.location_id ? await populatedBlockCount(assembly.location_id).catch(() => null) : null;
+    assembly.populated_block_list = assembly.location_id ? await populatedBlocks(assembly.location_id).catch(() => null) : null;
+    assembly.populated_blocks = assembly.populated_block_list ? assembly.populated_block_list.length : null;
 
     const [mlaRow] = await query("SELECT * FROM la_mla_profiles WHERE assembly_id = ?", [id]);
     let mla = null;

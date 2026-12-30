@@ -421,12 +421,52 @@ function ScoreBar({ value, max = 10, showValue = true }) {
 function SaveBtn({ onClick, saving, label = "Save" }) {
   return <button onClick={onClick} disabled={saving} className="inline-flex items-center gap-1.5 bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white px-3.5 py-2 rounded-lg text-sm font-semibold">{saving ? <Loader2 size={14} className="animate-spin" /> : null} {label}</button>;
 }
+// Populated Block card — the NAMES of this Assembly's Blocks marked ★ in Master Data → Assembly-wise Blocks. Loaded
+// with the assessment and re-read whenever the page regains focus (e.g. after starring / unstarring in Master Data in
+// another tab), so it always matches Master Data for this Assembly.
+function PopulatedBlockCard({ assemblyId, initial }) {
+  const [list, setList] = useState(initial ?? null);
+  useEffect(() => { setList(initial ?? null); }, [assemblyId, initial]);
+  useEffect(() => {
+    if (!assemblyId) return;
+    let alive = true;
+    const refresh = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const r = await api(`/api/leader-assessment/assemblies/${assemblyId}?only=populated`);
+        if (alive) setList(r.populated_block_list ?? null);
+      } catch { /* keep the last good list */ }
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { alive = false; window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
+  }, [assemblyId]);
+  return (
+    <div className="bg-white/10 rounded-xl px-3 py-2 col-span-2 lg:col-span-4 min-w-0" data-testid="la-card-populated-block">
+      <div className="text-[11px] text-white/70 flex items-center gap-1.5">
+        <span className="text-amber-300">★</span> Populated Block{list ? <span className="font-semibold text-white/90" data-testid="la-populated-count">({list.length})</span> : null}
+      </div>
+      {list == null ? <div className="font-bold">N/A</div>
+        : list.length === 0 ? <div className="text-sm text-white/80 mt-0.5" data-testid="la-populated-none">No Block marked ★ in Master Data</div>
+        : (
+          <div className="flex flex-wrap gap-1.5 mt-1" data-testid="la-populated-names">
+            {list.map((b) => (
+              <span key={b.id} className="inline-flex items-center gap-1 bg-white/15 rounded-full px-2.5 py-0.5 text-sm font-semibold" data-testid="la-populated-name" title={b.name_hi || b.name}>
+                <span className="text-amber-300 text-xs">★</span>{b.name}
+              </span>
+            ))}
+          </div>
+        )}
+    </div>
+  );
+}
+
 function AssemblyHeader({ a, status }) {
   const items = [
     ["Total Voters", nfmt(a.total_voters)], ["Male Voters", nfmt(a.male_voters)], ["Female Voters", nfmt(a.female_voters)],
     ["Total Booths", nfmt(a.total_booths)], ["Polling Stations", a.total_polling_stations], ["Zone", a.zone], ["District", a.district],
-    // Populated Block = Blocks of this Assembly marked ★ in Master Data → Assembly-wise Blocks (live count).
-    ["Populated Block", a.populated_blocks != null ? nfmt(a.populated_blocks) : null],
+    // Populated Block (names of the ★ Blocks from Master Data) — its own card, right before Last Election.
+    ["Populated Block", null],
     ["Last Election", a.election_year],
   ];
   return (
@@ -442,7 +482,7 @@ function AssemblyHeader({ a, status }) {
         </span>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mt-4">
-        {items.map(([k, v]) => (
+        {items.map(([k, v]) => k === "Populated Block" ? <PopulatedBlockCard key={k} assemblyId={a.id} initial={a.populated_block_list} /> : (
           <div key={k} className="bg-white/10 rounded-xl px-3 py-2" data-testid={`la-card-${k.toLowerCase().replace(/\s+/g, "-")}`}>
             <div className="text-[11px] text-white/70">{k}</div>
             <div className="font-bold truncate">{v != null && v !== "" ? v : "N/A"}</div>
