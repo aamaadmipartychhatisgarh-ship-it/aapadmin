@@ -4,14 +4,14 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import {
   Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
   ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw, FileUp, Bold, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop, BadgeCheck, FilePen, ClipboardPaste,
+  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop, BadgeCheck, FilePen, ClipboardPaste, Eye, EyeOff,
 } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichText";
 import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
-  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
+  HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, coveredSigGeometry, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
   resolveTextStyle, letterheadBase, LETTERHEAD_LINES, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
@@ -148,6 +148,17 @@ export function cleanSignature(src) {
     };
     img.onerror = () => resolve(src);
     img.src = src;
+  });
+}
+
+// width / height of an image (0 when it cannot be read).
+function imgAspect(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(0);
+    const im = new window.Image();
+    im.onload = () => resolve(im.naturalHeight ? Math.round((im.naturalWidth / im.naturalHeight) * 1000) / 1000 : 0);
+    im.onerror = () => resolve(0);
+    im.src = src;
   });
 }
 
@@ -606,12 +617,18 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                     <div key={g.id} data-testid="pv-signature" className="flex flex-col"
                       style={{ ...(g.width ? { width: g.width, flexShrink: 0 } : L.arrange === "spread" ? { flex: "1 1 0", minWidth: 0 } : { width: 150, flexShrink: 0 }),
                         marginLeft: i ? L.gap : 0, alignItems: AI[g.align], position: "relative", left: g.dx, top: g.dy }}>
-                      {g.img && L.area === "box" && L.img_pos === "overlap" ? (
-                        // Grey box kept as the background; the signature sits over its right half — half inside, half outside.
-                        <div data-testid={`pv-sig-overlap-${i}`} style={{ position: "relative", width: "100%", maxWidth: 120, height: L.img_h, borderRadius: 3, background: L.box_color }}>
-                          <img src={g.img} alt="Signature" style={{ position: "absolute", left: "50%", top: -L.img_h * 0.15, width: "100%", height: L.img_h * 1.3, objectFit: "contain", maxWidth: "none" }} />
-                        </div>
-                      ) : g.img ? <img src={g.img} alt="Signature" style={{ width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" }} />
+                      {g.img && L.area === "box" && L.img_pos === "covered" ? (() => {
+                        // Signature fixed in the CENTRE of the grey box; the box covers it (≈5% shows at each side) unless shown.
+                        const G = coveredSigGeometry(L, g.ar);
+                        return (
+                          <div data-testid={`pv-sig-covered-${i}`} data-revealed={L.reveal ? "1" : "0"}
+                            style={{ position: "relative", width: G.W, height: G.boxH, borderRadius: 3, background: L.box_color, flexShrink: 0 }}>
+                            <img src={g.img} alt="Signature" draggable={false} style={{ position: "absolute", left: G.left, top: G.top, width: G.imgW, height: G.imgH, maxWidth: "none", objectFit: "contain", pointerEvents: "none" }} />
+                            {!L.reveal && <div data-testid={`pv-sig-cover-${i}`} style={{ position: "absolute", inset: 0, borderRadius: 3, background: L.box_color }} />}
+                          </div>
+                        );
+                      })()
+                      : g.img ? <img src={g.img} alt="Signature" style={{ width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" }} />
                         : (
                           // The signature area — same as printed (box / line / space). Click it to add the signature image.
                           <label key={L.area} className="cursor-pointer group/sig relative block" data-testid={`pv-sig-area-${i}`} onMouseDown={(e) => e.stopPropagation()}
@@ -1183,10 +1200,22 @@ export default function LetterEditor() {
   // Signatures (max 5, side by side)
   const setSigLayout = (patch) => set({ sig_layout: { ...doc.sig_layout, ...patch } });
   // A signature image added to a letter whose signatures have none yet (Box area) goes over the grey box's right half.
-  const putSigImg = (i, img) => setDoc((d) => {
+  const putSigImg = (i, img) => { imgAspect(img).then((ar) => setDoc((d) => ({ ...d, signatures: d.signatures.map((g, j) => (j === i && g.img === img ? { ...g, ar } : g)) }))); return setDoc((d) => {
     const first = d.sig_layout.area === "box" && !d.signatures.some((g) => g.img);
-    return { ...d, signatures: d.signatures.map((g, j) => (j === i ? { ...g, img, clean: true } : g)), sig_layout: first ? { ...d.sig_layout, img_pos: "overlap" } : d.sig_layout };
-  });
+    return { ...d, signatures: d.signatures.map((g, j) => (j === i ? { ...g, img, clean: true } : g)), sig_layout: first ? { ...d.sig_layout, img_pos: "covered", reveal: false } : d.sig_layout };
+  }); };
+  // Signatures saved before the aspect ratio was stored: measure it once when shown.
+  useEffect(() => {
+    const todo = doc.signatures.filter((g) => g.img && !g.ar);
+    if (!todo.length) return;
+    let alive = true;
+    Promise.all(todo.map((g) => imgAspect(g.img).then((ar) => [g.id, ar]))).then((pairs) => {
+      if (!alive) return;
+      const m = Object.fromEntries(pairs.filter(([, ar]) => ar));
+      if (Object.keys(m).length) setDoc((d) => ({ ...d, signatures: d.signatures.map((g) => (m[g.id] && !g.ar ? { ...g, ar: m[g.id] } : g)) }));
+    });
+    return () => { alive = false; };
+  }, [doc.signatures]);
   const setSig = (i, patch) => set({ signatures: doc.signatures.map((g, j) => (j === i ? { ...g, ...patch } : g)) });
   const addSig = () => { if (doc.signatures.length < MAX_SIGNATURES) set({ signatures: [...doc.signatures, newSignature()] }); };
   const removeSig = (i) => set({ signatures: doc.signatures.filter((_, j) => j !== i) });
@@ -1647,6 +1676,13 @@ export default function LetterEditor() {
                       <button key={a.key} type="button" onClick={() => setSigLayout({ img_pos: a.key })} aria-pressed={doc.sig_layout.img_pos === a.key} data-testid={`sig-imgpos-${a.key}`}
                         className={`h-7 px-2.5 rounded-md border text-xs font-medium ${doc.sig_layout.img_pos === a.key ? "bg-[#164FA3] border-[#164FA3] text-white" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>{a.label}</button>
                     ))}
+                    {doc.sig_layout.img_pos === "covered" && (
+                      <button type="button" onClick={() => setSigLayout({ reveal: !doc.sig_layout.reveal })} aria-pressed={doc.sig_layout.reveal} data-testid="sig-reveal"
+                        className={`h-7 px-2.5 rounded-md border text-xs font-semibold inline-flex items-center gap-1 ${doc.sig_layout.reveal ? "bg-emerald-600 border-emerald-600 text-white" : "border-gray-200 text-gray-700 hover:bg-gray-50"}`}>
+                        {doc.sig_layout.reveal ? <><EyeOff size={13} /> Hide signature</> : <><Eye size={13} /> Show signature</>}
+                      </button>
+                    )}
+                    {doc.sig_layout.img_pos === "covered" && <span className="text-[10px] text-gray-400 w-full">{doc.sig_layout.reveal ? "Signature shown — on the page and in the PDF." : "Signature covered by the grey box (only its edges show) — on the page and in the PDF. Click Show signature to display it."}</span>}
                   </div>
                 )}
               </div>

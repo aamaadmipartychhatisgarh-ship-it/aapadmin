@@ -8,7 +8,7 @@ import { existsSync } from "fs";
 import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import {
   normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
-  PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC,
+  PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, coveredSigGeometry,
 } from "@/lib/letterTemplates";
 
 // Announcement / letterhead PDF — the same document object the editor previews. Every document PAGE starts a new PDF page
@@ -194,10 +194,11 @@ function Signatures({ doc }) {
     ...sigs.map((g, i) => {
       const slot = g.width ? { width: g.width } : L.arrange === "spread" ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { width: 150 };
       return h(View, { key: i, style: { ...slot, marginLeft: i ? L.gap : 0, alignItems: AI[g.align] || "center", position: "relative", left: g.dx, top: g.dy } },
-        isImg(g.img) && L.area === "box" && L.img_pos === "overlap"
-          // Grey box kept as the background; the signature over its right half (half inside, half outside).
-          ? h(View, { style: { position: "relative", width: "100%", maxWidth: 120, height: L.img_h, backgroundColor: L.box_color || "#e5e7eb", borderRadius: 3 } },
-              h(Image, { src: g.img, style: { position: "absolute", left: "50%", top: -L.img_h * 0.15, width: "100%", height: L.img_h * 1.3, objectFit: "contain" } }))
+        isImg(g.img) && L.area === "box" && L.img_pos === "covered"
+          // Signature fixed in the centre of the grey box, covered by it (≈5% shows at each side) unless "Show signature".
+          ? (() => { const G = coveredSigGeometry(L, g.ar); return h(View, { style: { position: "relative", width: G.W, height: G.boxH, backgroundColor: L.box_color || "#e5e7eb", borderRadius: 3 } },
+              h(Image, { src: g.img, style: { position: "absolute", left: G.left, top: G.top, width: G.imgW, height: G.imgH, objectFit: "contain" } }),
+              L.reveal ? null : h(View, { style: { position: "absolute", left: 0, top: 0, width: G.W, height: G.boxH, backgroundColor: L.box_color || "#e5e7eb", borderRadius: 3 } })); })()
         : isImg(g.img) ? h(Image, { src: g.img, style: { width: "100%", maxWidth: 140, height: L.img_h, objectFit: "contain" } })
           // No image yet: the signature area prints too (box / line), so it can be signed by hand after printing.
           : L.area === "box" ? h(View, { style: { width: "100%", maxWidth: 120, height: L.img_h, backgroundColor: L.box_color || "#e5e7eb", borderRadius: 3 } })

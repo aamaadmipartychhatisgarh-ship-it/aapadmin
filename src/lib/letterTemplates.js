@@ -204,10 +204,22 @@ export const MAX_SIGNATURES = 5;
 export const newSignature = (over = {}) => ({ id: Math.random().toString(36).slice(2, 10), img: "", name: "", designation: "", align: "center", width: 0, dx: 0, dy: 0, ...over });
 // area = what shows (on the page AND in the PDF / print) where a signature has no image yet:
 // "box" a light bordered box to sign in by hand, "line" a signature line, "none" just space.
-// img_pos = where an uploaded signature image goes when the area is a Box: "overlap" keeps the grey box as the background and
-// puts the signature over its RIGHT half (half inside the box, half outside it); "fill" puts the image in place of the box.
-export const DEFAULT_SIG_LAYOUT = { arrange: "left", gap: 24, margin_top: 40, img_h: 42, area: "box", box_color: "#e5e7eb", img_pos: "overlap" };
-export const SIG_IMG_POS = [{ key: "overlap", label: "Half over box" }, { key: "fill", label: "In place of box" }];
+// img_pos = where an uploaded signature image goes when the area is a Box:
+//   "covered"  the signature sits exactly in the CENTRE of the grey box and the box covers it — only about 5% of it shows at
+//              each side (90% hidden). It never moves. `reveal` (Show signature) lifts the cover; off = covered (default).
+//   "fill"     the image in place of the box (the older look).
+// ("overlap", a short-lived earlier option, now reads as "covered".)
+export const DEFAULT_SIG_LAYOUT = { arrange: "left", gap: 24, margin_top: 40, img_h: 42, area: "box", box_color: "#e5e7eb", img_pos: "covered", reveal: false };
+export const SIG_IMG_POS = [{ key: "covered", label: "Covered by box (centre)" }, { key: "fill", label: "In place of box" }];
+// Geometry of a "covered" signature (pt): box W wide; the image is W / 0.9 wide (≈5% sticks out at each side), centred,
+// its height from its own aspect ratio (ar = width / height); the box is tall enough to cover it fully top to bottom.
+export const SIG_COVER_W = 120;
+export function coveredSigGeometry(L, ar) {
+  const W = SIG_COVER_W, r = Number(ar) > 0.3 ? Number(ar) : 2.5;
+  const imgW = W / 0.9, imgH = imgW / r;
+  const boxH = Math.min(140, Math.max(Number(L?.img_h) || 42, imgH + 4));
+  return { W, boxH, imgW, imgH: Math.min(imgH, boxH), left: -(imgW - W) / 2, top: (boxH - Math.min(imgH, boxH)) / 2 };
+}
 export const SIG_AREAS = [{ key: "box", label: "Box" }, { key: "line", label: "Line" }, { key: "none", label: "None" }];
 const baseDoc = () => ({
   ref_no: "",
@@ -484,6 +496,7 @@ export function normalizeDocument(d) {
     dx: Math.max(-200, Math.min(200, Number(g?.dx) || 0)),
     dy: Math.max(-200, Math.min(200, Number(g?.dy) || 0)),
     clean: g?.clean === true,            // background already made transparent (see the editor's cleanSignature)
+    ar: Number(g?.ar) > 0.3 && Number(g?.ar) < 30 ? Math.round(Number(g.ar) * 1000) / 1000 : 0,   // image width / height (0 = not measured)
   }));
   const sl = src.sig_layout && typeof src.sig_layout === "object" ? src.sig_layout : (Array.isArray(src.signatures) ? {} : { arrange: out.signature_align });
   out.sig_layout = {
@@ -494,7 +507,8 @@ export function normalizeDocument(d) {
     area: ["box", "line", "none"].includes(sl.area) ? sl.area : DEFAULT_SIG_LAYOUT.area,
     box_color: isHexColor(sl.box_color) ? sl.box_color.toLowerCase() : DEFAULT_SIG_LAYOUT.box_color,   // fill of the signature box
     // Letters saved before this option keep their look (image in place of the box); new letters start with "overlap".
-    img_pos: ["overlap", "fill"].includes(sl.img_pos) ? sl.img_pos : "fill",
+    img_pos: sl.img_pos === "covered" || sl.img_pos === "overlap" ? "covered" : sl.img_pos === "fill" ? "fill" : "fill",
+    reveal: sl.reveal === true,          // Show signature (cover lifted); default covered
   };
   out.signature_img = ""; out.signatory_name = ""; out.signatory_designation = "";
   out.font = FONTS.some((f) => f.key === out.font) ? out.font : "noto";
