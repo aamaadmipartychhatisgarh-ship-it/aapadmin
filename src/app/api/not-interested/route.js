@@ -1,3 +1,4 @@
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -158,8 +159,9 @@ export async function GET(req) {
     );
     const total = Number(countRows[0]?.total || 0);
 
+    const houseNoSel = (await ensureHouseNoColumn()) ? ", c.house_no" : "";
     const rows = await query(
-      `SELECT c.id, c.person_name, c.phone_number, c.address, c.is_completed,
+      `SELECT c.id, c.person_name, c.phone_number, c.address, c.village${houseNoSel}, c.is_completed,
               c.assigned_to_user_id, c.photo_url,
               u.username AS assigned_caller_name,
               COALESCE(NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,

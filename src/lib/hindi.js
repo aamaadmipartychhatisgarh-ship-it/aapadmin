@@ -52,7 +52,7 @@ const WORDS = {
   "raigarh": "रायगढ़", "korba": "कोरबा", "jashpur": "जशपुर", "janjgir": "जांजगीर", "champa": "चांपा", "mahasamund": "महासमुंद",
   "rajnandgaon": "राजनांदगांव", "kanker": "कांकेर", "korea": "कोरिया", "koriya": "कोरिया", "balod": "बालोद", "bemetara": "बेमेतरा",
   "dhamtari": "धमतरी", "gariyaband": "गरियाबंद", "kabeerdham": "कबीरधाम", "kawardha": "कवर्धा", "mungeli": "मुंगेली",
-  "bijapur": "बीजापुर", "sukma": "सुकमा", "narayanpur": "नारायणपुर", "kondagaon": "कोंडागांव", "dantewada": "दंतेवाड़ा",
+  "bijapur": "बीजापुर", "sukma": "सुकमा", "konta": "कोंटा", "narayanpur": "नारायणपुर", "kondagaon": "कोंडागांव", "dantewada": "दंतेवाड़ा",
   "balodabazar": "बलौदाबाजार", "bhatapara": "भाटापारा", "balrampur": "बलरामपुर", "ramanujganj": "रामानुजगंज", "surajpur": "सूरजपुर",
   "sakti": "सक्ती", "sarangarh": "सारंगढ़", "bilaigarh": "बिलाईगढ़", "gaurela": "गौरेला", "pendra": "पेंड्रा", "marwahi": "मरवाही",
   "khairagarh": "खैरागढ़", "manendragarh": "मनेंद्रगढ़", "chirmiri": "चिरमिरी", "bharatpur": "भरतपुर", "mohla": "मोहला",

@@ -224,6 +224,7 @@ export async function parseAndValidateWorkbook(rows, opts = {}) {
     if (headerIdx.remarks !== undefined && cellOf("remarks") && cellOf("remarks").toLowerCase() !== "[clear]") extra.remarks = cellOf("remarks").slice(0, 2000);
     if (headerIdx.pincode !== undefined && cellOf("pincode")) { if (/^\d{6}$/.test(cellOf("pincode"))) extra.pincode = cellOf("pincode"); else reasons.push(`Invalid pincode "${cellOf("pincode")}" (6 digits) — ignored`); }
     if (headerIdx.village_city !== undefined && cellOf("village_city")) extra.village = cellOf("village_city").slice(0, 100);
+    if (headerIdx.house_no !== undefined && cellOf("house_no") && cellOf("house_no").toLowerCase() !== "[clear]") extra.house_no = cellOf("house_no").slice(0, 100);
     if (headerIdx.qualification !== undefined || headerIdx.education_level !== undefined) {
       const q = parseQualificationCells(headerIdx.qualification !== undefined ? get(row, "qualification") : "", headerIdx.education_level !== undefined ? get(row, "education_level") : "");
       if (q.error) reasons.push(`${q.error} — qualification ignored`);

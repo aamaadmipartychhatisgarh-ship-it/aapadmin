@@ -1,5 +1,6 @@
 "use client";
 
+import { AddressLines } from "@/components/AddressFields";
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -102,7 +103,7 @@ export default function NoZoneContactsPage() {
                 <td className="px-3 py-2 font-medium text-gray-900">{c.person_name}</td>
                 <td className="px-3 py-2 font-mono text-xs">{c.phone_number}</td>
                 <td className="px-3 py-2 text-gray-600">{c.designation_name || "—"}</td>
-                <td className="px-3 py-2 text-gray-600">{c.address || "—"}</td>
+                <td className="px-3 py-2 text-gray-600 text-xs max-w-[220px]"><AddressLines c={c} clamp /></td>
                 <td className="px-3 py-2 text-gray-600">{c.assigned_to_username || "—"}</td>
               </tr>
             ))}

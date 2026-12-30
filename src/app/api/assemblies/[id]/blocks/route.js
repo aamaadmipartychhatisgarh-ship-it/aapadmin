@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { query } from "@/lib/db";
 import { blocksForAssembly, isAssembly, normalizeBlockName } from "@/lib/politicalLocation";
-import { blockStats, parsePopulation, setBlockPopulation } from "@/lib/blockVillages";
+import { blockStats, parsePopulation, setBlockPopulation, getAssemblyVillageCount } from "@/lib/blockVillages";
 import { canManageBlocks, blockPermissions } from "@/lib/blockAccess";
 import { logAudit } from "@/lib/audit";
 
@@ -24,7 +24,8 @@ export async function GET(req, { params }) {
     const stats = await blockStats(blocks.map((b) => b.id)).catch(() => new Map());
     // What this user may do with this assembly's Blocks (drives the Add / Edit / Remove options in every Block dropdown).
     const permissions = await blockPermissions(session, id).catch(() => ({ add: false, edit: false, remove: false }));
-    return NextResponse.json({ assembly_id: Number(id), blocks: blocks.map((b) => ({ ...b, ...(stats.get(Number(b.id)) || {}) })), permissions });
+    const totalVillages = await getAssemblyVillageCount(id).catch(() => null);
+    return NextResponse.json({ assembly_id: Number(id), total_villages: totalVillages, blocks: blocks.map((b) => ({ ...b, ...(stats.get(Number(b.id)) || {}) })), permissions });
   } catch (e) {
     console.error("assembly blocks GET error:", e);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

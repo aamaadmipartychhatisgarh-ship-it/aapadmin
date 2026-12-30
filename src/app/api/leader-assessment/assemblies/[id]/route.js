@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { populatedBlockCount } from "@/lib/blockVillages";
 import { districtZoneSql } from "@/lib/politicalHierarchy";
 import { laDeny, laInZone, laKeep, laSql } from "@/lib/laZone";
 import { guard, noStore } from "@/lib/leaderAssessmentGuard";
@@ -49,6 +50,9 @@ export async function GET(_req, { params }) {
     if (polling.total_booths != null) assembly.total_booths = polling.total_booths;
     assembly.male_voters = polling.male_voters;
     assembly.female_voters = polling.female_voters;
+    // Populated Block — the Blocks of this Assembly marked ★ in Master Data → Assembly-wise Blocks (counted live on every load,
+    // so marking / unmarking a Block there shows here at once).
+    assembly.populated_blocks = assembly.location_id ? await populatedBlockCount(assembly.location_id).catch(() => null) : null;
 
     const [mlaRow] = await query("SELECT * FROM la_mla_profiles WHERE assembly_id = ?", [id]);
     let mla = null;

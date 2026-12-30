@@ -1,12 +1,11 @@
 "use client";
 
-import BlockVillagesModal from "@/components/BlockVillagesModal";
 import HierarchyImport from "@/components/masterdata/HierarchyImport";
 import { useSession } from "next-auth/react";
 import { isSuperAdmin } from "@/lib/permissions";
 import { useState, useEffect, useMemo } from "react";
 import { ASSEMBLY_CATEGORIES, ASSEMBLY_CATEGORY_LABEL } from "@/lib/assemblyCategoryOptions";
-import { Settings as SettingsIcon, Map, Plus, Users, ChevronRight, ChevronDown, Loader2, Pencil, Trash2, Check, X, Search } from "lucide-react";
+import { Settings as SettingsIcon, Map, Plus, Users, ChevronRight, ChevronDown, Loader2, Pencil, Trash2, Check, X, Search, Star } from "lucide-react";
 
 // `embedded` hides the standalone page header so this same component can render
 // as the "Master Data" tab inside Administration (native tab look) while the
@@ -62,9 +61,11 @@ function AssemblyBlocksPanel() {
   const [blocks, setBlocks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("");
-  const [population, setPopulation] = useState("");      // the new Block's Population (replaces the old Hindi-name field)
-  const [villagesFor, setVillagesFor] = useState(null);  // the Block whose "Villages & Population" popup is open
-  const [popEdit, setPopEdit] = useState(null);          // { id, value } — inline edit of a Block's Population
+  // Villages / Population were removed from this section (their saved values are kept in the database, untouched).
+  const [starBusy, setStarBusy] = useState(null);        // Block id whose ★ is being saved
+  const [villageCount, setVillageCount] = useState("");  // this Assembly's Total Village Count (input)
+  const [villageSaved, setVillageSaved] = useState(null); // …as saved (null = not entered)
+  const [villageBusy, setVillageBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -85,6 +86,8 @@ function AssemblyBlocksPanel() {
       const d = await r.json();
       setBlocks(d.blocks || []);
       setPerms(d.permissions || { add: false, edit: false, remove: false });
+      setVillageSaved(d.total_villages ?? null);
+      setVillageCount(d.total_villages != null ? String(d.total_villages) : "");
     } catch { setErr("Could not load blocks."); }
     finally { setLoading(false); }
   };
@@ -98,25 +101,48 @@ function AssemblyBlocksPanel() {
     try {
       const r = await fetch(`/api/assemblies/${assemblyId}/blocks`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, population }),
+        body: JSON.stringify({ name }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setErr(d?.message || "Could not add the block."); return; }
-      setName(""); setPopulation(""); setMsg("Block added."); loadBlocks(assemblyId);
+      setName(""); setMsg("Block added."); loadBlocks(assemblyId);
     } catch { setErr("Could not add the block."); }
     finally { setBusy(false); }
   }
 
-  async function savePopulation(b) {
-    setErr(""); setMsg("");
+  // ★ — click to mark / unmark a Block as Populated; saved at once (the row updates in place, then reloads).
+  async function toggleStar(b) {
+    if (starBusy) return;
+    const next = !b.populated;
+    setStarBusy(b.id); setErr(""); setMsg("");
+    setBlocks((list) => list.map((x) => (x.id === b.id ? { ...x, populated: next } : x)));
     try {
       const r = await fetch(`/api/assemblies/${assemblyId}/blocks/${b.id}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ population: popEdit.value }),
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ populated: next }),
       });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok) { setErr(d?.message || "Could not save the population."); return; }
-      setPopEdit(null); setMsg(`Population of ${b.name_en} saved.`); loadBlocks(assemblyId);
-    } catch { setErr("Could not save the population."); }
+      if (!r.ok) { setErr(d?.message || "Could not save the star."); setBlocks((list) => list.map((x) => (x.id === b.id ? { ...x, populated: !next } : x))); return; }
+      setMsg(`${b.name_en} ${d.populated ? "marked as a Populated Block ★" : "is no longer a Populated Block"}. Populated Blocks in this Assembly: ${d.populated_blocks ?? "—"}.`);
+    } catch {
+      setErr("Could not save the star."); setBlocks((list) => list.map((x) => (x.id === b.id ? { ...x, populated: !next } : x)));
+    } finally { setStarBusy(null); }
+  }
+
+  async function saveVillageCount(e) {
+    e?.preventDefault?.();
+    const v = villageCount.trim();
+    if (v !== "" && !/^\d+$/.test(v)) { setErr("Total Village Count must be a whole number."); return; }
+    setVillageBusy(true); setErr(""); setMsg("");
+    try {
+      const r = await fetch(`/api/assemblies/${assemblyId}/village-count`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ total_villages: v }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setErr(d?.message || "Could not save the Total Village Count."); return; }
+      setVillageSaved(d.total_villages ?? null);
+      setMsg(d.total_villages != null ? `Total Village Count saved: ${Number(d.total_villages).toLocaleString("en-IN")}.` : "Total Village Count cleared.");
+    } catch { setErr("Could not save the Total Village Count."); }
+    finally { setVillageBusy(false); }
   }
 
   async function saveName(b) {
@@ -183,24 +209,36 @@ function AssemblyBlocksPanel() {
       {msg && <div className="mx-6 mt-4 text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{msg}</div>}
       {err && <div className="mx-6 mt-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</div>}
 
-      {villagesFor && (
-        <BlockVillagesModal assemblyId={assemblyId} block={villagesFor} onClose={() => setVillagesFor(null)} onChanged={() => loadBlocks(assemblyId)} />
-      )}
       {!assemblyId ? (
         <div className="p-8 text-center text-gray-400 text-sm">Select an Assembly to view and manage its Blocks.</div>
       ) : (
         <div className="p-6 space-y-4">
           {/* Add block */}
-          {perms.add && <form onSubmit={addBlock} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+          {/* Total Village Count of this Assembly — only the total is entered. */}
+          <form onSubmit={saveVillageCount} className="flex flex-wrap items-end gap-3 p-4 rounded-xl border border-gray-100 bg-gray-50/60" data-testid="assembly-village-count">
+            <div>
+              <Label>Total Village Count</Label>
+              {perms.remove ? (
+                <input value={villageCount} onChange={(e) => setVillageCount(e.target.value.replace(/[^\d]/g, ""))} inputMode="numeric" placeholder="Total villages in this Assembly…"
+                  data-testid="assembly-village-count-input"
+                  className="w-64 bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
+              ) : (
+                <div className="h-10 flex items-center text-sm font-semibold tabular-nums" data-testid="assembly-village-count-value">{villageSaved != null ? Number(villageSaved).toLocaleString("en-IN") : "—"}</div>
+              )}
+            </div>
+            {perms.remove && (
+              <button type="submit" disabled={villageBusy || villageCount === (villageSaved != null ? String(villageSaved) : "")} data-testid="assembly-village-count-save"
+                className="bg-[#164FA3] text-white h-10 px-4 rounded-lg font-bold hover:bg-blue-800 inline-flex items-center justify-center gap-2 disabled:opacity-50">
+                {villageBusy ? <Loader2 size={16} className="animate-spin" /> : null} Save
+              </button>
+            )}
+            <span className="text-xs text-gray-500 pb-2.5">Populated Blocks (★): <b className="text-gray-800 tabular-nums" data-testid="populated-block-count">{blocks.filter((b) => b.populated).length}</b></span>
+          </form>
+
+          {perms.add && <form onSubmit={addBlock} className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
             <div>
               <Label>Block Name <span className="text-red-500">*</span></Label>
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Block name…"
-                className="w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
-            </div>
-            <div>
-              <Label>Population</Label>
-              <input value={population} onChange={(e) => setPopulation(e.target.value.replace(/[^\d]/g, ""))} inputMode="numeric" placeholder="Block population…"
-                data-testid="block-population-input"
                 className="w-full bg-white border border-gray-200 h-10 rounded-lg px-3 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
             </div>
             <button type="submit" disabled={busy}
@@ -219,9 +257,8 @@ function AssemblyBlocksPanel() {
                 <thead className="bg-gray-50 text-left text-xs text-gray-500">
                   <tr>
                     <th className="px-4 py-2.5 font-semibold">Block</th>
-                    <th className="px-4 py-2.5 font-semibold">Population</th>
+                    <th className="px-4 py-2.5 font-semibold">Populated</th>
                     <th className="px-4 py-2.5 font-semibold">ID</th>
-                    <th className="px-4 py-2.5 font-semibold">Villages &amp; Population</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
@@ -239,33 +276,18 @@ function AssemblyBlocksPanel() {
                           </span>
                         ) : b.name_en}
                       </td>
-                      <td className="px-4 py-2.5 text-gray-700" data-testid="block-population">
-                        {popEdit?.id === b.id ? (
-                          <span className="inline-flex items-center gap-1">
-                            <input autoFocus value={popEdit.value} onChange={(e) => setPopEdit({ ...popEdit, value: e.target.value.replace(/[^\d]/g, "") })} inputMode="numeric"
-                              onKeyDown={(e) => { if (e.key === "Enter") savePopulation(b); if (e.key === "Escape") setPopEdit(null); }}
-                              className="w-28 bg-white border border-gray-200 h-8 rounded-lg px-2 text-sm outline-none focus:ring-2 focus:ring-[#164FA3]" />
-                            <button type="button" onClick={() => savePopulation(b)} className="text-xs font-semibold text-emerald-700 px-1.5 py-1 rounded hover:bg-emerald-50">Save</button>
-                            <button type="button" onClick={() => setPopEdit(null)} className="text-xs text-gray-400 px-1 py-1 rounded hover:bg-gray-100">Cancel</button>
-                          </span>
-                        ) : !perms.remove ? (
-                          <span className="tabular-nums">{b.population != null ? Number(b.population).toLocaleString("en-IN") : <span className="text-gray-300">—</span>}</span>
-                        ) : (
-                          <button type="button" onClick={() => setPopEdit({ id: b.id, value: b.population != null ? String(b.population) : "" })} title="Edit population"
-                            className="inline-flex items-center gap-1.5 hover:text-[#164FA3] tabular-nums">
-                            {b.population != null ? Number(b.population).toLocaleString("en-IN") : <span className="text-gray-300">—</span>}
-                            <Pencil size={12} className="text-gray-300" />
-                          </button>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-gray-400 font-mono text-xs">{b.id}</td>
-                      {/* Villages of this Block with each village's population — opens the Villages & Population popup. */}
-                      <td className="px-4 py-2.5" data-testid="block-villages">
-                        <button type="button" onClick={() => setVillagesFor(b)}
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#164FA3]/30 text-[#164FA3] hover:bg-blue-50">
-                          {b.villages_count ? `${b.villages_count} village${b.villages_count === 1 ? "" : "s"} · ${Number(b.villages_population || 0).toLocaleString("en-IN")}` : <><Plus size={13} /> Add villages</>}
+                      {/* ★ Populated — click to mark / unmark; a starred Block is a Populated Block (saved at once). */}
+                      <td className="px-4 py-2.5" data-testid="block-populated">
+                        <button type="button" onClick={() => perms.remove && toggleStar(b)} disabled={!perms.remove || starBusy === b.id}
+                          aria-pressed={!!b.populated} aria-label={b.populated ? `Unmark ${b.name_en} as Populated` : `Mark ${b.name_en} as Populated`}
+                          title={!perms.remove ? (b.populated ? "Populated Block" : "Not marked") : b.populated ? "Populated — click to unmark" : "Click to mark as Populated"}
+                          data-testid="block-star" data-starred={b.populated ? "1" : "0"}
+                          className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-1 rounded-lg ${perms.remove ? "hover:bg-amber-50" : "cursor-default"} ${b.populated ? "text-amber-600" : "text-gray-300"} disabled:opacity-100`}>
+                          <Star size={18} className={b.populated ? "fill-amber-400 text-amber-500" : ""} />
+                          {b.populated ? "Populated" : ""}
                         </button>
                       </td>
+                      <td className="px-4 py-2.5 text-gray-400 font-mono text-xs">{b.id}</td>
                       <td className="px-4 py-2.5 text-right whitespace-nowrap">
                         {perms.edit && nameEdit?.id !== b.id && (
                           <button onClick={() => setNameEdit({ id: b.id, value: b.name_en })} data-testid="block-edit"

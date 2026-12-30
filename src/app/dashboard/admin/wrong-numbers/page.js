@@ -1,5 +1,6 @@
 "use client";
 
+import { AddressLines } from "@/components/AddressFields";
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -299,7 +300,7 @@ function Body({ canDelete, readOnly = false }) {
                     <td className="px-3 py-3 text-xs text-gray-600">{c.district_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.assembly_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.ward_name || "—"}</td>
-                    <td className="px-3 py-3 text-xs text-gray-600 max-w-[160px] truncate" title={c.address || ""}>{c.address || "—"}</td>
+                    <td className="px-3 py-3 text-xs text-gray-600 max-w-[200px]"><AddressLines c={c} clamp /></td>
                     <td className="px-3 py-3 text-xs text-gray-700">{c.caller_name || <span className="text-gray-300">Unassigned</span>}</td>
                     <td className="px-3 py-3 text-xs text-gray-700">{c.marked_by_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{fmt(c.marked_wrong_date)}</td>

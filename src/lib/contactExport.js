@@ -148,8 +148,10 @@ const COLUMNS = [
   { key: "district", header: "District", width: 16, get: (c) => c.district_name || "" },
   { key: "assembly", header: "Assembly", width: 18, get: (c) => c.assembly_name || "" },
   { key: "block", header: "Block", width: 18, get: (c) => c.block_name || "" },
-  { key: "address", header: "Address", width: 30, get: (c) => c.address || "" },
-  { key: "village", header: "Village/City", width: 18, get: (c) => c.village || "" },
+  // Address — three separate columns: House No. / Village Name / Full Address.
+  { key: "house_no", header: "House No.", width: 12, text: true, get: (c) => c.house_no || "" },
+  { key: "village", header: "Village Name", width: 18, get: (c) => c.village || "" },
+  { key: "address", header: "Full Address", width: 30, get: (c) => c.address || "" },
   { key: "pincode", header: "Pincode", width: 11, text: true, get: (c) => c.pincode || "" },
   { key: "qualification", header: "Qualification", width: 22, get: (c) => qualificationLabel(c.qualification, c.education_level) },
   { key: "education_level", header: "Education Level", width: 18, get: (c) => (c.qualification === "literate" ? (qualOnly("literate", c.education_level).split(" – ")[1] || "") : "") },

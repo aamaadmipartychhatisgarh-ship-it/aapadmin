@@ -1,3 +1,4 @@
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { NextResponse } from "next/server";
 import { checkLocationSave } from "@/lib/politicalHierarchy";
 import { checkDesignationLocation } from "@/lib/designationLocation";
@@ -72,10 +73,15 @@ export async function POST(req) {
     await ensureContactApprovalColumns(); // approval_status + created_by_user_id
     await ensureContactDesignationsSchema();
     const existing = await contactCols();
+    // Address: House No. / Village Name / Full Address.
+    const houseNo = String(data.house_no ?? "").trim().slice(0, 100), village = String(data.village ?? "").trim().slice(0, 255);
+    if (houseNo && (await ensureHouseNoColumn())) existing.add("house_no");
     const desired = {
       person_name: person_name.trim(),
       phone_number: phone_number.trim(),
-      address: address || null,
+      address: String(address ?? "").trim() || null,
+      ...(houseNo ? { house_no: houseNo } : {}),
+      ...(village ? { village } : {}),
       designation_id: primaryDesignation,
       // Geography falls back to the caller's OWN territory (session scope) when not supplied.
       zone_id: zone_id || session.user.scope_zone_id || null,
@@ -158,8 +164,9 @@ export async function GET(req) {
     const where = " WHERE c.created_by_user_id = ?";
     const params = [session.user.id];
 
+    const withHouseNo = await ensureHouseNoColumn();
     const rows = await query(
-      `SELECT c.id, c.person_name, c.phone_number, c.address, c.photo_url, c.approval_status,
+      `SELECT c.id, c.person_name, c.phone_number, c.address, c.village${withHouseNo ? ", c.house_no" : ""}, c.photo_url, c.approval_status,
               c.created_by_user_id, c.reviewed_by_user_id, c.reviewed_at, c.rejection_reason, c.created_at,
               (SELECT username FROM users u WHERE u.id = c.created_by_user_id) AS created_by_name,
               (SELECT username FROM users u WHERE u.id = c.reviewed_by_user_id) AS reviewed_by_name,

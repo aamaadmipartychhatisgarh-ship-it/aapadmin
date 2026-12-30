@@ -52,7 +52,7 @@ export const CG_ASSEMBLIES = [
   { name: "Rajnandgaon", requiredWorkers: 8000, aliases: ["Rajnandgaon"] },
   { name: "Sakti", requiredWorkers: 6000, aliases: ["Sakti"] },
   { name: "Sarangarh-Bilaigarh", requiredWorkers: 4000, aliases: ["Sarangarh-Bilaigarh", "Sarangarh Bilaigarh"] },
-  { name: "Sukma", requiredWorkers: 2000, aliases: ["Sukma"] },
+  { name: "Konta", requiredWorkers: 2000, aliases: ["Konta", "Sukma"] },
   { name: "Surajpur", requiredWorkers: 6000, aliases: ["Surajpur"] },
   { name: "Surguja", requiredWorkers: 6000, aliases: ["Surguja"] },
 ];

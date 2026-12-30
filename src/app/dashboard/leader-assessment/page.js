@@ -425,6 +425,8 @@ function AssemblyHeader({ a, status }) {
   const items = [
     ["Total Voters", nfmt(a.total_voters)], ["Male Voters", nfmt(a.male_voters)], ["Female Voters", nfmt(a.female_voters)],
     ["Total Booths", nfmt(a.total_booths)], ["Polling Stations", a.total_polling_stations], ["Zone", a.zone], ["District", a.district],
+    // Populated Block = Blocks of this Assembly marked ★ in Master Data → Assembly-wise Blocks (live count).
+    ["Populated Block", a.populated_blocks != null ? nfmt(a.populated_blocks) : null],
     ["Last Election", a.election_year],
   ];
   return (
@@ -441,7 +443,7 @@ function AssemblyHeader({ a, status }) {
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mt-4">
         {items.map(([k, v]) => (
-          <div key={k} className="bg-white/10 rounded-xl px-3 py-2">
+          <div key={k} className="bg-white/10 rounded-xl px-3 py-2" data-testid={`la-card-${k.toLowerCase().replace(/\s+/g, "-")}`}>
             <div className="text-[11px] text-white/70">{k}</div>
             <div className="font-bold truncate">{v != null && v !== "" ? v : "N/A"}</div>
           </div>

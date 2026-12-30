@@ -10,7 +10,7 @@ export const COLUMN_MAP = {
   assembly: ["vidhansabha", "vidhan sabha", "assembly", "assembly constituency", "constituency", "ac"],
   block: ["block", "mandal", "ward"], // "Block" in the product spec = the `ward` location type
   booth: ["polling booth", "polling station", "booth", "booth no", "booth number"],
-  address: ["address", "village", "gram", "city"],
+  address: ["address", "full address", "village", "gram", "city"],
   designation: ["designation", "position", "role", "padasthapana"],
   membership_no: ["membership no", "membership number", "membership_no", "member id", "member no"],
   worker_type: ["worker type", "type", "employment type"],
@@ -19,7 +19,8 @@ export const COLUMN_MAP = {
   // meaning "part of the address" above; only the exported "Village/City" heading is its own field.
   remarks: ["remarks", "remark", "notes", "remarks/notes", "remarks / notes", "remarks notes"],
   pincode: ["pincode", "pin code", "pin"],
-  village_city: ["village/city", "village / city", "village city"],
+  village_city: ["village/city", "village / city", "village city", "village name"],
+  house_no: ["house no", "house no.", "house number", "house_no", "h.no", "h no", "makan no"],
   qualification: ["qualification", "education", "literacy"],
   education_level: ["education level", "education_level", "level of education"],
   vehicle: ["vehicle"],

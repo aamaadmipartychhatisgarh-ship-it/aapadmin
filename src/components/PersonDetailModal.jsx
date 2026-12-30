@@ -1,5 +1,6 @@
 "use client";
 
+import { AddressFields } from "@/components/AddressFields";
 import { useEffect, useState } from "react";
 import BlockSelect from "@/components/BlockSelect";
 import PoliticalLocationFields from "@/components/PoliticalLocationFields";
@@ -177,9 +178,11 @@ function ContactView({ contact: c }) {
       <MiniDetail icon={MapPin} label="Zone">{c?.zone_name || "—"}</MiniDetail>
       <MiniDetail icon={MapPin} label="Assembly">{c?.assembly_name || "—"}</MiniDetail>
       <MiniDetail icon={MapPin} label="District">{c?.district_name || "—"}</MiniDetail>
-      <MiniDetail icon={Home} label="Village / City">{c?.village || "—"}</MiniDetail>
+      {/* Address — three separate lines: House No. / Village Name / Full Address. */}
+      <MiniDetail icon={Home} label="House No.">{c?.house_no || "—"}</MiniDetail>
+      <MiniDetail icon={Home} label="Village Name">{c?.village || "—"}</MiniDetail>
+      <MiniDetail icon={Building2} label="Full Address" full>{c?.address || "—"}</MiniDetail>
       <MiniDetail icon={Hash} label="Pincode">{c?.pincode || "—"}</MiniDetail>
-      <MiniDetail icon={Building2} label="Address" full>{c?.address || "—"}</MiniDetail>
       <MiniDetail icon={Hash} label="Qualification">{qualificationLabel(c?.qualification, c?.education_level) || "—"}</MiniDetail>
       <MiniDetail icon={Hash} label="Vehicle">{vehicleLabel(c?.vehicle) || "—"}{Number(c?.has_bus) ? " · Bus" : ""}</MiniDetail>
       <MiniDetail icon={UsersIcon} label="Assigned to">{c?.assigned_to_username || "Pool"}</MiniDetail>
@@ -206,6 +209,8 @@ const emptyForm = (c, canEditGeo) => ({
   // Saved wing tags (Master-Data names) — preloaded so they load automatically.
   wings: String(c?.wings || "").split(",").map((w) => w.trim()).filter(Boolean),
   address: c?.address || "",
+  house_no: c?.house_no || "",
+  village: c?.village || "",
   qualification: c?.qualification || "",
   education_level: c?.qualification === "literate" ? (c?.education_level || "") : "",
   vehicle: c?.vehicle || "",
@@ -290,6 +295,9 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
       // actually changed it (and nobody else did meanwhile), so editing another field never
       // rewrites it and a stale form can't revert a newer one.
       address_prev: contact.address || "",
+      // House No. / Village Name with the values this form opened with (an unedited one is not rewritten).
+      house_no: form.house_no, house_no_prev: contact.house_no || "",
+      village: form.village, village_prev: contact.village || "",
       qualification: form.qualification || "",
       education_level: form.qualification === "literate" ? (form.education_level || "") : "",
       vehicle: form.vehicle || "",
@@ -331,7 +339,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
       const dist = districts.find((x) => String(x.id) === String(form.district_id));
       const asm = assemblies.find((x) => String(x.id) === String(form.assembly_id));
       const merged = {
-        ...contact, ...body, address_prev: undefined, remarks_prev: undefined,
+        ...contact, ...body, address_prev: undefined, remarks_prev: undefined, house_no_prev: undefined, village_prev: undefined,
         // Keep wings in the CSV shape the view/list read (body carries an array).
         ...(rowsNow ? { wings: [...new Set(rowsNow.map((r) => r.wing).filter(Boolean))].join(", "), designation_name: desigNames || null } : { wings: (form.wings || []).join(", "), designation_name: desigNames || null }),
         assigned_to_username: caller?.username || null,
@@ -366,7 +374,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
         <Field label="Full Name *" full><input className={inp} value={form.person_name} onChange={(e) => setForm({ ...form, person_name: e.target.value })} /></Field>
         <Field label="Mobile Number *"><input className={phoneDup ? `${inp} border-red-400 ring-1 ring-red-300 bg-red-50` : inp} value={form.phone_number} onChange={(e) => { setForm({ ...form, phone_number: e.target.value }); if (phoneDup) { setPhoneDup(false); setError(""); } }} /></Field>
         {/* Address follows Phone, matching the Add Contact field order. */}
-        <Field label="Address" full><textarea rows={2} className={`${inp} resize-none`} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></Field>
+        <div className="col-span-2"><AddressFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} inp={inp} lbl={lbl} testIdPrefix="pd-addr" /></div>
         <div className="col-span-2"><QualificationField qualification={form.qualification} educationLevel={form.education_level} onChange={(v) => setForm((f) => ({ ...f, ...v }))} /></div>
         <div className="col-span-2"><VehicleField value={form.vehicle} onChange={(v) => setForm((f) => ({ ...f, vehicle: v }))} /></div>
         <div className="col-span-2"><WorkerProfileFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} /></div>

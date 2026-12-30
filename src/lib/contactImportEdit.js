@@ -1,3 +1,4 @@
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { query, getPool } from "@/lib/db";
 import { normalizePhone, resolveLoc, DISTRICT_ALIASES, ASSEMBLY_ALIASES } from "@/lib/workerImport";
 import { norm } from "@/lib/cgGeoAliases";
@@ -44,9 +45,9 @@ const COLS = {
   ...Object.fromEntries(CONTACT_FIELDS.map((f) => [f.key, [normHeader(f.label), ...f.aliases]])),
   new_phone: ["new phone", "new mobile", "new phone number", "new mobile number", "updated phone", "updated mobile"],
 };
-const CLEARABLE = new Set(["address", "pincode", "village", "remarks"]);
+const CLEARABLE = new Set(["address", "pincode", "village", "house_no", "remarks"]);
 const LABEL = {
-  person_name: "Name", phone_number: "Phone", address: "Address", pincode: "Pincode", village: "Village",
+  person_name: "Name", phone_number: "Phone", address: "Full Address", pincode: "Pincode", village: "Village Name", house_no: "House No.",
   remarks: "Remarks", designation: "Designation", district_id: "District", assembly_id: "Assembly",
   zone_id: "Zone", ward_id: "Block", qualification: "Qualification",
   education_level: "Education Level", vehicle: "Vehicle", photo_url: "Photo", assigned_to_user_id: "Assigned Caller", is_completed: "Status",
@@ -109,16 +110,17 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
   // With a Contact ID column the Phone column is the NEW phone value; without one it is
   // the identifier and an optional "New Phone" column carries a replacement number.
   const phoneCol = byId ? idx.phone : idx.new_phone;
-  const EDITABLE = ["name", "address", "pincode", "village", "remarks", "designation", "wing", "district", "assembly", "zone", "block", "qualification", "education_level", "vehicle", "photo_url", "assigned_caller", "status"];
+  const EDITABLE = ["name", "house_no", "address", "pincode", "village", "remarks", "designation", "wing", "district", "assembly", "zone", "block", "qualification", "education_level", "vehicle", "photo_url", "assigned_caller", "status"];
   if (idx.wing !== undefined && idx.designation === undefined) return { error: "The Wing column needs the Designation column next to it (each Wing belongs to the designation in the same position)." };
   const editable = EDITABLE.filter((f) => idx[f] !== undefined);
   if (phoneCol !== undefined) editable.push("phone");
   if (!editable.length) return { error: "No columns to update were found. Add at least one of: " + CONTACT_FIELDS.filter((f) => f.key !== "id").map((f) => f.label).join(", ") + "." };
 
+  if (idx.house_no !== undefined && (await ensureHouseNoColumn())) _cols = undefined;   // the House No. column is added on first use
   const have = await contactColumns();
   const maxLen = await columnLengths();
   const tooLong = (col, v) => maxLen.has(col) && String(v).length > maxLen.get(col);
-  const needCol = { pincode: "pincode", village: "village", remarks: "remarks", address: "address", qualification: "qualification", education_level: "education_level", vehicle: "vehicle", photo_url: "photo_url", zone: "zone_id", block: "ward_id", status: "is_completed", assigned_caller: "assigned_to_user_id" };
+  const needCol = { pincode: "pincode", village: "village", house_no: "house_no", remarks: "remarks", address: "address", qualification: "qualification", education_level: "education_level", vehicle: "vehicle", photo_url: "photo_url", zone: "zone_id", block: "ward_id", status: "is_completed", assigned_caller: "assigned_to_user_id" };
   const unsupported = editable.filter((f) => needCol[f] && !have.has(needCol[f]));
   if (unsupported.length) return { error: `This database has no column for: ${unsupported.join(", ")}.` };
 
@@ -262,7 +264,7 @@ export async function parseImportEdit(rows, scope = null, opts = {}) {
   const liveIds = new Map(); // id -> contact row (in scope)
   const anyIds = new Set();  // id exists at all (scope-independent) → tells "unmatched" from "out of scope"
   const byPhone = new Map(); // last10 -> [contact rows in scope]
-  const cols = ["c.id", "c.person_name", "c.phone_number", ...["address", "pincode", "village", "remarks", "designation_id", "district_id", "assembly_id", "zone_id", "ward_id", "qualification", "education_level", "vehicle", "photo_url", "assigned_to_user_id", "is_completed"].filter((f) => have.has(f)).map((f) => `c.${f}`)];
+  const cols = ["c.id", "c.person_name", "c.phone_number", ...["address", "pincode", "village", "house_no", "remarks", "designation_id", "district_id", "assembly_id", "zone_id", "ward_id", "qualification", "education_level", "vehicle", "photo_url", "assigned_to_user_id", "is_completed"].filter((f) => have.has(f)).map((f) => `c.${f}`)];
   const ids = [...new Set(parsed.filter((r) => r.ident?.kind === "id").map((r) => r.ident.value))];
   if (ids.length) {
     for (let i = 0; i < ids.length; i += 500) {

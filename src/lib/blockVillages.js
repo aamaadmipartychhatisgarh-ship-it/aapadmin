@@ -28,7 +28,66 @@ export async function ensureBlockVillages() {
     KEY idx_bv_block (block_id),
     CONSTRAINT fk_bv_block FOREIGN KEY (block_id) REFERENCES locations (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  // POPULATED (★) — a starred Block is a "Populated Block" (counted on the MLA Profile → Populated Block card). Additive.
+  const pcols = new Set((await query("SHOW COLUMNS FROM block_population")).map((c) => c.Field));
+  if (!pcols.has("populated")) {
+    try { await query("ALTER TABLE block_population ADD COLUMN populated TINYINT(1) NOT NULL DEFAULT 0, ADD COLUMN populated_by INT NULL, ADD COLUMN populated_at DATETIME NULL"); }
+    catch (e) { if (!/duplicate column/i.test(e?.message || "")) throw e; }
+  }
+  // TOTAL VILLAGE COUNT of each Assembly (Master Data → Assembly-wise Blocks; only the total is entered).
+  await query(`CREATE TABLE IF NOT EXISTS assembly_village_count (
+    assembly_id INT NOT NULL PRIMARY KEY,
+    total_villages INT UNSIGNED NULL,
+    updated_by INT NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_avc_assembly FOREIGN KEY (assembly_id) REFERENCES locations (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
   ensured = true;
+}
+
+// ★ on / off for one Block (the row is created when the Block has none yet; Population / villages are untouched).
+export async function setBlockPopulated(blockId, on, by) {
+  await ensureBlockVillages();
+  const v = on ? 1 : 0;
+  await query(
+    `INSERT INTO block_population (block_id, population, populated, populated_by, populated_at) VALUES (?, NULL, ?, ?, NOW())
+     ON DUPLICATE KEY UPDATE populated = VALUES(populated), populated_by = VALUES(populated_by), populated_at = VALUES(populated_at)`,
+    [Number(blockId), v, by ?? null]
+  );
+  return v;
+}
+
+// Number of live (not removed / legacy) Blocks of an Assembly saved with ★ — the Populated Block count.
+export async function populatedBlockCount(assemblyId) {
+  await ensureBlockVillages();
+  const [r] = await query(
+    `SELECT COUNT(*) AS n FROM block_population bp JOIN locations w ON w.id = bp.block_id
+      WHERE bp.populated = 1 AND w.type = 'ward' AND w.parent_id = ? AND COALESCE(w.status,'active') NOT IN ('removed','legacy')`,
+    [Number(assemblyId)]
+  );
+  return Number(r?.n) || 0;
+}
+
+// "" / null → null (cleared); otherwise a whole number 0 … 100000, or an error.
+export function parseVillageCount(v) {
+  if (v === undefined || v === null || String(v).trim() === "") return { value: null };
+  const n = Number(String(v).replace(/[,\s]/g, ""));
+  if (!Number.isInteger(n) || n < 0) return { error: "Total Village Count must be a whole number (0 or more)." };
+  if (n > 100000) return { error: "Total Village Count is too large." };
+  return { value: n };
+}
+export async function getAssemblyVillageCount(assemblyId) {
+  await ensureBlockVillages();
+  const [r] = await query("SELECT total_villages FROM assembly_village_count WHERE assembly_id = ?", [Number(assemblyId)]);
+  return r?.total_villages != null ? Number(r.total_villages) : null;
+}
+export async function setAssemblyVillageCount(assemblyId, value, by) {
+  await ensureBlockVillages();
+  await query(
+    `INSERT INTO assembly_village_count (assembly_id, total_villages, updated_by) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE total_villages = VALUES(total_villages), updated_by = VALUES(updated_by)`,
+    [Number(assemblyId), value, by ?? null]
+  );
 }
 
 const clean = (s) => String(s ?? "").trim().replace(/\s+/g, " ").slice(0, 160);
@@ -47,11 +106,13 @@ export function parsePopulation(v) {
 export async function blockStats(blockIds) {
   await ensureBlockVillages();
   const ids = (blockIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  const out = new Map(ids.map((id) => [id, { population: null, villages_count: 0, villages_population: 0 }]));
+  const out = new Map(ids.map((id) => [id, { population: null, populated: false, villages_count: 0, villages_population: 0 }]));
   if (!ids.length) return out;
   const ph = ids.map(() => "?").join(",");
-  for (const r of await query(`SELECT block_id, population FROM block_population WHERE block_id IN (${ph})`, ids)) {
-    out.get(Number(r.block_id)).population = r.population != null ? Number(r.population) : null;
+  for (const r of await query(`SELECT block_id, population, populated FROM block_population WHERE block_id IN (${ph})`, ids)) {
+    const o = out.get(Number(r.block_id));
+    o.population = r.population != null ? Number(r.population) : null;
+    o.populated = Number(r.populated) === 1;
   }
   for (const r of await query(`SELECT block_id, COUNT(*) AS n, COALESCE(SUM(population), 0) AS pop FROM block_villages WHERE block_id IN (${ph}) GROUP BY block_id`, ids)) {
     const o = out.get(Number(r.block_id));

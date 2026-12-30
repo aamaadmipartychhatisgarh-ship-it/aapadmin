@@ -36,7 +36,7 @@ const ASSEMBLY_ALIASES = {
   aarang: ["Arang"], ahirwara: ["Ahiwara"], raipurnorth: ["Raipur City North"], raipursouth: ["Raipur City South"],
   raipurwest: ["Raipur City West"], raipurrural: ["Raipur City Rural", "Raipur Rural"], mohlamaanpur: ["Mohla-Manpur", "Mohla Manpur"],
   dondilohara: ["Dondi Lohara", "Dondilohara"], sanjaribalod: ["Sanjari Balod", "Sanjari-Balod"], dhamatri: ["Dhamtari"],
-  bindranavagarh: ["Bindrawagarh", "Bindranawagarh"], sukma: ["Konta"], chitrakut: ["Chitrakot"], premnagar: ["Premnagar", "Premnagar (Surajpur)"],
+  bindranavagarh: ["Bindrawagarh", "Bindranawagarh"], konta: ["Sukma"], chitrakut: ["Chitrakot"], premnagar: ["Premnagar", "Premnagar (Surajpur)"],
   baikunthpur: ["Baikunthpur"], manendragarh: ["Manendragarh"],
 };
 const DISTRICT_ALIASES = {
@@ -371,12 +371,49 @@ export function ensureBundledHierarchy() {
       // Then (same once-per-process path) the State level above the Zones.
       const st = await ensureStateLevel();
       if (st?.error) throw new Error(st.error);
+      // Assembly name corrections (each once).
+      await ensureAssemblyRenames();
     } catch (e) {
       console.error("[politicalHierarchy] bundled hierarchy not applied:", e?.sqlMessage || e?.message || e);
       applyPromise = null; // try again on a later request
     }
   })();
   return applyPromise;
+}
+
+// ---- Assembly name corrections ----
+// Each runs ONCE (guarded by location_migrations): the live Assembly row with the old name is renamed in place (same id,
+// so every contact / record pointing at it shows the new name at once), keeping the stored casing style (SUKMA → KONTA,
+// Sukma → Konta). Name copies kept on records that point at that same Assembly id are updated too. Nothing is deleted.
+const ASSEMBLY_RENAMES = [
+  { migration: "rename-assembly-sukma-konta", from: "Sukma", to: "Konta", to_hi: "कोंटा" },
+];
+const SNAPSHOT_TABLES = ["reg_people", "unfiltered_contacts", "influencers", "designation_assignments"];
+async function ensureAssemblyRenames() {
+  for (const r of ASSEMBLY_RENAMES) {
+    // eslint-disable-next-line no-await-in-loop
+    const done = await query("SELECT id FROM location_migrations WHERE name = ? LIMIT 1", [r.migration]);
+    if (done.length) continue;
+    // eslint-disable-next-line no-await-in-loop
+    const rows = await query(`SELECT id, name FROM locations WHERE type = 'assembly' AND LOWER(TRIM(name)) = LOWER(?) AND ${liveSql()}`, [r.from]);
+    const renamed = [];
+    for (const row of rows) {
+      const name = row.name === row.name.toUpperCase() ? r.to.toUpperCase() : r.to;
+      // eslint-disable-next-line no-await-in-loop
+      await query("UPDATE locations SET name = ?, name_hi = ? WHERE id = ? AND type = 'assembly'", [name, r.to_hi, row.id]);
+      for (const t of SNAPSHOT_TABLES) {
+        // eslint-disable-next-line no-await-in-loop
+        const cols = await query("SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME IN ('assembly_id','assembly_name')", [t]);
+        if (cols.length < 2) continue;
+        // eslint-disable-next-line no-await-in-loop
+        await query(`UPDATE ${t} SET assembly_name = ? WHERE assembly_id = ? AND LOWER(TRIM(assembly_name)) = LOWER(?)`, [name, row.id, r.from]);
+      }
+      renamed.push({ id: row.id, from: row.name, to: name });
+    }
+    // eslint-disable-next-line no-await-in-loop
+    await query("INSERT INTO location_migrations (name, applied_by, summary) VALUES (?, NULL, ?)", [r.migration, JSON.stringify({ renamed })]);
+    if (renamed.length) console.log(`[politicalHierarchy] ${r.migration}:`, JSON.stringify(renamed));
+  }
 }
 
 async function applyBundled() {

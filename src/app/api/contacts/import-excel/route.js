@@ -1,3 +1,4 @@
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { NextResponse } from "next/server";
 import { clearAdminAssignmentOnPost } from "@/lib/contactManagedBy";
 import { getServerSession } from "next-auth/next";
@@ -128,6 +129,8 @@ export async function POST(req) {
     }
 
     let added = 0;
+    // The House No. column is added (once) before the transaction — an ALTER inside it would commit early.
+    if (toInsert.some((r) => r.extra?.house_no)) await ensureHouseNoColumn();
     const conn = await getPool().getConnection();
     try {
       await conn.beginTransaction();
@@ -138,7 +141,7 @@ export async function POST(req) {
       // and only for rows whose cells carried a valid value (everything else stays NULL / the column default).
       const [colRows] = await conn.query("SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'contacts'");
       const have = new Set(colRows.map((r) => r.c));
-      const EXTRA = ["remarks", "pincode", "village", "qualification", "education_level", "vehicle", "photo_url", "is_completed", "assigned_to_user_id", "assigned_at", "assigned_by_user_id"].filter((c) => have.has(c));
+      const EXTRA = ["remarks", "pincode", "village", "house_no", "qualification", "education_level", "vehicle", "photo_url", "is_completed", "assigned_to_user_id", "assigned_at", "assigned_by_user_id"].filter((c) => have.has(c));
       const [[mx]] = await conn.query("SELECT COALESCE(MAX(id), 0) AS m FROM contacts");
       const baseCols = ["person_name", "phone_number", "address", "zone_id", "district_id", "assembly_id", "ward_id", "booth_id", "designation_id"];
       const allCols = [...baseCols, ...EXTRA];

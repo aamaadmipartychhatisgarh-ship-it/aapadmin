@@ -24,6 +24,8 @@ import { syncContactWings } from "@/lib/contactWings";
 import { contactEffectiveZoneId, releaseOutOfZoneAssignment } from "@/lib/contactZone";
 import { photoForGeneralEdit } from "@/lib/contactPhotoUrl";
 import { addressForGeneralEdit } from "@/lib/contactAddress";
+import { dropUneditedAddressParts } from "@/lib/addressParts";
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { remarksForGeneralEdit } from "@/lib/contactRemarks";
 import { resolveOrCreateWard } from "@/lib/contactLocation";
 import { deleteLocalUpload } from "@/lib/uploadCleanup";
@@ -283,6 +285,9 @@ export async function PUT(req, { params }) {
     // Bus (yes / no) — the toggle at the bottom of the edit form.
     const bus = normalizeBus(data);
     if (bus.present) { await ensureBusColumn(); data.has_bus = bus.has_bus; }
+    // Address parts (House No. / Village Name): an unedited part is not rewritten (stale-form guard).
+    dropUneditedAddressParts(data);
+    const houseNoOk = "house_no" in data ? await ensureHouseNoColumn() : false;
     // Age / Occupation (+ Private / Business Remark) / Permanent Caller Remark — validated here, saved below.
     const extras = normalizeProfileExtras(data);
     if (extras.error) return NextResponse.json({ message: extras.error }, { status: 400 });
@@ -290,7 +295,7 @@ export async function PUT(req, { params }) {
 
     // Descriptive + geographic details anyone with edit rights may change.
     const DETAIL_FIELDS = ["qualification", "education_level", "vehicle", "has_bus", 
-      "person_name", "phone_number", "pincode", "village", "designation_id",
+      "person_name", "phone_number", "pincode", "village", "house_no", "designation_id",
       // Lok Sabha is no longer a political location: lok_sabha_id is not editable (a stored value is kept as is).
       "zone_id", "district_id", "assembly_id", "ward_id", "booth_id",
     ];
@@ -300,6 +305,7 @@ export async function PUT(req, { params }) {
     // Only touch columns this deployment's schema actually has.
     const existingColumns = await getContactColumns();
     if (bus.present && (await ensureBusColumn())) existingColumns.add("has_bus");   // never skipped by a column list cached before it existed
+    if (houseNoOk) existingColumns.add("house_no");
     // The Remarks column may not exist yet on this deployment: create it so a Remark is never silently dropped.
     if (await ensureContactRemarksColumn()) existingColumns.add("remarks");
     else if ("remarks" in data && String(data.remarks ?? "").trim() !== "") return NextResponse.json({ message: "The Remark could not be saved because the Remarks column is unavailable on this database. Nothing was changed." }, { status: 500 });

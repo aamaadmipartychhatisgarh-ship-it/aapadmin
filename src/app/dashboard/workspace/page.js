@@ -1,5 +1,6 @@
 "use client";
 
+import { AddressFields, AddressLines } from "@/components/AddressFields";
 import WorkerProfileFields, { workerProfileFrom, workerProfileChanges, workerAgeError } from "@/components/contacts/WorkerProfileFields";
 import BlockSelect from "@/components/BlockSelect";
 import PoliticalLocationFields from "@/components/PoliticalLocationFields";
@@ -359,6 +360,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
       person_name: active.person_name || "",
       phone_number: active.phone_number || "",
       address: active.address || "",
+      house_no: active.house_no || "",
+      village: active.village || "",
       designation_id: active.designation_id || "",
       zone_id: active.zone_id || "",
       district_id: active.district_id || "",
@@ -883,6 +886,7 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
           ...(({ designation_id, age, occupation, private_remark, business_remark, permanent_caller_remark, ...rest }) => rest)(edit),   // the single designation is replaced by the Wing + Designation rows
           ...workerProfileChanges(edit, active),   // only the profile fields really changed are sent
           address_prev: active.address || "",
+          house_no_prev: active.house_no || "", village_prev: active.village || "",
           // The locations this contact was opened with: a blank never clears a saved location unless it was there to remove.
           location_prev: { zone_id: active.zone_id || "", district_id: active.district_id || "",
                            assembly_id: active.assembly_id || "", ward_id: active.ward_id || "", ward_name: active.ward_name || "" },
@@ -1359,7 +1363,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                         <span className="truncate">{[active.zone_name, active.district_name, active.ward_name].filter(Boolean).join(" / ")}</span>
                       </div>
                     )}
-                    {active.address && <div className="text-sm text-blue-200 mt-1">{active.address}</div>}
+                    {/* Address — House No. / Village Name / Full Address, each on its own line. */}
+                    {(active.house_no || active.village || active.address) && <AddressLines c={active} className="text-sm text-blue-100 mt-1" labelClass="text-blue-300" />}
                     </div>
                   </div>
                   <div className="text-right">
@@ -1382,12 +1387,8 @@ function WorkspaceBody({ previewingCaller, viewAsCaller }) {
                     placeholder="Phone"
                     className="w-full bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-white placeholder-blue-200 text-sm font-mono outline-none focus:bg-white/20"
                   />
-                  <textarea rows={2}
-                    value={edit.address}
-                    onChange={(e) => setEdit({ ...edit, address: e.target.value })}
-                    placeholder="Address"
-                    className="resize-none w-full bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-white placeholder-blue-200 text-sm outline-none focus:bg-white/20"
-                  />
+                  <AddressFields value={edit} onChange={(patch) => setEdit((e) => ({ ...e, ...patch }))} testIdPrefix="ws-addr"
+                    inp="w-full bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-white placeholder-blue-200 text-sm outline-none focus:bg-white/20" />
                   <div className="bg-white rounded-lg p-2 text-gray-900" data-testid="edit-worker-profile">
                     <WorkerProfileFields value={edit} onChange={(patch) => setEdit((e) => ({ ...e, ...patch }))} />
                   </div>
@@ -2112,7 +2113,7 @@ function initialForm() {
 // Blank state for the inline contact editor — every detail a caller may change.
 function initialEdit() {
   return {
-    person_name: "", phone_number: "", address: "", designation_id: "",
+    person_name: "", phone_number: "", house_no: "", village: "", address: "", designation_id: "",
     zone_id: "", district_id: "", assembly_id: "", ward_name: "",
   };
 }

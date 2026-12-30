@@ -1,3 +1,4 @@
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -27,8 +28,9 @@ export async function GET(request) {
     const params = [];
     if (q) { where += " AND (c.person_name LIKE ? OR c.phone_number LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
     const [{ n }] = await query(`SELECT COUNT(*) AS n FROM contacts c ${where}`, params);
+    const houseNoSel = (await ensureHouseNoColumn()) ? ", c.house_no" : "";
     const rows = await query(
-      `SELECT c.id, c.person_name, c.phone_number, c.address, c.created_at, c.assigned_to_user_id, u.username AS assigned_to_username,
+      `SELECT c.id, c.person_name, c.phone_number, c.address, c.village${houseNoSel}, c.created_at, c.assigned_to_user_id, u.username AS assigned_to_username,
               ${DESIGNATION_NAMES_SQL} AS designation_name
          FROM contacts c LEFT JOIN users u ON u.id = c.assigned_to_user_id
          ${where}

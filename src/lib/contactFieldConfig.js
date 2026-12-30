@@ -11,8 +11,10 @@ export const CONTACT_FIELDS = [
   { key: "id", label: "Contact ID", aliases: ["contact id", "contactid", "contact_id", "id", "sr id", "worker id"], sample: "1234", note: "Identifies the existing contact (preferred). Leave empty / omit the column to match by Mobile Number." },
   { key: "name", label: "Name", aliases: ["name", "person name", "contact name", "full name", "new name", "person_name"], sample: "Ramesh Sahu", note: "Required for a new contact. Cannot be cleared." },
   { key: "phone", label: "Mobile Number", aliases: ["phone", "mobile", "phone number", "mobile number", "phone no", "mobile no", "contact number", "mobile no.", "phone_number", "contact no"], sample: "9876543210", note: "10-digit mobile. Matched on the last 10 digits, so +91 / 0 / spaces do not matter." },
-  { key: "address", label: "Address", aliases: ["address", "new address"], sample: "Ward 4, Abhanpur", note: "Blank = unchanged. [clear] empties it." },
-  { key: "village", label: "Village/City", aliases: ["village", "gram", "village/city", "village / city", "village city", "city"], sample: "Abhanpur", note: "Blank = unchanged. [clear] empties it." },
+  // Address — three separate fields: House No. / Village Name / Full Address (older "Address" / "Village/City" headings still import).
+  { key: "house_no", label: "House No.", aliases: ["house no", "house no.", "house number", "house_no", "h.no", "h no", "makan no"], sample: "12", note: "Blank = unchanged. [clear] empties it." },
+  { key: "village", label: "Village Name", aliases: ["village name", "village", "gram", "village/city", "village / city", "village city", "city"], sample: "Abhanpur", note: "Blank = unchanged. [clear] empties it." },
+  { key: "address", label: "Full Address", aliases: ["full address", "address", "new address"], sample: "Ward 4, Abhanpur", note: "Blank = unchanged. [clear] empties it." },
   { key: "pincode", label: "Pincode", aliases: ["pincode", "pin code", "pin"], sample: "492001", note: "6 digits. Blank = unchanged. [clear] empties it." },
   { key: "qualification", label: "Qualification", aliases: ["qualification", "education", "literacy"], sample: "Literate", note: "Illiterate or Literate (the exported \"Literate – 12th\" form is accepted too). Blank = unchanged." },
   { key: "education_level", label: "Education Level", aliases: ["education level", "education_level", "level of education"], sample: "12th", note: "8th, 10th, 12th, Graduate or Post Graduate or Above - only for Literate. Blank = unchanged." },

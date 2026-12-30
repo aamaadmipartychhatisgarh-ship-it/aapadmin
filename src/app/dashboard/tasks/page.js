@@ -21,13 +21,14 @@ import { DURATION_PRESETS, DURATION_DAYS, addDays, daysBetween } from "@/lib/tas
 const SHOW_COMPLETED_KEY = "tasks_show_completed";
 
 // "Show in portal" window presets — how long a new task stays visible after it starts showing.
+// SHOW FOR — exactly these choices (no others): 1–6 Hours, or Custom Hours (any whole number of hours). Counted from "Show from".
 const SHOW_PRESETS = [
-  { k: "always", l: "Always (no time limit)" },
-  { k: "1h", l: "1 Hour", h: 1 }, { k: "3h", l: "3 Hours", h: 3 }, { k: "6h", l: "6 Hours", h: 6 },
-  { k: "12h", l: "12 Hours", h: 12 }, { k: "1d", l: "1 Day", h: 24 }, { k: "2d", l: "2 Days", h: 48 },
-  { k: "3d", l: "3 Days", h: 72 }, { k: "1w", l: "1 Week", h: 168 },
-  { k: "end", l: "Until task end date" }, { k: "custom", l: "Custom date & time" },
+  { k: "1h", l: "1 Hour", h: 1 }, { k: "2h", l: "2 Hours", h: 2 }, { k: "3h", l: "3 Hours", h: 3 },
+  { k: "4h", l: "4 Hours", h: 4 }, { k: "5h", l: "5 Hours", h: 5 }, { k: "6h", l: "6 Hours", h: 6 },
+  { k: "custom", l: "Custom Hours" },
 ];
+const MAX_CUSTOM_HOURS = 8760; // one year
+const validCustomHours = (v) => { const n = Number(v); return Number.isInteger(n) && n >= 1 && n <= MAX_CUSTOM_HOURS ? n : null; };
 // Wall-clock "YYYY-MM-DDTHH:MM" math (no timezone shifts — the values are India time as typed).
 const nowLocalInput = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16); // India time, whatever the device clock zone
 const addHoursLocal = (v, h) => { const d = new Date(`${v}:00Z`); if (isNaN(d)) return ""; d.setUTCHours(d.getUTCHours() + h); return d.toISOString().slice(0, 16); };
@@ -535,10 +536,12 @@ function SumCard({ label, value, accent, danger }) {
 // stripped out before the payload is built.
 let subKeySeq = 0;
 // show_mode: this subtask's own SHOW FOR duration ("" = not chosen yet — required). An existing subtask opens as its stored
-// end time ("custom") or "always".
+// window (kept / kept_until) until its Show For is changed.
+// An existing subtask keeps its stored window (kept_until; "" = no time limit) unless its Show For is changed.
 const newSub = (title = "", id = null, show_for = null, visible_until = null, isNew = true) => ({
   id, title, show_for: show_for || { users: [], designations: [] },
-  show_mode: isNew ? "" : visible_until ? "custom" : "always", visible_until: toInputDt(visible_until) || "",
+  show_mode: "", custom_hours: "", visible_until: "",
+  kept: !isNew, kept_until: isNew ? "" : (toInputDt(visible_until) || ""),
   _k: `sk${++subKeySeq}`,
 });
 const sfCount = (sf) => (sf?.users?.length || 0) + (sf?.designations?.length || 0);
@@ -638,7 +641,8 @@ function AddTaskModal({ onClose, onSaved, editing }) {
         title: editing.title || "",
         priority: editing.priority || "medium",
         start_date, duration_preset, duration_days,
-        show_mode: editing.visible_until ? "custom" : "always",
+        // An existing task keeps its saved Show For window unless the duration is changed here (show_kept).
+        show_mode: "", custom_hours: "", show_kept: true,
         visible_from: toInputDt(editing.visible_from) || "",
         visible_until: toInputDt(editing.visible_until) || "",
         // Multi-assign is an array of user-id strings. An existing task carries at
@@ -651,7 +655,7 @@ function AddTaskModal({ onClose, onSaved, editing }) {
     return {
       title: "", priority: "medium",
       start_date: todayStr, duration_preset: "one_week", duration_days: DURATION_DAYS.one_week,
-      show_mode: "", visible_from: nowLocalInput(), visible_until: "",   // Show For must be chosen
+      show_mode: "", custom_hours: "", show_kept: false, visible_from: nowLocalInput(), visible_until: "",   // Show For must be chosen
       assigned_user_ids: [], assigned_to_team_id: "",
       show_for: { users: [], designations: [] },
     };
@@ -667,10 +671,10 @@ function AddTaskModal({ onClose, onSaved, editing }) {
   // Show-in-portal window → the visible_until actually sent.
   const showPreset = SHOW_PRESETS.find((p) => p.k === form.show_mode);
   const showFrom = form.visible_from || "";
-  const showUntil = (form.show_mode === "always" || !form.show_mode) ? ""
-    : form.show_mode === "custom" ? form.visible_until
-    : form.show_mode === "end" ? (endDate ? `${endDate}T23:59` : "")
-    : (showFrom ? addHoursLocal(showFrom, showPreset?.h || 0) : "");
+  const showHours = form.show_mode === "custom" ? validCustomHours(form.custom_hours) : (showPreset?.h || null);
+  const showUntil = form.show_kept && !form.show_mode ? form.visible_until
+    : !form.show_mode || !showHours ? ""
+    : addHoursLocal(showFrom || nowLocalInput(), showHours);
 
   // Checklist builder — unlimited items. Existing items keep their id so their
   // completion state survives an edit; new rows have id null. Blank rows are
@@ -709,11 +713,9 @@ function AddTaskModal({ onClose, onSaved, editing }) {
   const setSubShow = (k, patch) => setSubtasks((s) => s.map((x) => (x._k === k ? { ...x, ...patch } : x)));
   // A subtask's show-until from its own Show For choice (durations count from the task's show-from, else now).
   const subUntil = (x) => {
-    if (!x.show_mode || x.show_mode === "always") return "";
-    if (x.show_mode === "custom") return x.visible_until;
-    if (x.show_mode === "end") return endDate ? `${endDate}T23:59` : "";
-    const p = SHOW_PRESETS.find((q) => q.k === x.show_mode);
-    return addHoursLocal(showFrom || nowLocalInput(), p?.h || 0);
+    if (!x.show_mode) return x.kept ? x.kept_until : "";
+    const h = x.show_mode === "custom" ? validCustomHours(x.custom_hours) : SHOW_PRESETS.find((q) => q.k === x.show_mode)?.h;
+    return h ? addHoursLocal(showFrom || nowLocalInput(), h) : "";
   };
   const addSub = () => setSubtasks((s) => [...s, newSub()]);
   const removeSub = (k) => setSubtasks((s) => (s.length === 1 ? [newSub()] : s.filter((x) => x._k !== k)));
@@ -731,20 +733,18 @@ function AddTaskModal({ onClose, onSaved, editing }) {
       if (!Number.isFinite(dd) || dd < 1) e.duration = "Enter a valid duration (at least 1 day).";
     }
     if (endDate && form.start_date && endDate < form.start_date) e.duration = "End date cannot be before the start date.";
-    if (!form.show_mode) e.window = "Select Show For — how long this task stays on the users' dashboards.";
-    else if (form.show_mode !== "always") {
-      if (!showUntil) e.window = form.show_mode === "custom" ? "Choose until when the task should show." : "Set the start date / duration first.";
-      else if (showFrom && showUntil <= showFrom) e.window = "Show-until must be after show-from.";
-      else if (showUntil <= nowLocalInput()) e.window = "This time is already over — choose a later time.";
-    }
+    if (!form.show_mode) { if (!form.show_kept) e.window = "Select Show For — how long this task stays on the users' dashboards."; }
+    else if (form.show_mode === "custom" && !validCustomHours(form.custom_hours)) e.window = `Enter the number of hours (a whole number from 1 to ${MAX_CUSTOM_HOURS}).`;
+    else if (!showUntil) e.window = "Choose when the task starts showing.";
+    else if (showUntil <= nowLocalInput()) e.window = "This time is already over — choose a later Show from or more hours.";
     // Every subtask needs its own Show For too.
     const subErr = {};
     for (const x of subtasks) {
       if (!x.title.trim()) continue;
       const u = subUntil(x);
-      if (!x.show_mode) subErr[x._k] = "Select Show For";
-      else if (x.show_mode !== "always" && !u) subErr[x._k] = x.show_mode === "custom" ? "Choose until when" : "Set the task dates first";
-      else if (x.show_mode !== "always" && u <= nowLocalInput()) subErr[x._k] = "This time is already over";
+      if (!x.show_mode) { if (!x.kept) subErr[x._k] = "Select Show For"; }
+      else if (x.show_mode === "custom" && !validCustomHours(x.custom_hours)) subErr[x._k] = "Enter the hours";
+      else if (!u || u <= nowLocalInput()) subErr[x._k] = "This time is already over";
     }
     if (Object.keys(subErr).length) { e.subs = subErr; e.subsMsg = "Select Show For for every subtask."; }
     // An assignee is required: at least one user, or a whole team.
@@ -766,7 +766,8 @@ function AddTaskModal({ onClose, onSaved, editing }) {
     // Build ONE payload whose keys match the /api/tasks contract exactly.
     // Dedup + stringify assignee ids so no duplicate/blank id is ever sent.
     const assignedToUserIds = [...new Set(form.assigned_user_ids.map((x) => String(x).trim()).filter(Boolean))];
-    const cleanSubs = subtasks.map((s) => ({ id: s.id ?? null, title: s.title.trim(), show_for: s.show_for, visible_until: subUntil(s), show_always: s.show_mode === "always" })).filter((s) => s.title);
+    // An untouched existing subtask keeps its stored window ("" = no time limit, as it was saved).
+    const cleanSubs = subtasks.map((s) => ({ id: s.id ?? null, title: s.title.trim(), show_for: s.show_for, visible_until: subUntil(s), show_always: !s.show_mode && s.kept && !s.kept_until })).filter((s) => s.title);
     // Derive the (now hidden) title: keep the existing one on edit; for a new
     // task use its first checklist line, else a dated default. Never empty, so
     // the backend's required title is always satisfied.
@@ -782,9 +783,10 @@ function AddTaskModal({ onClose, onSaved, editing }) {
       deadline: endDate,
       assigned_to_team_id: form.assigned_to_team_id || "",
       subtasks: cleanSubs,
-      visible_from: form.show_mode === "always" && !editing ? "" : showFrom,
+      // Untouched on edit → the saved window is sent back unchanged (an "always" task stays always).
+      visible_from: showFrom,
       visible_until: showUntil,
-      show_always: form.show_mode === "always",
+      show_always: !form.show_mode && form.show_kept && !form.visible_until,
       show_for: form.show_for,
     };
     // Create fans out to every selected user (server makes one task each).
@@ -923,33 +925,36 @@ function AddTaskModal({ onClose, onSaved, editing }) {
               <div>
                 <label className="text-xs text-gray-500">Show for <span className="text-red-500">*</span></label>
                 <select data-testid="task-show-mode" className={`${inp} mt-1 ${fieldErr.window && !form.show_mode ? errInp : ""}`} value={form.show_mode}
-                  onChange={(e) => setForm((f) => ({ ...f, show_mode: e.target.value, visible_from: f.visible_from || nowLocalInput() }))}>
-                  <option value="" disabled>Select duration…</option>
+                  onChange={(e) => setForm((f) => ({ ...f, show_mode: e.target.value, visible_from: f.show_kept || !f.visible_from ? nowLocalInput() : f.visible_from }))}>
+                  <option value="" disabled>{form.show_kept ? "Keep current…" : "Select duration…"}</option>
                   {SHOW_PRESETS.map((p) => <option key={p.k} value={p.k}>{p.l}</option>)}
                 </select>
+                {form.show_mode === "custom" && (
+                  <input data-testid="task-custom-hours" type="number" min={1} max={MAX_CUSTOM_HOURS} step={1} inputMode="numeric" placeholder="Number of hours"
+                    className={`${inp} mt-2 ${fieldErr.window && !validCustomHours(form.custom_hours) ? errInp : ""}`}
+                    value={form.custom_hours} onChange={(e) => setForm({ ...form, custom_hours: e.target.value })} />
+                )}
               </div>
-              {form.show_mode && form.show_mode !== "always" && (
+              {form.show_mode && (
                 <div>
                   <label className="text-xs text-gray-500">Show from</label>
                   <input data-testid="task-show-from" type="datetime-local" className={`${inp} mt-1`} value={form.visible_from} onChange={(e) => setForm({ ...form, visible_from: e.target.value })} />
                 </div>
               )}
-              {form.show_mode && form.show_mode !== "always" && (
+              {form.show_mode && (
                 <div>
                   <label className="text-xs text-gray-500">Show until</label>
-                  {form.show_mode === "custom" ? (
-                    <input data-testid="task-show-until" type="datetime-local" className={`${inp} mt-1 ${fieldErr.window ? errInp : ""}`} value={form.visible_until} onChange={(e) => setForm({ ...form, visible_until: e.target.value })} />
-                  ) : (
-                    <div className={`${inp} mt-1 bg-gray-50 text-gray-500 flex items-center`}>{showUntil ? fmtWindowDt(showUntil) : "—"}</div>
-                  )}
+                  <div data-testid="task-show-until" className={`${inp} mt-1 bg-gray-50 text-gray-500 flex items-center`}>{showUntil ? fmtWindowDt(showUntil) : "—"}</div>
                 </div>
               )}
             </div>
             <div className="flex items-center justify-between text-xs gap-2">
-              <span className="text-gray-400">
-                {!form.show_mode ? "Required — choose how long the task shows. Each subtask has its own Show For below."
-                  : form.show_mode === "always" ? "The task stays in the portal until it is deleted."
-                  : showUntil ? `Shown to the assignee ${showFrom ? `from ${fmtWindowDt(showFrom)} ` : ""}until ${fmtWindowDt(showUntil)} — then removed from the portal automatically.` : ""}
+              <span className="text-gray-400" data-testid="task-show-hint">
+                {!form.show_mode
+                  ? (form.show_kept
+                    ? (form.visible_until ? `Currently shown until ${fmtWindowDt(form.visible_until)} — kept unless you choose a new duration.` : "Currently shown with no time limit — kept unless you choose a duration.")
+                    : "Required — choose how long the task shows. Each subtask has its own Show For below.")
+                  : showUntil ? `Shown to the assignee ${showFrom ? `from ${fmtWindowDt(showFrom)} ` : ""}until ${fmtWindowDt(showUntil)} (${showHours} hour${showHours === 1 ? "" : "s"}) — then removed from the portal automatically.` : ""}
               </span>
               {fieldErr.window && <span className="text-red-600">{fieldErr.window}</span>}
             </div>
@@ -970,15 +975,17 @@ function AddTaskModal({ onClose, onSaved, editing }) {
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSub(); } }}
                   />
                   {/* This subtask's own Show For DURATION (required) — independent of the task's. */}
-                  <select data-testid={`sub-show-mode-${i}`} value={s.show_mode} title="Show For — how long this subtask stays on the dashboard"
-                    onChange={(e) => setSubShow(s._k, { show_mode: e.target.value, visible_until: e.target.value === "custom" ? (s.visible_until || "") : s.visible_until })}
+                  <select data-testid={`sub-show-mode-${i}`} value={s.show_mode}
+                    title={s.kept && !s.show_mode ? (s.kept_until ? `Currently shown until ${fmtWindowDt(s.kept_until)} — kept unless changed` : "Currently no time limit — kept unless changed") : "Show For — how long this subtask stays on the dashboard"}
+                    onChange={(e) => setSubShow(s._k, { show_mode: e.target.value })}
                     className={`w-32 shrink-0 border rounded-lg px-2 py-2 text-xs outline-none focus:ring-2 focus:ring-[#164FA3] ${fieldErr.subs?.[s._k] ? "border-red-400 bg-red-50" : "border-gray-200"}`}>
-                    <option value="" disabled>Show for *</option>
+                    <option value="" disabled>{s.kept ? "Keep current" : "Show for *"}</option>
                     {SHOW_PRESETS.map((p) => <option key={p.k} value={p.k}>{p.l}</option>)}
                   </select>
                   {s.show_mode === "custom" && (
-                    <input type="datetime-local" data-testid={`sub-show-until-${i}`} value={s.visible_until} onChange={(e) => setSubShow(s._k, { visible_until: e.target.value })}
-                      className="w-44 shrink-0 border border-gray-200 rounded-lg px-2 py-2 text-xs outline-none focus:ring-2 focus:ring-[#164FA3]" />
+                    <input type="number" min={1} max={MAX_CUSTOM_HOURS} step={1} inputMode="numeric" placeholder="Hours" data-testid={`sub-custom-hours-${i}`}
+                      value={s.custom_hours} onChange={(e) => setSubShow(s._k, { custom_hours: e.target.value })}
+                      className="w-20 shrink-0 border border-gray-200 rounded-lg px-2 py-2 text-xs outline-none focus:ring-2 focus:ring-[#164FA3]" />
                   )}
                   {/* This subtask's own Show For (who). */}
                   <ShowForPicker compact value={s.show_for} onChange={(v) => setSubShowFor(s._k, v)} users={users} designations={designations} testId={`sub-showfor-${i}`} />

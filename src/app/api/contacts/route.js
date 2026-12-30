@@ -1,3 +1,4 @@
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { parseIdList } from "@/lib/idList";
 import { checkLocationSave } from "@/lib/politicalHierarchy";
 import { checkDesignationLocation } from "@/lib/designationLocation";
@@ -435,11 +436,16 @@ export async function POST(req) {
     const wantsRemarks = typeof data.remarks === "string" && data.remarks.trim() !== "";
     if (await ensureContactRemarksColumn()) existing.add("remarks");
     if (bus.present && (await ensureBusColumn())) existing.add("has_bus");
+    // Address: House No. / Village Name / Full Address (three separate fields).
+    const houseNo = String(data.house_no ?? "").trim().slice(0, 100), village = String(data.village ?? "").trim().slice(0, 255);
+    if (houseNo && (await ensureHouseNoColumn())) existing.add("house_no");
     else if (wantsRemarks) return NextResponse.json({ message: "The Remark could not be saved because the Remarks column is unavailable on this database. Nothing was changed." }, { status: 500 });
     const desired = {
       person_name: person_name.trim(),
       phone_number: phone_number.trim(),
-      address: address || null,
+      address: String(address ?? "").trim() || null,
+      ...(houseNo ? { house_no: houseNo } : {}),
+      ...(village ? { village } : {}),
       // Remarks / Notes entered in Add Contact: saved exactly as typed (blank = none).
       ...(typeof data.remarks === "string" && data.remarks.trim() ? { remarks: data.remarks.slice(0, 5000) } : {}),
       designation_id: primaryDesignation,

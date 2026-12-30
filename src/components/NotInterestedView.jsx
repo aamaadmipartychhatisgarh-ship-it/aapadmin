@@ -1,5 +1,6 @@
 "use client";
 
+import { AddressLines } from "@/components/AddressFields";
 import { useEffect, useRef, useState } from "react";
 import { Search, Loader2, HeartCrack, RotateCcw } from "lucide-react";
 import Avatar from "@/components/Avatar";
@@ -224,7 +225,7 @@ export default function NotInterestedView({ session, onCount }) {
                     <td className="px-3 py-3 text-xs text-gray-600">{c.zone_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.district_name || "—"}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{c.assembly_name || "—"}</td>
-                    <td className="px-3 py-3 text-xs text-gray-600 max-w-[160px] truncate" title={c.address || ""}>{c.address || "—"}</td>
+                    <td className="px-3 py-3 text-xs text-gray-600 max-w-[200px]"><AddressLines c={c} clamp /></td>
                     <td className="px-3 py-3 text-xs text-gray-700">{statusLabel(c)}</td>
                     <td className="px-3 py-3 text-xs text-gray-700">{c.assigned_caller_name || <span className="text-gray-300">Pool</span>}</td>
                     <td className="px-3 py-3 text-xs text-gray-600">{fmt(c.last_call_date)}</td>

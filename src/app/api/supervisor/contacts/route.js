@@ -1,3 +1,4 @@
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { parseIdList } from "@/lib/idList";
 import { NextResponse } from "next/server";
 import { busFilterSql } from "@/lib/contactBus";
@@ -394,7 +395,12 @@ export async function POST(req) {
     if (veh.present) add("vehicle", veh.vehicle);
     add("person_name", person_name.trim());
     add("phone_number", phone_number.trim());
-    add("address", address || null);
+    add("address", String(address ?? "").trim() || null);
+    // House No. / Village Name — the other two address lines.
+    { const hn = String(data.house_no ?? "").trim().slice(0, 100), vg = String(data.village ?? "").trim().slice(0, 255);
+      if (hn && (await ensureHouseNoColumn())) existingColumns.add("house_no");
+      if (hn) add("house_no", hn);
+      if (vg) add("village", vg); }
     // Remarks / Notes entered in Add Contact: saved exactly as typed (blank = none).
     if (typeof data.remarks === "string" && data.remarks.trim()) add("remarks", data.remarks.slice(0, 5000));
     add("designation_id", designationIds[0] || null); // primary = first (multi below)

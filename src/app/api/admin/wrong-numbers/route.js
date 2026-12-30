@@ -1,3 +1,4 @@
+import { ensureHouseNoColumn } from "@/lib/contactHouseNo";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -132,9 +133,10 @@ export async function GET(req) {
       unfRows = ur.map((r) => ({ ...r, id: `u${r.id}`, unfiltered_id: r.id, row_type: "unfiltered", source: "unfiltered_calls", source_label: "Unfiltered Calls" }));
     }
 
+    const houseNoSel = (await ensureHouseNoColumn()) ? ", c.house_no" : "";
     const rows = !(await hasWrongNumberColumn()) ? [] : await query(
       `SELECT * FROM (
-        SELECT c.id, c.person_name, c.phone_number, c.address, c.assigned_to_user_id,
+        SELECT c.id, c.person_name, c.phone_number, c.address, c.village${houseNoSel}, c.assigned_to_user_id,
               u.username AS caller_name,
               COALESCE(NULLIF(TRIM(w.position), ''), dsg.name) AS designation_name,
               COALESCE(lz.name, dz.name) AS zone_name, ld.name AS district_name,

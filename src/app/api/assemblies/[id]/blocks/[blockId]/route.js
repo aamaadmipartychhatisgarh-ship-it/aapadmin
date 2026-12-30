@@ -1,3 +1,4 @@
+import { setBlockPopulated, populatedBlockCount } from "@/lib/blockVillages";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
@@ -48,6 +49,12 @@ export async function PATCH(req, { params }) {
     }
     if (d.name_hi !== undefined) { sets.push("name_hi = ?"); vals.push(String(d.name_hi || "").replace(/\s+/g, " ").trim().slice(0, 190) || null); }
     if (d.status !== undefined) { sets.push("status = ?"); vals.push(d.status === "inactive" ? "inactive" : "active"); }
+    // ★ Populated (stored in block_population): a starred Block is a Populated Block.
+    if (d.populated !== undefined) {
+      const on = await setBlockPopulated(blockId, d.populated === true || d.populated === 1 || d.populated === "1", session.user.id);
+      logAudit(session, { action: on ? "block.populated_on" : "block.populated_off", entityType: "location", entityId: String(blockId), details: { assembly_id: Number(id) } });
+      if (!sets.length && d.population === undefined) return NextResponse.json({ ok: true, populated: !!on, populated_blocks: await populatedBlockCount(id) });
+    }
     // Population (stored in block_population, not in locations).
     if (d.population !== undefined) {
       const pop = parsePopulation(d.population);

@@ -32,6 +32,7 @@ import CallActionIcons from "@/components/CallActionIcons";
 import { hasMemberName } from "@/lib/memberWorkflowShared";
 import Avatar from "@/components/Avatar";
 import ProfilePhoto from "@/components/ProfilePhoto";
+import { AddressFields, AddressLines } from "@/components/AddressFields";
 
 const PAGE_SIZE = 50; // contacts per page — keeps each query light on big tables
 
@@ -1406,7 +1407,7 @@ export default function ContactsModule({ session, mode }) {
                   {/* Show the FULL current address (wraps up to ~3 lines) so an
                       updated long address never looks cut off / partial; the
                       value comes straight from the DB record (c.address). */}
-                  <td className="px-4 py-3 text-gray-600 min-w-[180px] max-w-[280px]"><div className="whitespace-normal break-words line-clamp-3" title={c.address || ""}>{c.address || "—"}</div></td>
+                  <td className="px-4 py-3 text-gray-600 min-w-[180px] max-w-[280px]"><AddressLines c={c} className="text-xs line-clamp-4" /></td>
                   <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{qualificationLabel(c.qualification, c.education_level) || "—"}</td>
                   <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{vehicleLabel(c.vehicle) || "—"}</td>
                   <td className="px-4 py-3 whitespace-nowrap" data-testid="rfa-status-cell">
@@ -1686,21 +1687,24 @@ function ContactTaskModal({ contact, users, onClose, onSaved }) {
     priority: "medium",
     deadline: "",
     assigned_to_user_id: contact.assigned_to_user_id || "",
-    show_for: "",   // SHOW FOR — required: how long the task stays on the dashboard (hours), or "always"
+    show_for: "",   // SHOW FOR — required: 1–6 hours, or "custom" (custom_hours)
+    custom_hours: "",
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   async function save() {
     if (!form.show_for) { setError("Select Show For — how long this task stays on the dashboard."); return; }
+    const hours = form.show_for === "custom" ? Number(form.custom_hours) : Number(form.show_for);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 8760) { setError("Enter the number of hours (a whole number from 1 to 8760)."); return; }
     setSaving(true); setError("");
-    const { show_for, ...rest } = form;
+    const { show_for: _sf, custom_hours: _ch, ...rest } = form;
     // India-time wall clock "YYYY-MM-DDTHH:MM", like the Tasks page.
-    const until = show_for === "always" ? "" : new Date(Date.now() + 330 * 60000 + Number(show_for) * 3600000).toISOString().slice(0, 16);
+    const until = new Date(Date.now() + 330 * 60000 + hours * 3600000).toISOString().slice(0, 16);
     const r = await fetch("/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...rest, contact_id: contact.id, district_id: contact.district_id || null, visible_until: until, show_always: show_for === "always" }),
+      body: JSON.stringify({ ...rest, contact_id: contact.id, district_id: contact.district_id || null, visible_until: until, show_always: false }),
     });
     if (r.ok) { onSaved(); return; }
     const d = await r.json().catch(() => ({}));
@@ -1725,15 +1729,19 @@ function ContactTaskModal({ contact, users, onClose, onSaved }) {
         </div>
         <select className={inp} value={form.show_for} onChange={(e) => setForm({ ...form, show_for: e.target.value })} data-testid="contact-task-show-for" aria-label="Show For">
           <option value="" disabled>Show For * — how long it stays on the dashboard…</option>
-          {[["24", "1 Day"], ["72", "3 Days"], ["168", "1 Week"], ["336", "2 Weeks"], ["720", "30 Days"], ["always", "Always (no time limit)"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          {[["1", "1 Hour"], ["2", "2 Hours"], ["3", "3 Hours"], ["4", "4 Hours"], ["5", "5 Hours"], ["6", "6 Hours"], ["custom", "Custom Hours"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
+        {form.show_for === "custom" && (
+          <input type="number" min={1} max={8760} step={1} inputMode="numeric" className={inp} placeholder="Number of hours *" data-testid="contact-task-custom-hours"
+            value={form.custom_hours} onChange={(e) => setForm({ ...form, custom_hours: e.target.value })} />
+        )}
         <select className={inp} value={form.assigned_to_user_id} onChange={(e) => setForm({ ...form, assigned_to_user_id: e.target.value })}>
           <option value="">Assign to caller (optional)…</option>
           {users.map((u) => <option key={u.id} value={u.id}>{u.username}{u.caller_type === "temporary" ? " (Temporary)" : ""}</option>)}
         </select>
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
-          <button onClick={save} disabled={saving || !form.title || !form.show_for} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">{saving ? "Saving…" : "Assign Task"}</button>
+          <button onClick={save} disabled={saving || !form.title || !form.show_for || (form.show_for === "custom" && !form.custom_hours)} className="px-4 py-2 text-sm bg-[#164FA3] hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg font-semibold">{saving ? "Saving…" : "Assign Task"}</button>
         </div>
       </div>
     </div>
@@ -1785,6 +1793,8 @@ function contactToForm(contact, canEditGeo) {
     person_name: contact.person_name || "",
     phone_number: contact.phone_number || "",
     address: contact.address || "",
+    house_no: contact.house_no || "",
+    village: contact.village || "",
     // Qualification — preload the saved values (Illiterate never carries a level).
     qualification: contact.qualification || "",
     education_level: contact.qualification === "literate" ? (contact.education_level || "") : "",
@@ -1952,6 +1962,9 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
       address: form.address,
       // The address the form was opened with — written only if the user changed it (see the server rule).
       address_prev: contact.address || "",
+      // House No. / Village Name with the values this form opened with (an unedited one is not rewritten).
+      house_no: form.house_no, house_no_prev: contact.house_no || "",
+      village: form.village, village_prev: contact.village || "",
       qualification: form.qualification || "",
       education_level: form.qualification === "literate" ? (form.education_level || "") : "",
       vehicle: form.vehicle || "",
@@ -2030,7 +2043,7 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
         {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-lg p-2 text-sm">{error}</div>}
         <input className={inp} placeholder="Person name *" value={form.person_name} onChange={(e) => setForm({ ...form, person_name: e.target.value })} />
         <input className={inp} placeholder="Phone number *" value={form.phone_number} onChange={(e) => setForm({ ...form, phone_number: e.target.value })} />
-        <textarea rows={2} className={`${inp} resize-none`} placeholder="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+        <AddressFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} inp={inp} testIdPrefix="edit-addr" />
         <QualificationField qualification={form.qualification} educationLevel={form.education_level} onChange={(v) => setForm((f) => ({ ...f, ...v }))} />
         <VehicleField value={form.vehicle} onChange={(v) => setForm((f) => ({ ...f, vehicle: v }))} />
         <WorkerProfileFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
@@ -2100,7 +2113,7 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
   const districtLocked = !!(territory && territory.district); // district/assembly anchor → fixed
   const zoneLevel = !!(territory && (territory.level === "zone" || territory.level === "multi")); // may pick a district in-zone
   const [form, setForm] = useState({
-    person_name: "", phone_number: "", address: "", remarks: "",
+    person_name: "", phone_number: "", house_no: "", village: "", address: "", remarks: "",
     designation_rows: [{ designation_id: preset?.designation_id ? String(preset.designation_id) : "", wing: preset?.wing || "" }], photo_url: "",
     qualification: "", education_level: "", vehicle: "", has_bus: 0, age: "", occupation: "", private_remark: "", business_remark: "", permanent_caller_remark: "",
     // Full location hierarchy. For a supervisor the levels their territory fixes
@@ -2204,7 +2217,7 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
         {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-lg p-2 text-sm">{error}</div>}
         <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Person name *" value={form.person_name} onChange={(e) => setForm({ ...form, person_name: e.target.value })} />
         <input className={`w-full border rounded-lg px-3 py-2 text-sm ${phoneDup ? "border-red-400 ring-1 ring-red-300 bg-red-50" : "border-gray-200"}`} placeholder="Phone number *" value={form.phone_number} onChange={(e) => { setForm({ ...form, phone_number: e.target.value }); if (phoneDup) { setPhoneDup(false); setError(""); } }} />
-        <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+        <AddressFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} inp="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" testIdPrefix="add-addr" />
         <QualificationField qualification={form.qualification} educationLevel={form.education_level} onChange={(v) => setForm((f) => ({ ...f, ...v }))} />
         <VehicleField value={form.vehicle} onChange={(v) => setForm((f) => ({ ...f, vehicle: v }))} />
         <WorkerProfileFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
