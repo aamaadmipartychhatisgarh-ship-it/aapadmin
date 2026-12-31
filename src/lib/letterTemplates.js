@@ -353,14 +353,19 @@ export function textOn(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 160 ? "#111111" : "#ffffff";
 }
 
-// Srl. No. column width (v0.1.750): 1x = standard (0.9 of a column unit, as before), 2x = double. The other columns share the
-// rest of the table width, so they narrow / widen automatically. Saved per table.
+// Srl. No. column width. v0.1.751: the standard (1x) column is 30% of its earlier printed width (under one-third), so it
+// takes only the space the numbers need; 2x = exactly double that. The other columns share the rest of the table width
+// automatically. Saved per table (serial_w). The serial cells use a 1 pt side padding (SERIAL_PAD) so numbers stay readable.
+// Old width: flex 0.9 → share 0.9/(0.9+S), S = the other columns' widths. Wanted share k·0.9/(0.9+S) → flex x = k·0.9·S/(0.9+S−k·0.9).
 export const SERIAL_WIDTHS = [1, 2];
-// 2x = exactly twice the 1x column's printed width: share x/(x+S) = 2·0.9/(0.9+S), S = the other columns' widths.
+export const SERIAL_PAD = 1;
+// The narrow column's heading wraps word by word ("क्रम / संख्या"): its size is fitted to the longest word (98% for safety).
+export const longestWord = (text) => String(text || "").split(/\s+/).reduce((a, w) => (w.length > a.length ? w : a), "") + "\u00A0";
 export function serialFlex(t) {
-  if (Number(t?.serial_w) !== 2) return 0.9;
+  const k = Number(t?.serial_w) === 2 ? 0.6 : 0.3;
   const S = (t?.columns || []).reduce((a, c) => a + (Number(c?.width) || 1), 0);
-  return S > 1.8 ? (1.8 * S) / (S - 0.9) : 1.8 + S;   // a table with almost no other columns: as wide as it can sensibly be
+  if (S <= 0) return 0.9;   // a table with no other columns: the serial column is the whole table anyway
+  return (k * 0.9 * S) / (0.9 + S - k * 0.9);
 }
 
 export function normalizeTable(t) {

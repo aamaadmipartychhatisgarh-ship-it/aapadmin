@@ -12,7 +12,7 @@ import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, coveredSigGeometry, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
-  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, serialFlex, SERIAL_WIDTHS, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
+  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, serialFlex, SERIAL_WIDTHS, SERIAL_PAD, longestWord, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 import { resolvePaste, readStoredClip } from "@/lib/announcementClip";
@@ -597,6 +597,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                 const cellAvail = (flex) => Math.max(10, ((CONTENT_W - 16) * flex) / totalW - 9);
                 const hRs = resolveTextStyle({ ...th, color: b.head_color, wrap: true }, b.head_style);
                 const sRsT = resolveTextStyle({ ...td, bold: true, align: "center", wrap: false }, b.serial_style);
+                const srlAvail = Math.max(4, ((CONTENT_W - 16) * srlW) / totalW - 2 * SERIAL_PAD - 0.8);   // same as the PDF
                 const hCss = (text, flex, align) => rsCss(hRs, fitSizeC(text, hRs, cellAvail(flex)), { width: pct(flex), border: "0.8px solid #111", padding: "3px 4px", textAlign: align, whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" });
                 const sfx = no === 0 ? "" : `t${no}-`;
                 const nameCol = nameColumnIndex(b);
@@ -609,7 +610,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                       data-testid={no === 0 ? `pv-table-${index}` : `pv-table-${index}-t${no}`}>
                       <thead>
                         <tr style={{ background: b.head_bg, color: b.head_color }} data-testid={`pv-thead-${index}-${no}`}>
-                          {b.serial && <th style={hCss(b.serial_label, srlW, "center")} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
+                          {b.serial && <th style={rsCss(hRs, fitSizeC(longestWord(b.serial_label), { ...hRs, wrap: false }, srlAvail), { width: pct(srlW), border: "0.8px solid #111", padding: `3px ${SERIAL_PAD}px`, textAlign: "center", whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" })} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
                           {cols.map((c, i) => <th key={i} style={hCss(c.label, c.width, hRs.align)} data-testid={`pv-th-${index}-${no}-${i}`}>{c.label}</th>)}
                         </tr>
                       </thead>
@@ -618,13 +619,13 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                           <tr key={ri} style={{ height: 18, background: rowShade(ri) }} data-testid={`pv-tr-${index}-${sfx}${ri}`}>
                             {b.serial && (() => {
                               const r1 = { ...sRsT, size: b.serial_sizes?.[ri] ?? sRsT.size };
-                              const size = fitSizeC(String(ri + 1), r1, cellAvail(srlW));
+                              const size = fitSizeC(String(ri + 1), r1, srlAvail);
                               const on = !!selSrl && selSrl.t === b.id && selSrl.r === ri;
                               const bump = (d) => onSrl(b.id, ri, d);
                               return (
                                 <td className="relative group/srl cursor-pointer" title="Click to select this number — change its size here or in Tables"
                                   onMouseDown={(e) => { e.stopPropagation(); onSelect(); onSelectTable(b.id); onSrl(b.id, ri, 0); }}
-                                  style={rsCss(r1, size, { border: "0.8px solid #111", textAlign: r1.align, whiteSpace: "nowrap", boxShadow: on ? "inset 0 0 0 2px rgba(22,79,163,0.55)" : undefined })}
+                                  style={rsCss(r1, size, { border: "0.8px solid #111", padding: `0 ${SERIAL_PAD}px`, textAlign: r1.align, whiteSpace: "nowrap", boxShadow: on ? "inset 0 0 0 2px rgba(22,79,163,0.55)" : undefined })}
                                   data-testid={`pv-srl-${index}-${sfx}${ri}`} data-size={size}>
                                   {ri + 1}
                                   <span className={`absolute -top-2.5 left-0 z-20 ${on ? "flex" : "hidden group-hover/srl:flex"} bg-white border border-gray-200 rounded shadow-sm text-[9px] leading-none font-semibold text-gray-600`}
@@ -1581,7 +1582,7 @@ export default function LetterEditor() {
                         className={`h-7 px-3 font-semibold ${(T.serial_w || 1) === w ? "bg-[#164FA3] text-white" : "bg-white text-gray-600 hover:bg-gray-50"}`}>{w}x</button>
                     ))}
                   </span>
-                  <span className="text-gray-400">{(T.serial_w || 1) === 2 ? "Double width" : "Standard"}</span>
+                  <span className="text-gray-400">{(T.serial_w || 1) === 2 ? "Double width" : "Standard (narrow)"}</span>
                 </div>
               )}
               <div className="space-y-1.5" data-testid="letter-columns">

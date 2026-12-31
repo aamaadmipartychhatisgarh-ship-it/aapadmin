@@ -9,7 +9,7 @@ import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import { contactPhotoMap } from "@/lib/contactPhotos";
 import { photoToDataUri } from "@/lib/photoDataUri";
 import {
-  nameColumnIndex, rowPhotoFor, rowShade, textOn, serialFlex, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
+  nameColumnIndex, rowPhotoFor, rowShade, textOn, serialFlex, SERIAL_PAD, longestWord, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, coveredSigGeometry,
 } from "@/lib/letterTemplates";
 
@@ -334,6 +334,7 @@ function Table({ doc, table: page }) {
   const tableW = PAGE_W - 2 * 38 - 16;
   const totalFlex = (page.serial ? serialW : 0) + cols.reduce((a, x) => a + x.width, 0) || 1;
   const cellAvail = (flex) => Math.max(10, (tableW * flex) / totalFlex - 9);
+  const srlAvail = Math.max(4, (tableW * serialW) / totalFlex - 2 * SERIAL_PAD - 0.8);   // the narrow Srl. No. cells
   // photo = the row person's contact photo (data URI) for the Name cell: drawn at a fixed size on the left of the name, which
   // takes the rest of the cell (its text width is reduced by the photo, so nothing overlaps).
   const box = (flex, last, color, key, text, textStyle, bg, nowrap, photo = null) => {
@@ -341,7 +342,7 @@ function Table({ doc, table: page }) {
     const inner = isRichDoc(text) || (nowrap && text)
       ? h(View, photo ? { style: { flex: 1 } } : null, ...richBlocks(isRichDoc(text) ? text : textToDoc(text), cs, { lineHeight: 1.3, avail, nowrapAll: !!nowrap }))
       : h(Text, { style: photo ? { ...textStyle, flex: 1 } : textStyle }, text === "" || text == null ? "\u00A0" : text);
-    return h(View, { key, style: { flex, borderRightWidth: last ? 0 : 0.8, borderColor: color, paddingVertical: 3, paddingHorizontal: 4, justifyContent: "center", ...(bg ? { backgroundColor: bg } : {}) } },
+    return h(View, { key, style: { flex, borderRightWidth: last ? 0 : 0.8, borderColor: color, paddingVertical: 3, paddingHorizontal: key === "s" ? SERIAL_PAD : 4, justifyContent: "center", ...(bg ? { backgroundColor: bg } : {}) } },
       photo
         ? h(View, { style: { flexDirection: "row", alignItems: "center" } },
           h(Image, { src: photo, style: { width: PHOTO_W, height: PHOTO_H, objectFit: "cover", borderRadius: 2, marginRight: PHOTO_GAP } }), inner)
@@ -352,9 +353,9 @@ function Table({ doc, table: page }) {
   const hb = page.head_bg || BLUE, hc = page.head_color || "#fff";
   const hText = (text, flex, align) => sts(hs, fitSize(text, hs, cellAvail(flex)), { textAlign: align });
   const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: hb, borderWidth: 0.8, borderColor: "#111" } },
-    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, hText(page.serial_label, serialW, "center")) : null,
+    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, sts(hs, fitSize(longestWord(page.serial_label), { ...hs, wrap: false }, srlAvail), { textAlign: "center" })) : null,
     ...cols.map((c, i) => box(c.width, i === cols.length - 1, hc, i, c.label, hText(c.label, c.width, hs.align))));
-  const srl = (ri) => { const r = { ...ss, size: page.serial_sizes?.[ri] ?? ss.size }; return sts(r, fitSize(String(ri + 1), r, cellAvail(serialW)), { textAlign: r.align }); };
+  const srl = (ri) => { const r = { ...ss, size: page.serial_sizes?.[ri] ?? ss.size }; return sts(r, fitSize(String(ri + 1), r, srlAvail), { textAlign: r.align }); };
   // Merged cells span several columns (their width = the columns' widths added up); text wraps inside every cell.
   const rows = page.rows.map((r, ri) => h(View, { key: ri, wrap: false, style: { flexDirection: "row", borderLeftWidth: 0.8, borderRightWidth: 0.8, borderBottomWidth: 0.8, borderColor: "#111", minHeight: 18, backgroundColor: rowShade(ri) } },
     page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), srl(ri)) : null,
