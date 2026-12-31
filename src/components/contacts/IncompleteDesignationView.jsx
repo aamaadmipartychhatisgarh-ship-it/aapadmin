@@ -283,6 +283,22 @@ export default function IncompleteDesignationView() {
       </div>
 
       {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-2.5 text-sm">{error}</div>}
+      {/* Holders saved on a location that is no longer in Administration Master Data (removed / old): not counted against any
+          post (only current Master Data locations are listed), but named here so they can be corrected in Contacts. */}
+      {(() => {
+        const old = (data.unmapped_holders || []).filter((u) => u.old_location);
+        if (!old.length || isState) return null;
+        return (
+          <details className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-sm" data-testid="idv-old-location">
+            <summary className="cursor-pointer font-semibold text-gray-700">
+              {old.length} holder{old.length === 1 ? "" : "s"} saved on a {locLabel} that is not in Master Data — not listed above
+            </summary>
+            <ul className="mt-2 space-y-0.5 text-xs text-gray-600">
+              {old.slice(0, 200).map((u, i) => <li key={`${u.contact_id}:${u.designation_id}:${i}`}><strong className="text-gray-800">{u.person_name}</strong> · {u.designation_name || "—"} — {u.reason}</li>)}
+            </ul>
+          </details>
+        );
+      })()}
       {levelReview && ((levelReview.unmapped || []).length > 0 || (levelReview.mapped || []).length > 0) && (
         <details className="bg-amber-50/60 border border-amber-200 rounded-xl px-4 py-2.5 text-sm" data-testid="idv-level-review">
           <summary className="cursor-pointer text-amber-900 font-semibold">

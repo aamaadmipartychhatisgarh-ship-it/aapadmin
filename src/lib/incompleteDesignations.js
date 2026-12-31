@@ -216,10 +216,13 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   if (level === "state") {
     allLocations = [{ id: 0, name: "State" }];
   } else {
-    // Zones: only live ones (a retired Zone must not show posts; anyone still saved on it is reported as unmapped).
-    if (level === "zone") await ensureHierarchySchema();
+    // ADMINISTRATION MASTER DATA is the single source of truth (v0.1.744): every level (Zone, District, Assembly, Block) lists
+    // exactly the locations that currently exist in Master Data (locations, not removed / not the hidden pre-Excel 'legacy'
+    // records), read live on every request — no separate list is kept, so a District added, renamed, moved to another Zone or
+    // removed in Master Data shows here at once. Anyone still saved on a removed / old location is reported as unmapped.
+    await ensureHierarchySchema();
     const masterLocs = await query(
-      `SELECT id, name FROM locations WHERE type = ?${level === "zone" ? ` AND ${liveSql()}` : ""} ORDER BY name LIMIT ${MAX_LOCS}`,
+      `SELECT id, name FROM locations WHERE type = ? AND ${liveSql()} ORDER BY name LIMIT ${MAX_LOCS}`,
       [LOC_TYPE[level]]
     );
     allLocations = masterLocs.map((l) => ({ id: l.id, name: l.name }));
@@ -394,7 +397,9 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
         designation_name: (repByNorm.get(nm) || {}).name || null,
         reason: r.loc_id == null
           ? `No ${LEVEL_LABEL[level]} saved on the contact`
-          : `Saved ${LEVEL_LABEL[level]} (id ${r.loc_id}) is not a valid ${LEVEL_LABEL[level]} in the location master`,
+          : `Saved ${LEVEL_LABEL[level]} is not in Administration Master Data (removed or old location) — choose a current ${LEVEL_LABEL[level]} in Contacts`,
+        old_location: r.loc_id != null,
+        saved_location_id: r.loc_id ?? null,
         raw: { lok_sabha: r.raw_lok_sabha_id ?? null, district: r.raw_district_id ?? null, assembly: r.raw_assembly_id ?? null },
       });
       continue;
