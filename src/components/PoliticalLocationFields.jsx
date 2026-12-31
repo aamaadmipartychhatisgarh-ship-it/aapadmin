@@ -16,8 +16,7 @@ import BlockSelect from "@/components/BlockSelect";
 // stays visible as "(current)" so an untouched record is shown as saved.
 // `blockValueKind="name"` stores the Block by name (ward_name) — the My Workspace edit form.
 // `maxLevel` ("state" | "zone" | "district" | "assembly" | "block" | "member" | null): the deepest level the selected
-// designation needs. Deeper fields are hidden — unless they already hold a value, then they stay visible (and editable)
-// with a "not needed for this designation" hint; a hidden field's saved value is never cleared by hiding it.
+// designation needs. Deeper fields stay visible and editable, marked "Optional for this designation".
 // null = every field, as before.
 export const jsonOr = (r, empty) => (r.ok ? r.json() : empty);
 const LEVELS = ["state", "zone", "district", "assembly", "block"];
@@ -68,14 +67,11 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
 
   // Which fields are asked for (maxLevel), and which are shown only because they hold a saved value.
   const max = maxLevel ? levelIndex(maxLevel) : 99;
-  const has = { state: !!stateId, zone: !!zoneId, district: !!v.district_id, assembly: !!v.assembly_id, block: !!(blockValueKind === "name" ? v.ward_name : v.ward_id) };
   const wanted = (lvl) => max < 0 || levelIndex(lvl) <= max;
-  // The Zone is always offered: it is the operational assignment (callers' Zones, the calling queue — a contact with no
-  // Zone is not callable), so a State-level post can still be given one. Optional (labelled) when not needed.
-  const zoneOptional = !wanted("zone");
-  const shown = (lvl) => wanted(lvl) || has[lvl] || lvl === "zone";
-  const extra = (lvl) => !wanted(lvl) && has[lvl];
-  const hint = (lvl) => (lvl === "zone" && zoneOptional && !has.zone ? <p className="text-[11px] text-gray-500 mt-0.5" data-testid={`${testIdPrefix}-zone-optional`}>Optional for this designation</p> : extra(lvl) ? <p className="text-[11px] text-amber-700 mt-0.5" data-testid={`${testIdPrefix}-${lvl}-not-needed`}>Not needed for this designation</p> : null);
+  // Every field is shown, so after a District the Assembly (and then the Block) can always be picked. Fields deeper than
+  // the designation needs are OPTIONAL (labelled) — never hidden, never required.
+  const shown = () => true;
+  const hint = (lvl) => (!wanted(lvl) ? <p className="text-[11px] text-gray-500 mt-0.5" data-testid={`${testIdPrefix}-${lvl}-optional`}>Optional for this designation</p> : null);
 
   const keep = (list, id, name) => (id && !list.some((x) => String(x.id) === String(id)) ? [{ id, name: `${name || `#${id}`} (current)` }, ...list] : list);
   const lbl = "block text-xs font-medium text-gray-500 mb-1";
