@@ -230,12 +230,16 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   // posts Lok Sabha → District → Assembly → Block.
   const locIndex = level === "state" ? null : await loadLocationIndex();
   const ancOf = new Map();
+  const hiddenLocs = locIndex ? new Set((await query(`SELECT id FROM locations WHERE NOT (${liveSql()})`).catch(() => [])).map((x) => Number(x.id))) : new Set();
   if (locIndex) {
     for (const l of allLocations) {
       const a = ancestryOf(locIndex, BLOCK_LIKE.has(level) ? "block" : level, l.id);
       a.lok_sabha_sort = a.lok_sabha_id != null ? (locIndex.get(a.lok_sabha_id)?.sort_order ?? null) : null;
       // Excel sequence of the political hierarchy (District / Assembly / Block sort_order).
       a.district_sort = a.district_id != null ? (locIndex.get(a.district_id)?.sort_order ?? null) : null;
+      // Zone (v0.1.743): its Master Data number (sort_order = Zone 1 … 15); a pre-Excel zone (hidden) has none and is listed last.
+      a.zone_sort = a.zone_id != null && !hiddenLocs.has(Number(a.zone_id)) ? (locIndex.get(a.zone_id)?.sort_order ?? null) : null;
+      a.zone_old = a.zone_id != null && hiddenLocs.has(Number(a.zone_id));
       a.assembly_sort = a.assembly_id != null ? (locIndex.get(a.assembly_id)?.sort_order ?? null) : null;
       a.block_sort = a.block_id != null ? (locIndex.get(a.block_id)?.sort_order ?? null) : null;
       ancOf.set(l.id, a);
@@ -244,7 +248,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     // Party Lok Sabha level: its master order. Every other level: Zone → District → Assembly → Block in the Excel sequence.
     const key = level === "lok_sabha"
       ? (l) => [l.lok_sabha_id == null ? 1 : 0, l.lok_sabha_sort ?? 1e9, l.lok_sabha_name || "", l.name || ""]
-      : (l) => [l.district_sort ?? 1e9, l.district_name || "", l.assembly_sort ?? 1e9, l.assembly_name || "", l.block_sort ?? 1e9, l.block_name || "", l.name || ""];
+      : (l) => [l.zone_id == null ? 2 : l.zone_old ? 1 : 0, l.zone_sort ?? 1e9, l.zone_name || "", l.district_sort ?? 1e9, l.district_name || "", l.assembly_sort ?? 1e9, l.assembly_name || "", l.block_sort ?? 1e9, l.block_name || "", l.name || ""];
     allLocations.sort((x, y) => {
       const a = key(x), b = key(y);
       for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
@@ -440,6 +444,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     const out = {
       lok_sabha_id: a.lok_sabha_id, lok_sabha_name: a.lok_sabha_name, lok_sabha_sort: a.lok_sabha_sort,
       district_sort: a.district_sort, assembly_sort: a.assembly_sort,
+      zone_id: a.zone_id, zone_name: a.zone_name, zone_sort: a.zone_sort, zone_old: a.zone_old,
       assembly_id: a.assembly_id, assembly_name: a.assembly_name, block_id: a.block_id, block_name: a.block_name,
     };
     if (BLOCK_LIKE.has(level) && a.assembly_id != null) {
@@ -457,6 +462,13 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
     for (const d of designations) {
       const people = bucket.get(`${loc.id}:${normName(d.name)}`) || [];
       const reviewBy = people.length ? [] : unmapped.filter((u) => u.norm === normName(d.name) && couldBeAt(u, loc.id));
+      // A location hidden from the Master Data (pre-Excel zone / district / assembly / block) is no longer an organisational unit:
+      // its EMPTY post (vacant, or only "needs review" by a holder with no location saved — who can no longer be placed there) is
+      // not listed, so no extra Zones appear. A post someone actually holds there stays listed.
+      if (!people.length && level !== "state" && hiddenLocs.size) {
+        const a = ancOf.get(loc.id) || {};
+        if ([loc.id, a.zone_id, a.district_id, a.assembly_id, a.block_id].some((x) => x != null && hiddenLocs.has(Number(x)))) continue;
+      }
       allRows.push({
         location_id: loc.id,
         location_name: loc.name,
@@ -502,6 +514,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
         district_id: row.district_id ?? null,
         district_name: row.district_name ?? null,
         lok_sabha_id: row.lok_sabha_id ?? null, lok_sabha_name: row.lok_sabha_name ?? null, lok_sabha_sort: row.lok_sabha_sort ?? null, district_sort: row.district_sort ?? null, assembly_sort: row.assembly_sort ?? null,
+        zone_id: row.zone_id ?? null, zone_name: row.zone_name ?? null, zone_sort: row.zone_sort ?? null, zone_old: !!row.zone_old,
         assembly_id: row.assembly_id ?? null, assembly_name_h: row.assembly_name ?? null,
         block_id: row.block_id ?? null, block_name: row.block_name ?? null,
         level,
@@ -565,7 +578,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
         const m = {};
         const inc = (k) => { m[k] = (m[k] || 0) + 1; };
         for (const p of assignedPersons) {
-          inc(`ls:${p.lok_sabha_id ?? "x"}`); inc(`d:${p.district_id ?? "x"}`); inc(`a:${p.assembly_id ?? "x"}`);
+          inc(`z:${p.zone_id ?? "x"}`); inc(`ls:${p.lok_sabha_id ?? "x"}`); inc(`d:${p.district_id ?? "x"}`); inc(`a:${p.assembly_id ?? "x"}`);
           inc(p.block_id != null ? `b:${p.block_id}` : `b:asm:${p.assembly_id ?? "x"}`);
         }
         return m;
@@ -600,7 +613,9 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
 // person → designation.
 export function sortPersonsByHierarchy(list) {
   const S = (v) => String(v || "");
+  const zr = (p) => (p.zone_id == null ? 2 : p.zone_old ? 1 : 0);
   return list.sort((a, b) =>
+    (zr(a) - zr(b)) || ((a.zone_sort ?? 1e9) - (b.zone_sort ?? 1e9)) || S(a.zone_name).localeCompare(S(b.zone_name)) ||
     ((a.district_sort ?? 1e9) - (b.district_sort ?? 1e9)) ||
     S(a.district_name).localeCompare(S(b.district_name)) ||
     ((a.assembly_sort ?? 1e9) - (b.assembly_sort ?? 1e9)) ||

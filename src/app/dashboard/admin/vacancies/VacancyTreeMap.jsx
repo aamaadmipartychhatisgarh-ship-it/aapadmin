@@ -5,6 +5,7 @@ import { ChevronRight, ChevronDown, Loader2, RefreshCw, MessageCircle, UserX, Al
 import Avatar from "@/components/Avatar";
 import ResponsibleWhatsApp from "@/components/vacancies/ResponsibleWhatsApp";
 import { wingShortLabel } from "@/lib/wingLabel";
+import { zoneColor } from "@/lib/zoneColors";
 
 // Designation Vacancies — TREE MAP. State -> District -> Assembly (every level the server sends; no Lok Sabha level), built
 // from the live vacancy dataset (/api/vacancies/tree). Opens with State, Lok Sabha and District visible; a District
@@ -13,11 +14,6 @@ import { wingShortLabel } from "@/lib/wingLabel";
 
 const BRAND = "#164FA3";
 const MAIN_WING = "__main__";
-// ZONE COLOURS (v0.1.742): one fixed colour per Zone NUMBER (Zone 1 … Zone 15, from the Master Data sequence), so a Zone is
-// always the same colour — on every open / refresh / Wing — on its header, its whole branch and its chip in the Zone bar.
-// Plain red is left out (red means a vacant post on this page); neighbouring Zones get strongly different colours.
-const ZONE_COLORS = ["#EA580C", "#2563EB", "#16A34A", "#DB2777", "#CA8A04", "#7C3AED", "#0D9488", "#92400E", "#0284C7", "#65A30D", "#A21CAF", "#475569", "#BE123C", "#4F46E5", "#0891B2"];
-export const zoneColor = (no) => (no ? ZONE_COLORS[(Number(no) - 1) % ZONE_COLORS.length] : null);
 const LEVEL_TONE = {
   state: "bg-[#164FA3] text-white",
   zone: "bg-purple-50 text-purple-700 border border-purple-200",

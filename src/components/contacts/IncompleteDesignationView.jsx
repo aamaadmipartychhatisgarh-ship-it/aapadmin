@@ -6,6 +6,7 @@ import Avatar from "@/components/Avatar";
 import { MultiSelect } from "@/components/MultiSelect";
 import { wingShortLabel } from "@/lib/wingLabel";
 import { districtColor } from "@/lib/districtColor";
+import { zoneColor } from "@/lib/zoneColors";
 import { AddContactModal, EditContactById } from "@/components/contacts/ContactsModule";
 
 // CONTACTS → INCOMPLETE DESIGNATION — Level & Designation-wise assignment.
@@ -141,8 +142,9 @@ export default function IncompleteDesignationView() {
   const headStats = new Map();
   for (const r of rows) {
     for (const h of groupHeads(geo, r)) {
-      if (!headStats.has(h.key)) headStats.set(h.key, { asm: new Set(), loc: new Set(), members: 0, vacant: 0 });
+      if (!headStats.has(h.key)) headStats.set(h.key, { asm: new Set(), loc: new Set(), dist: new Set(), members: 0, vacant: 0 });
       const st = headStats.get(h.key);
+      if (r.district_id != null) st.dist.add(String(r.district_id));
       if (r.assembly_id != null) st.asm.add(String(r.assembly_id));
       st.loc.add(String(r.location_id));
       st.members += r.people?.length || 0;
@@ -505,11 +507,21 @@ function CountCard({ label, value, tone, hint, onClick, active }) {
 // location chain; these helpers give the headings a row sits under, and a heading row is drawn whenever one changes.
 // District level: none; Assembly level: District; Block level: District → Assembly (with its Vidhan Sabha Prabhari, fetched
 // automatically).
+// ZONE heading (v0.1.743): every District / Assembly / Block / Member list is grouped Zone-wise first (Zone 1 … 15 in the Master
+// Data sequence, each in its fixed Zone colour — the same colours as Designation Vacancies), then District → Assembly.
+function zoneHead(r) {
+  const label = r.zone_id == null ? "Zone not set"
+    : r.zone_old ? `${r.zone_name} — old zone (not in Master Data)`
+    : /\bzone\b/i.test(r.zone_name || "") ? r.zone_name : `${r.zone_name} Zone`;
+  return { key: `z:${r.zone_id ?? "x"}`, depth: 0, zone: true, label, zone_no: r.zone_old ? null : r.zone_sort, color: r.zone_old ? null : zoneColor(r.zone_sort) };
+}
 function groupHeads(level, r) {
   const heads = [];
-  if (!["assembly", "block"].includes(level)) return heads;
-  heads.push({ key: `d:${r.district_id ?? "x"}`, depth: 0, label: r.district_name ? `${r.district_name} District` : "District not set" });
-  if (level === "block") heads.push({ key: `a:${r.assembly_id ?? "x"}`, depth: 1, label: r.assembly_name ? `${r.assembly_name} Assembly` : "Assembly not set", prabhari: r.assembly_prabhari || null, showPrabhari: true });
+  if (!["district", "assembly", "block"].includes(level)) return heads;
+  heads.push(zoneHead(r));
+  if (level === "district") return heads;
+  heads.push({ key: `d:${r.district_id ?? "x"}`, depth: 1, label: r.district_name ? `${r.district_name} District` : "District not set", zc: zoneColor(r.zone_sort) });
+  if (level === "block") heads.push({ key: `a:${r.assembly_id ?? "x"}`, depth: 2, label: r.assembly_name ? `${r.assembly_name} Assembly` : "Assembly not set", prabhari: r.assembly_prabhari || null, showPrabhari: true });
   return heads;
 }
 // Members list: District → Assembly → (All Assembly Members | <Block> Block Members). The District level groups by
@@ -517,9 +529,10 @@ function groupHeads(level, r) {
 function memberHeads(level, p) {
   const heads = [];
   if (!["district", "assembly", "block"].includes(level)) return heads;
-  heads.push({ key: `d:${p.district_id ?? "x"}`, depth: 0, label: p.district_name ? `${p.district_name} District` : "District not set" });
+  heads.push(zoneHead(p));
+  heads.push({ key: `d:${p.district_id ?? "x"}`, depth: 1, label: p.district_name ? `${p.district_name} District` : "District not set", zc: zoneColor(p.zone_sort) });
   if (level === "assembly" || level === "block") {
-    heads.push({ key: `a:${p.assembly_id ?? "x"}`, depth: 1, label: p.assembly_name_h ? `${p.assembly_name_h} Assembly` : "Assembly not set" });
+    heads.push({ key: `a:${p.assembly_id ?? "x"}`, depth: 2, label: p.assembly_name_h ? `${p.assembly_name_h} Assembly` : "Assembly not set" });
     heads.push(p.block_id != null
       ? { key: `b:${p.block_id}`, depth: 3, label: `${/\bblock\s*$/i.test(p.block_name || "") ? p.block_name : `${p.block_name} Block`} Members`, sub: true }
       : { key: `b:asm:${p.assembly_id ?? "x"}`, depth: 3, label: "All Assembly Members", sub: true });
@@ -527,12 +540,12 @@ function memberHeads(level, p) {
   return heads;
 }
 const HEAD_STYLE = [
-  "bg-[#164FA3]/[0.08] text-[#164FA3] font-bold text-sm",
-  "bg-gray-50 text-gray-700 font-semibold text-xs uppercase tracking-wide",
-  "bg-amber-50/60 text-amber-900 font-semibold text-[13px]",
+  "font-bold text-sm",                                              // Zone (coloured inline by its Zone colour)
+  "bg-[#164FA3]/[0.08] text-[#164FA3] font-bold text-sm",           // District
+  "bg-amber-50/60 text-amber-900 font-semibold text-[13px]",        // Assembly
   "bg-white text-gray-500 font-semibold text-[11px] uppercase tracking-wide",
 ];
-const HEAD_PAD = ["pl-4", "pl-7", "pl-10", "pl-14"];
+const HEAD_PAD = ["pl-3", "pl-7", "pl-10", "pl-14"];
 // Heading rows to draw before row i (those whose key differs from the previous row's heading at that depth).
 function headRowsFor(list, i, headsOf) {
   const cur = headsOf(list[i]);
@@ -557,8 +570,13 @@ function HeadRow({ h, colSpan, testId, wa = null, stats = null, level = "", memb
     if (url) window.open(url, "_blank", "noopener,noreferrer");
   };
   return (
-    <tr className={HEAD_STYLE[h.depth] || HEAD_STYLE[3]} data-testid={testId}>
+    <tr className={`${HEAD_STYLE[h.depth] || HEAD_STYLE[3]} ${h.zone && !h.color ? "bg-gray-100 text-gray-600" : ""}`} data-testid={h.zone ? "idv-zone-head" : testId}
+      data-zone-no={h.zone ? (h.zone_no ?? "") : undefined}
+      style={h.zone && h.color ? { background: `${h.color}1A`, color: h.color, boxShadow: `inset 4px 0 0 ${h.color}` } : h.zc ? { boxShadow: `inset 4px 0 0 ${h.zc}80` } : undefined}>
       <td colSpan={colSpan} className={`${HEAD_PAD[h.depth] || "pl-4"} pr-4 py-2`}>
+        {h.zone && h.zone_no && (
+          <span className="inline-flex items-center justify-center min-w-6 h-6 px-1 mr-2 rounded-full text-white text-[12px] font-bold align-middle" style={{ background: h.color }} data-testid="idv-zone-no">{h.zone_no}</span>
+        )}
         {wa && (
           <input type="checkbox" checked={allOn} disabled={!vacant.length} onChange={(e) => wa.onToggleAll(e.target.checked)} data-testid="idv-wa-all"
             title="Select every vacant post of this Assembly" className="accent-[#25D366] w-4 h-4 mr-2 align-middle disabled:opacity-30" />
@@ -566,7 +584,8 @@ function HeadRow({ h, colSpan, testId, wa = null, stats = null, level = "", memb
         <span>{h.label}</span>
         {stats && (
           <span className="ml-2 normal-case tracking-normal font-normal text-[11px] text-gray-600" data-testid="idv-head-counts">
-            ({level === "block" || level === "assembly" ? <><strong className="text-gray-800">{stats.asm.size}</strong> assembl{stats.asm.size === 1 ? "y" : "ies"} · </> : null}
+            ({h.zone && level !== "district" ? <><strong className="text-gray-800">{stats.dist.size}</strong> district{stats.dist.size === 1 ? "" : "s"} · </> : null}
+            {level === "block" || level === "assembly" ? <><strong className="text-gray-800">{stats.asm.size}</strong> assembl{stats.asm.size === 1 ? "y" : "ies"} · </> : null}
             {level === "block" ? <><strong className="text-gray-800">{stats.loc.size}</strong> block{stats.loc.size === 1 ? "" : "s"} · </> : level === "district" ? <><strong className="text-gray-800">{stats.loc.size}</strong> district{stats.loc.size === 1 ? "" : "s"} · </> : null}
             <strong className="text-emerald-700">{stats.members}</strong> member{stats.members === 1 ? "" : "s"} · <strong className="text-amber-700">{stats.vacant}</strong> vacant)
           </span>
