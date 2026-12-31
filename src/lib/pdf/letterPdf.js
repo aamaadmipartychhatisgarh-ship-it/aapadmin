@@ -9,7 +9,7 @@ import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import { contactPhotoMap } from "@/lib/contactPhotos";
 import { photoToDataUri } from "@/lib/photoDataUri";
 import {
-  nameColumnIndex, rowPhotoFor, rowShade, textOn, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
+  nameColumnIndex, rowPhotoFor, rowShade, textOn, serialFlex, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, coveredSigGeometry,
 } from "@/lib/letterTemplates";
 
@@ -323,7 +323,7 @@ function TitleBadge({ text, rs, bg = BLUE }) {
 const PHOTO_W = 22, PHOTO_H = 26, PHOTO_GAP = 4;
 function Table({ doc, table: page }) {
   const cols = page.columns;
-  const serialW = 0.9;
+  const serialW = serialFlex(page);   // 1x / 2x, the same as the editor
   const cs = blockStyle(doc, "table");
   // This table's own heading style and SRL-number style (each SRL number can also have its own size).
   const hs = resolveTextStyle({ ...blockStyle(doc, "table_head"), color: page.head_color || "#fff", wrap: true }, page.head_style);

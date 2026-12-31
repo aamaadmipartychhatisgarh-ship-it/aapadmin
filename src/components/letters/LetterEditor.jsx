@@ -12,7 +12,7 @@ import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, coveredSigGeometry, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
-  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
+  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, serialFlex, SERIAL_WIDTHS, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 import { resolvePaste, readStoredClip } from "@/lib/announcementClip";
@@ -590,7 +590,8 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                   );
                 }
                 const cols = b.columns;
-                const totalW = (b.serial ? 0.9 : 0) + cols.reduce((sum, c) => sum + c.width, 0) || 1;
+                const srlW = serialFlex(b);   // the Srl. No. column's width: 1x (standard) or 2x (v0.1.750)
+                const totalW = (b.serial ? srlW : 0) + cols.reduce((sum, c) => sum + c.width, 0) || 1;
                 const pct = (w) => `${(w / totalW) * 100}%`;
                 // This table's own heading / SRL-number styles (same fit-to-cell maths as the PDF).
                 const cellAvail = (flex) => Math.max(10, ((CONTENT_W - 16) * flex) / totalW - 9);
@@ -608,7 +609,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                       data-testid={no === 0 ? `pv-table-${index}` : `pv-table-${index}-t${no}`}>
                       <thead>
                         <tr style={{ background: b.head_bg, color: b.head_color }} data-testid={`pv-thead-${index}-${no}`}>
-                          {b.serial && <th style={hCss(b.serial_label, 0.9, "center")} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
+                          {b.serial && <th style={hCss(b.serial_label, srlW, "center")} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
                           {cols.map((c, i) => <th key={i} style={hCss(c.label, c.width, hRs.align)} data-testid={`pv-th-${index}-${no}-${i}`}>{c.label}</th>)}
                         </tr>
                       </thead>
@@ -617,7 +618,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                           <tr key={ri} style={{ height: 18, background: rowShade(ri) }} data-testid={`pv-tr-${index}-${sfx}${ri}`}>
                             {b.serial && (() => {
                               const r1 = { ...sRsT, size: b.serial_sizes?.[ri] ?? sRsT.size };
-                              const size = fitSizeC(String(ri + 1), r1, cellAvail(0.9));
+                              const size = fitSizeC(String(ri + 1), r1, cellAvail(srlW));
                               const on = !!selSrl && selSrl.t === b.id && selSrl.r === ri;
                               const bump = (d) => onSrl(b.id, ri, d);
                               return (
@@ -1096,7 +1097,7 @@ export default function LetterEditor() {
   // Pages
   function addPage(kind) {
     const np = kind === "table"
-      ? blankPage({ flow: [newTable({ rowsCount: 10, ...(T.columns.length ? { columns: T.columns.map((c) => ({ ...c })), serial: T.serial, serial_label: T.serial_label, head_bg: T.head_bg, head_color: T.head_color } : {}) })] })
+      ? blankPage({ flow: [newTable({ rowsCount: 10, ...(T.columns.length ? { columns: T.columns.map((c) => ({ ...c })), serial: T.serial, serial_label: T.serial_label, serial_w: T.serial_w, head_bg: T.head_bg, head_color: T.head_color } : {}) })] })
       : blankPage();
     setDoc((d) => ({ ...d, pages: [...d.pages.slice(0, pageIdx + 1), np, ...d.pages.slice(pageIdx + 1)] }));
     setPi(pageIdx + 1); setDirty(true);
@@ -1571,6 +1572,18 @@ export default function LetterEditor() {
                 <Toggle checked={T.serial} onChange={(v) => setTable({ serial: v })} label="Serial no. column" />
                 {T.serial && <input className={`${inpBase} h-8 flex-1 min-w-0`} value={T.serial_label} onChange={(e) => setTable({ serial_label: e.target.value })} aria-label="Serial column heading" />}
               </div>
+              {T.serial && (
+                <div className="flex items-center gap-2 text-xs text-gray-600" data-testid="srl-width">
+                  <span className="font-medium">Srl. No. column width</span>
+                  <span className="inline-flex rounded-md border border-gray-200 overflow-hidden">
+                    {SERIAL_WIDTHS.map((w) => (
+                      <button key={w} type="button" onClick={() => setTable({ serial_w: w })} data-testid={`srl-width-${w}`} aria-pressed={(T.serial_w || 1) === w}
+                        className={`h-7 px-3 font-semibold ${(T.serial_w || 1) === w ? "bg-[#164FA3] text-white" : "bg-white text-gray-600 hover:bg-gray-50"}`}>{w}x</button>
+                    ))}
+                  </span>
+                  <span className="text-gray-400">{(T.serial_w || 1) === 2 ? "Double width" : "Standard"}</span>
+                </div>
+              )}
               <div className="space-y-1.5" data-testid="letter-columns">
                 {T.columns.map((c, i) => (
                   <div key={i} className="flex items-center gap-1.5">

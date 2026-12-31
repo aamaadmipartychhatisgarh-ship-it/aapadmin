@@ -353,6 +353,16 @@ export function textOn(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 160 ? "#111111" : "#ffffff";
 }
 
+// Srl. No. column width (v0.1.750): 1x = standard (0.9 of a column unit, as before), 2x = double. The other columns share the
+// rest of the table width, so they narrow / widen automatically. Saved per table.
+export const SERIAL_WIDTHS = [1, 2];
+// 2x = exactly twice the 1x column's printed width: share x/(x+S) = 2·0.9/(0.9+S), S = the other columns' widths.
+export function serialFlex(t) {
+  if (Number(t?.serial_w) !== 2) return 0.9;
+  const S = (t?.columns || []).reduce((a, c) => a + (Number(c?.width) || 1), 0);
+  return S > 1.8 ? (1.8 * S) / (S - 0.9) : 1.8 + S;   // a table with almost no other columns: as wide as it can sensibly be
+}
+
 export function normalizeTable(t) {
   const columns = Array.isArray(t?.columns) ? t.columns.slice(0, 20).map((c) => ({ label: String(c?.label ?? ""), width: Math.max(1, Math.min(10, Number(c?.width) || 1)) })) : [];
   const rows = (Array.isArray(t?.rows) ? t.rows.slice(0, 300) : []).map((r) => columns.map((_, i) => {
@@ -362,6 +372,7 @@ export function normalizeTable(t) {
   return {
     id: String(t?.id || bid()).slice(0, 20), type: "table",
     serial: t?.serial !== false, serial_label: String(t?.serial_label ?? "क्रम संख्या"),
+    serial_w: Number(t?.serial_w) === 2 ? 2 : 1,
     columns, rows,
     merges: normalizeMerges(t?.merges, rows.length, columns.length),
     cell_bg: cellMap(t?.cell_bg, rows.length, columns.length, isHexColor),
