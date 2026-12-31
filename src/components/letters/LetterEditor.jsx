@@ -12,7 +12,7 @@ import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, coveredSigGeometry, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
-  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, serialFlex, serialNeed, normSerialW, SERIAL_WIDTHS, SERIAL_PAD, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
+  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, serialFlex, serialNeed, serialHeadPieces, normSerialW, SERIAL_WIDTHS, SERIAL_PAD, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 import { resolvePaste, readStoredClip } from "@/lib/announcementClip";
@@ -612,7 +612,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                       data-testid={no === 0 ? `pv-table-${index}` : `pv-table-${index}-t${no}`}>
                       <thead>
                         <tr style={{ background: b.head_bg, color: b.head_color }} data-testid={`pv-thead-${index}-${no}`}>
-                          {b.serial && <th style={rsCss(hRs, Math.min(...String(b.serial_label || " ").split(/\s+/).filter(Boolean).concat(" ").map((w) => fitSizeC(w, { ...hRs, wrap: false }, srlAvail))), { width: pct(srlW), border: "0.8px solid #111", padding: `3px ${SERIAL_PAD}px`, textAlign: "center", whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" })} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
+                          {b.serial && <th style={rsCss(hRs, Math.min(hRs.size, ...serialHeadPieces(b.serial_label, hRs.wrap).map((w) => fitSizeC(w, { ...hRs, wrap: false }, srlAvail))), { width: pct(srlW), border: "0.8px solid #111", padding: `3px ${SERIAL_PAD}px`, textAlign: "center", whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" })} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
                           {cols.map((c, i) => <th key={i} style={hCss(c.label, c.width, hRs.align)} data-testid={`pv-th-${index}-${no}-${i}`}>{c.label}</th>)}
                         </tr>
                       </thead>

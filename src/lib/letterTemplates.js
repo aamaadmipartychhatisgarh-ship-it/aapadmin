@@ -364,16 +364,25 @@ export const TABLE_W = CONTENT_W - 16;  // printed table width (pt), editor and 
 export const normSerialW = (v) => (v === "fit" || v == null || v === "" ? "fit" : Number(v) === 2 ? 2 : 1);
 export const longestWord = (text) => String(text || "").split(/\s+/).reduce((a, w) => (w.length > a.length ? w : a), "");
 const otherFlex = (t) => (t?.columns || []).reduce((a, c) => a + (Number(c?.width) || 1), 0);
-// flex of the serial column. needW(t) = the printed width (pt) "fit" needs, measured by the caller (canvas / PDF fonts).
+// flex of the serial column. needW(t) = the printed width (pt) the heading and numbers need, measured by the caller (canvas /
+// PDF fonts). v0.1.753: EVERY setting is at least that wide — the heading and the numbers are never shrunk, cut or hidden:
+//   fit → exactly the need;  1x / 2x → the standard / double width, or the need when that is wider.
+const flexFor = (W, S) => (W * S) / (TABLE_W - W);   // share x/(x+S) = W / TABLE_W
 export function serialFlex(t, needW) {
   const w = normSerialW(t?.serial_w);
   const S = otherFlex(t);
-  if (w === 1 || S <= 0) return 0.9;
-  if (w === 2) return S > 1.8 ? (1.8 * S) / (S - 0.9) : 1.8 + S;   // share x/(x+S) = 2·0.9/(0.9+S)
-  const W = Math.min(TABLE_W * 0.5, Math.max(8, needW ? needW(t) : 24));   // printed width wanted (pt)
-  return (W * S) / (TABLE_W - W);                                          // share x/(x+S) = W / TABLE_W
+  if (S <= 0) return 0.9;   // no other columns: the serial column is the whole table anyway
+  const need = Math.min(TABLE_W * 0.6, Math.max(8, needW ? needW(t) : 24));
+  const base = w === 1 ? (0.9 * TABLE_W) / (0.9 + S) : w === 2 ? (2 * 0.9 * TABLE_W) / (0.9 + S) : 0;   // printed pt
+  return flexFor(Math.max(need, Math.min(base, TABLE_W * 0.6)), S);
 }
-// Text widths a "fit" column must hold (pt): every serial number and each heading word, plus padding and border.
+// The heading's pieces that must each fit on a line: every word when the heading wraps, the WHOLE heading when wrap is off.
+export const serialHeadPieces = (label, wrap) => {
+  const txt = String(label || "").replace(/\s+/g, " ").trim();
+  if (!txt) return [];
+  return wrap ? txt.split(" ") : [txt];
+};
+// Text widths the column must hold (pt): every serial number and the heading pieces, plus padding, border and a safety margin.
 export function serialNeed(t, measure, headRs, srlRs) {
   const n = Math.max(1, (t?.rows || []).length);
   let w = 0;
@@ -381,8 +390,8 @@ export function serialNeed(t, measure, headRs, srlRs) {
     const sz = t?.serial_sizes?.[i - 1] ?? srlRs.size;
     w = Math.max(w, measure(String(i), { ...srlRs, size: sz }));
   }
-  for (const word of String(t?.serial_label || "").split(/\s+/).filter(Boolean)) w = Math.max(w, measure(word, headRs));
-  return w + 2 * SERIAL_PAD + 0.8 + 2;   // + border and a 2 pt safety margin, so nothing ever touches the lines
+  for (const piece of serialHeadPieces(t?.serial_label, headRs.wrap !== false)) w = Math.max(w, measure(piece, headRs));
+  return w + 2 * SERIAL_PAD + 0.8 + 3;   // + border and a 3 pt safety margin, so nothing ever touches the lines
 }
 
 export function normalizeTable(t) {

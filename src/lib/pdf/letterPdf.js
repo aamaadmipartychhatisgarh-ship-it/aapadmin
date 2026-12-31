@@ -9,7 +9,7 @@ import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import { contactPhotoMap } from "@/lib/contactPhotos";
 import { photoToDataUri } from "@/lib/photoDataUri";
 import {
-  nameColumnIndex, rowPhotoFor, rowShade, textOn, serialFlex, serialNeed, SERIAL_PAD, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
+  nameColumnIndex, rowPhotoFor, rowShade, textOn, serialFlex, serialNeed, serialHeadPieces, SERIAL_PAD, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, coveredSigGeometry,
 } from "@/lib/letterTemplates";
 
@@ -356,7 +356,7 @@ function Table({ doc, table: page }) {
   const hb = page.head_bg || BLUE, hc = page.head_color || "#fff";
   const hText = (text, flex, align) => sts(hs, fitSize(text, hs, cellAvail(flex)), { textAlign: align });
   const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: hb, borderWidth: 0.8, borderColor: "#111" } },
-    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, sts(hs, Math.min(...String(page.serial_label || " ").split(/\s+/).filter(Boolean).concat(" ").map((w) => fitSize(w, { ...hs, wrap: false }, srlAvail))), { textAlign: "center" })) : null,
+    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, sts(hs, Math.min(hs.size, ...serialHeadPieces(page.serial_label, hs.wrap).map((w) => fitSize(w, { ...hs, wrap: false }, srlAvail))), { textAlign: "center" })) : null,
     ...cols.map((c, i) => box(c.width, i === cols.length - 1, hc, i, c.label, hText(c.label, c.width, hs.align))));
   const srl = (ri) => { const r = { ...ss, size: page.serial_sizes?.[ri] ?? ss.size }; return sts(r, fitSize(String(ri + 1), r, srlAvail), { textAlign: r.align }); };
   // Merged cells span several columns (their width = the columns' widths added up); text wraps inside every cell.
