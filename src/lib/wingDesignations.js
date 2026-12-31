@@ -41,10 +41,10 @@ const SEED_WINGS = [
 ];
 // The Main State Administration designations, in EXACTLY this sequence (§1).
 const MAIN_STATE_DESIGNATIONS = [
-  "State Prabhari", "State Seh Prabhari", "State President", "State Working President",
+  "State Prabhari", "State Seh Prabhari", "State President", "State Treasurer",   // State Treasurer replaced State Working President (v0.1.745)
   "State General Secretary", "State General Secretary Organisation", "State General Secretary Media",
   "State Vice President", "State Secretary", "State Joint Secretary",
-  "State Chief Spokesperson", "State Spokesperson", "State Treasurer", "State Vice Treasurer",
+  "State Chief Spokesperson", "State Spokesperson", "State Vice Treasurer",
 ];
 
 // The generated designation name for a base role at a level of a wing.
@@ -123,6 +123,7 @@ export async function ensureWingSchema() {
     try { await seedWings(); } catch (e) { console.error("[wing] seedWings:", e?.message || e); }
     try { await seedMainStateDesignations(); } catch (e) { console.error("[wing] seedMainState:", e?.message || e); }
     try { await seedZoneDesignations(); } catch (e) { console.error("[wing] seedZone:", e?.message || e); }
+    try { await stateTreasurerReplacesWorkingPresident(); } catch (e) { console.error("[wing] stateTreasurer:", e?.message || e); }
     try { await mapDesignationLevels(); } catch (e) { console.error("[wing] mapDesignationLevels:", e?.message || e); }
     // One-time (designation_level_map_v1): designations saved without a level get the level their NAME states
     // (State → Zone → District → Assembly → Block → Member); undecidable ones stay NULL and are reported
@@ -305,6 +306,26 @@ async function seedZoneDesignations() {
     const sort = anchor?.s != null ? Number(anchor.s) : rank;
     // eslint-disable-next-line no-await-in-loop
     await query("INSERT IGNORE INTO designations (name, level, wing, enabled, sort_order, `rank`, manual_order) VALUES (?, 'zone', ?, 1, ?, ?, 1)", [name, MAIN_WING, sort, rank]);
+  }
+  await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, [LEDGER]).catch(() => {});
+}
+
+// STATE TREASURER REPLACES STATE WORKING PRESIDENT (v0.1.745), once: State Working President is retired (lib/designationRetired —
+// hidden from every list / dropdown / filter / count, never newly assignable; its row and every existing holder are kept), and
+// State Treasurer takes its place in the Designation Master order (its Rank / sort_order). An existing State Treasurer keeps its
+// id and assignments; one is created only if missing. Only these two State designations are touched.
+async function stateTreasurerReplacesWorkingPresident() {
+  const LEDGER = "state_treasurer_replaces_working_president_v1";
+  if ((await query(`SELECT 1 FROM app_migrations WHERE name = ? LIMIT 1`, [LEDGER]).catch(() => []))[0]) return;
+  const [swp] = await query("SELECT id, `rank` AS r, sort_order AS s FROM designations WHERE LOWER(TRIM(name)) = 'state working president' ORDER BY id LIMIT 1");
+  const [tr] = await query("SELECT id FROM designations WHERE LOWER(TRIM(name)) = 'state treasurer' ORDER BY (level = 'state') DESC, id LIMIT 1");
+  if (swp) {
+    const r = swp.r != null ? Number(swp.r) : null;
+    const so = swp.s != null ? Number(swp.s) : r;
+    if (tr) await query("UPDATE designations SET `rank` = ?, sort_order = ?, manual_order = 1, level = 'state', enabled = 1 WHERE id = ?", [r, so, tr.id]);
+    else await query("INSERT INTO designations (name, level, wing, enabled, sort_order, `rank`, manual_order) VALUES ('State Treasurer', 'state', ?, 1, ?, ?, 1)", [MAIN_WING, so, r]);
+  } else if (!tr) {
+    await query("INSERT INTO designations (name, level, wing, enabled, sort_order, manual_order) VALUES ('State Treasurer', 'state', ?, 1, 4, 1)", [MAIN_WING]);
   }
   await query(`INSERT IGNORE INTO app_migrations (name) VALUES (?)`, [LEDGER]).catch(() => {});
 }

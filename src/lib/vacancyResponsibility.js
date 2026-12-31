@@ -18,11 +18,11 @@ import { ensureHierarchySchema } from "@/lib/politicalHierarchy";
 //   Vacancy                     →  Responsible                                  at
 //   -------------------------      -------------------------------------------  -----------------
 //   State (any post)            →  State Prabhari                               State
-//   Lok Sabha Prabhari          →  State President + State Working President    State
-//   Lok Sabha President         →  State President + State Working President    State
+//   Lok Sabha Prabhari          →  State President                             State
+//   Lok Sabha President         →  State President                             State
 //   Lok Sabha Team              →  Lok Sabha Prabhari + Lok Sabha President     same Lok Sabha
-//   District Prabhari           →  State President + State Working President    State   (Lok Sabha level retired)
-//   District President          →  State President + State Working President    State   (Lok Sabha level retired)
+//   District Prabhari           →  State President                             State   (Lok Sabha level retired)
+//   District President          →  State President                             State   (Lok Sabha level retired)
 //   District Team               →  District Prabhari + District President       same District
 //   Assembly Prabhari           →  District Prabhari                            parent District
 //   Assembly President          →  District President                           parent District
@@ -76,7 +76,8 @@ export function designationRole(name) {
 // responsible area is the vacancy location itself (same level) or its ancestor of
 // that level; "state" is the single state-wide area.
 const BOTH = (lvl) => [[lvl, "prabhari"], [lvl, "president"]];
-const STATE_PRESIDENTS = [["state", "president"], ["state", "working_president"]];
+// State Working President is retired (replaced by State Treasurer, v0.1.745), so the State President alone is responsible.
+const STATE_PRESIDENTS = [["state", "president"]];
 const RULES = {
   state: { prabhari: [["state", "prabhari"]], president: [["state", "prabhari"]], team: [["state", "prabhari"]] },
   zone: { prabhari: STATE_PRESIDENTS, president: STATE_PRESIDENTS, team: BOTH("zone") },
