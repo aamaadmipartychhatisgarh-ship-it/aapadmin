@@ -241,6 +241,7 @@ const baseDoc = () => ({
   ref_style: { size: NEW_DOC_SIZE }, dated_style: { size: NEW_DOC_SIZE },   // individual text style (size, bold, colour, wrap…)
   title_bg: DEFAULT_GREY,      // Title heading (badge) background
   title_color: "#ffffff",      // and its text colour
+  theme_color: "",             // Theme colour (v0.1.749): "" = none → the प्रतिलिपि (Copy to) heading has no fill
 });
 const firstPage = (over) => blankPage({ show_ref: true, show_signature: true, show_copy_to: true, ...over });
 
@@ -338,6 +339,18 @@ function normalizeRowPhotos(v) {
     out[k] = { contact_id: id, name: String(x?.name ?? "").slice(0, 255), phone: String(x?.phone ?? "").replace(/\D/g, "").slice(0, 15) };
   }
   return out;
+}
+
+// ALTERNATE ROW SHADING (v0.1.749) of every letter table: 1st row white, 2nd very light grey, 3rd white… (editor and PDF).
+// A cell's own background colour (cell_bg) still wins over the shading.
+export const ROW_SHADE = "#f3f3f3";
+export const rowShade = (ri) => (ri % 2 === 1 ? ROW_SHADE : "#ffffff");
+// Readable text colour on a filled heading: white on dark fills, near-black on light ones.
+export function textOn(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ""));
+  if (!m) return "#111111";
+  const n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 160 ? "#111111" : "#ffffff";
 }
 
 export function normalizeTable(t) {
@@ -553,6 +566,7 @@ export function normalizeDocument(d) {
   out.font = FONTS.some((f) => f.key === out.font) ? out.font : "noto";
   out.title_bg = isHexColor(out.title_bg) ? out.title_bg.toLowerCase() : TABLE_HEAD_BG.toLowerCase();
   out.title_color = isHexColor(out.title_color) ? out.title_color.toLowerCase() : "#ffffff";
+  out.theme_color = isHexColor(src.theme_color) ? String(src.theme_color).toLowerCase() : "";
   out.ref_label = String(src.ref_label ?? "Ref. No.").slice(0, 60);
   out.dated_label = String(src.dated_label ?? "Dated").slice(0, 60);
   out.ref_pos = ["left", "center", "right"].includes(src.ref_pos) ? src.ref_pos : "left";

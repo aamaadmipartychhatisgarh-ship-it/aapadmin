@@ -12,7 +12,7 @@ import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, coveredSigGeometry, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
-  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
+  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 import { resolvePaste, readStoredClip } from "@/lib/announcementClip";
@@ -614,7 +614,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                       </thead>
                       <tbody>
                         {b.rows.map((r, ri) => (
-                          <tr key={ri} style={{ height: 18 }}>
+                          <tr key={ri} style={{ height: 18, background: rowShade(ri) }} data-testid={`pv-tr-${index}-${sfx}${ri}`}>
                             {b.serial && (() => {
                               const r1 = { ...sRsT, size: b.serial_sizes?.[ri] ?? sRsT.size };
                               const size = fitSizeC(String(ri + 1), r1, cellAvail(0.9));
@@ -720,7 +720,11 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
             })()}
             {page.show_copy_to && copy.length > 0 && (
               <div style={{ marginTop: gp(18), textAlign: cp.align }}>
-                <div style={css(cp, { fontSize: cp.size + 1, fontWeight: 700 })}>{doc.copy_to_label}</div>
+                {doc.theme_color ? (
+                  <div style={{ marginBottom: 3 }}>
+                    <span style={css(cp, { fontSize: cp.size + 1, fontWeight: 700, color: textOn(doc.theme_color), background: doc.theme_color, borderRadius: 5, padding: "2px 10px", display: "inline-block" })} data-testid={`pv-copy-head-${index}`} data-fill={doc.theme_color}>{doc.copy_to_label}</span>
+                  </div>
+                ) : <div style={css(cp, { fontSize: cp.size + 1, fontWeight: 700 })} data-testid={`pv-copy-head-${index}`} data-fill="">{doc.copy_to_label}</div>}
                 {copy.map((x, i) => <div key={i} style={css(cp, { marginTop: 1.5 })}><Rich text={`${i + 1}. ${x}`} /></div>)}
               </div>
             )}
@@ -1807,6 +1811,13 @@ export default function LetterEditor() {
 
           <Section title="Copy to" open={open.copy} onToggle={() => tog("copy")} right={<Toggle checked={page.show_copy_to} onChange={(v) => setPage({ show_copy_to: v })} label={`On page ${pageIdx + 1}`} />}>
             <input className={inp} value={doc.copy_to_label} onChange={(e) => set({ copy_to_label: e.target.value })} aria-label="Copy to heading" />
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600" data-testid="theme-color-row">
+              <span className="font-medium">Theme colour</span>
+              <input type="color" value={doc.theme_color || "#ffffff"} onChange={(e) => set({ theme_color: e.target.value })} className="w-8 h-7 rounded border border-gray-200" data-testid="theme-color" aria-label="Theme colour" />
+              <span className="text-gray-500">{doc.theme_color ? `Copy heading filled ${doc.theme_color}` : "None — heading has no fill"}</span>
+              <button type="button" onClick={() => set({ theme_color: doc.title_bg })} className="text-[#164FA3] hover:underline">Same as title</button>
+              {doc.theme_color && <button type="button" onClick={() => set({ theme_color: "" })} className="text-gray-500 hover:text-gray-800 inline-flex items-center gap-1" data-testid="theme-color-none"><RotateCcw size={11} /> None</button>}
+            </div>
             {doc.copy_to.map((x, i) => (
               <div key={i} className="flex items-center gap-1.5">
                 <span className="text-xs text-gray-400 w-4">{i + 1}.</span>

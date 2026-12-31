@@ -9,7 +9,7 @@ import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import { contactPhotoMap } from "@/lib/contactPhotos";
 import { photoToDataUri } from "@/lib/photoDataUri";
 import {
-  nameColumnIndex, rowPhotoFor, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
+  nameColumnIndex, rowPhotoFor, rowShade, textOn, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, coveredSigGeometry,
 } from "@/lib/letterTemplates";
 
@@ -356,7 +356,7 @@ function Table({ doc, table: page }) {
     ...cols.map((c, i) => box(c.width, i === cols.length - 1, hc, i, c.label, hText(c.label, c.width, hs.align))));
   const srl = (ri) => { const r = { ...ss, size: page.serial_sizes?.[ri] ?? ss.size }; return sts(r, fitSize(String(ri + 1), r, cellAvail(serialW)), { textAlign: r.align }); };
   // Merged cells span several columns (their width = the columns' widths added up); text wraps inside every cell.
-  const rows = page.rows.map((r, ri) => h(View, { key: ri, wrap: false, style: { flexDirection: "row", borderLeftWidth: 0.8, borderRightWidth: 0.8, borderBottomWidth: 0.8, borderColor: "#111", minHeight: 18 } },
+  const rows = page.rows.map((r, ri) => h(View, { key: ri, wrap: false, style: { flexDirection: "row", borderLeftWidth: 0.8, borderRightWidth: 0.8, borderBottomWidth: 0.8, borderColor: "#111", minHeight: 18, backgroundColor: rowShade(ri) } },
     page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), srl(ri)) : null,
     ...rowCells(page.merges, ri, cols.length).map(({ c, n }) => {
       const w = cols.slice(c, c + n).reduce((a, x) => a + x.width, 0);
@@ -411,7 +411,11 @@ function PageContent({ doc, page }) {
       : docToText(b.doc).trim() ? h(View, { key: `f${i}`, style: { marginTop: 12 } }, ...richBlocks(b.doc, body, { lineHeight: 1.6 })) : null)),
     page.show_signature ? h(Signatures, { key: "sig", doc }) : null,
     page.show_copy_to && copy.length ? h(View, { key: "copy", wrap: false, style: { marginTop: 18 } },
-      h(Text, { style: ts(cst, { fontSize: cst.size + 1, fontWeight: 700, textAlign: cst.align }) }, doc.copy_to_label),
+      // The heading takes the Theme colour as its background (badge) when one is chosen; none → no fill (as before).
+      doc.theme_color
+        ? h(View, { style: { alignSelf: { left: "flex-start", center: "center", right: "flex-end" }[cst.align] || "flex-start", backgroundColor: doc.theme_color, borderRadius: 5, paddingVertical: 2, paddingHorizontal: 10, marginBottom: 3 } },
+          h(Text, { style: ts(cst, { fontSize: cst.size + 1, fontWeight: 700, color: textOn(doc.theme_color) }) }, doc.copy_to_label))
+        : h(Text, { style: ts(cst, { fontSize: cst.size + 1, fontWeight: 700, textAlign: cst.align }) }, doc.copy_to_label),
       ...copy.map((x, i) => h(View, { key: i, style: { marginTop: 1.5 } }, rich(`${i + 1}. ${x}`, cst, { textAlign: cst.align })))) : null,
   ];
 }
