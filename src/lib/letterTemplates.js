@@ -353,19 +353,36 @@ export function textOn(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 160 ? "#111111" : "#ffffff";
 }
 
-// Srl. No. column width. v0.1.751: the standard (1x) column is 30% of its earlier printed width (under one-third), so it
-// takes only the space the numbers need; 2x = exactly double that. The other columns share the rest of the table width
-// automatically. Saved per table (serial_w). The serial cells use a 1 pt side padding (SERIAL_PAD) so numbers stay readable.
-// Old width: flex 0.9 → share 0.9/(0.9+S), S = the other columns' widths. Wanted share k·0.9/(0.9+S) → flex x = k·0.9·S/(0.9+S−k·0.9).
-export const SERIAL_WIDTHS = [1, 2];
-export const SERIAL_PAD = 1;
-// The narrow column's heading wraps word by word ("क्रम / संख्या"): its size is fitted to the longest word (98% for safety).
-export const longestWord = (text) => String(text || "").split(/\s+/).reduce((a, w) => (w.length > a.length ? w : a), "") + "\u00A0";
-export function serialFlex(t) {
-  const k = Number(t?.serial_w) === 2 ? 0.6 : 0.3;
-  const S = (t?.columns || []).reduce((a, c) => a + (Number(c?.width) || 1), 0);
-  if (S <= 0) return 0.9;   // a table with no other columns: the serial column is the whole table anyway
-  return (k * 0.9 * S) / (0.9 + S - k * 0.9);
+// Srl. No. column width (v0.1.752), chosen per letter (the editor applies it to every table):
+//   "fit" (default) — only the space the column really needs: the widest serial number or the longest word of the heading
+//                      (the heading wraps word by word, "क्रम / संख्या"), whichever is wider, at their normal sizes;
+//   1 — the standard width (flex 0.9, as before);   2 — exactly double the standard printed width.
+// The other columns share the rest of the table width automatically. The editor and the PDF use the same maths.
+export const SERIAL_WIDTHS = ["fit", 1, 2];
+export const SERIAL_PAD = 2;            // side padding of the serial cells (pt)
+export const TABLE_W = CONTENT_W - 16;  // printed table width (pt), editor and PDF
+export const normSerialW = (v) => (v === "fit" || v == null || v === "" ? "fit" : Number(v) === 2 ? 2 : 1);
+export const longestWord = (text) => String(text || "").split(/\s+/).reduce((a, w) => (w.length > a.length ? w : a), "");
+const otherFlex = (t) => (t?.columns || []).reduce((a, c) => a + (Number(c?.width) || 1), 0);
+// flex of the serial column. needW(t) = the printed width (pt) "fit" needs, measured by the caller (canvas / PDF fonts).
+export function serialFlex(t, needW) {
+  const w = normSerialW(t?.serial_w);
+  const S = otherFlex(t);
+  if (w === 1 || S <= 0) return 0.9;
+  if (w === 2) return S > 1.8 ? (1.8 * S) / (S - 0.9) : 1.8 + S;   // share x/(x+S) = 2·0.9/(0.9+S)
+  const W = Math.min(TABLE_W * 0.5, Math.max(8, needW ? needW(t) : 24));   // printed width wanted (pt)
+  return (W * S) / (TABLE_W - W);                                          // share x/(x+S) = W / TABLE_W
+}
+// Text widths a "fit" column must hold (pt): every serial number and each heading word, plus padding and border.
+export function serialNeed(t, measure, headRs, srlRs) {
+  const n = Math.max(1, (t?.rows || []).length);
+  let w = 0;
+  for (let i = 1; i <= n; i += 1) {
+    const sz = t?.serial_sizes?.[i - 1] ?? srlRs.size;
+    w = Math.max(w, measure(String(i), { ...srlRs, size: sz }));
+  }
+  for (const word of String(t?.serial_label || "").split(/\s+/).filter(Boolean)) w = Math.max(w, measure(word, headRs));
+  return w + 2 * SERIAL_PAD + 0.8 + 2;   // + border and a 2 pt safety margin, so nothing ever touches the lines
 }
 
 export function normalizeTable(t) {
@@ -377,7 +394,7 @@ export function normalizeTable(t) {
   return {
     id: String(t?.id || bid()).slice(0, 20), type: "table",
     serial: t?.serial !== false, serial_label: String(t?.serial_label ?? "क्रम संख्या"),
-    serial_w: Number(t?.serial_w) === 2 ? 2 : 1,
+    serial_w: normSerialW(t?.serial_w),
     columns, rows,
     merges: normalizeMerges(t?.merges, rows.length, columns.length),
     cell_bg: cellMap(t?.cell_bg, rows.length, columns.length, isHexColor),

@@ -12,7 +12,7 @@ import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, coveredSigGeometry, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
-  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, serialFlex, SERIAL_WIDTHS, SERIAL_PAD, longestWord, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
+  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, rowShade, textOn, serialFlex, serialNeed, normSerialW, SERIAL_WIDTHS, SERIAL_PAD, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 import { resolvePaste, readStoredClip } from "@/lib/announcementClip";
@@ -590,7 +590,9 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                   );
                 }
                 const cols = b.columns;
-                const srlW = serialFlex(b);   // the Srl. No. column's width: 1x (standard) or 2x (v0.1.750)
+                // The Srl. No. column's width: fit (minimum needed) / 1x / 2x — the same maths as the PDF.
+                const srlW = serialFlex(b, (t) => serialNeed(t, (txt, rs) => measureText(txt, famOf(rs), rs.bold, rs.size),
+                  resolveTextStyle({ ...th, color: b.head_color, wrap: true }, b.head_style), resolveTextStyle({ ...td, bold: true, align: "center", wrap: false }, b.serial_style)));
                 const totalW = (b.serial ? srlW : 0) + cols.reduce((sum, c) => sum + c.width, 0) || 1;
                 const pct = (w) => `${(w / totalW) * 100}%`;
                 // This table's own heading / SRL-number styles (same fit-to-cell maths as the PDF).
@@ -610,7 +612,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                       data-testid={no === 0 ? `pv-table-${index}` : `pv-table-${index}-t${no}`}>
                       <thead>
                         <tr style={{ background: b.head_bg, color: b.head_color }} data-testid={`pv-thead-${index}-${no}`}>
-                          {b.serial && <th style={rsCss(hRs, fitSizeC(longestWord(b.serial_label), { ...hRs, wrap: false }, srlAvail), { width: pct(srlW), border: "0.8px solid #111", padding: `3px ${SERIAL_PAD}px`, textAlign: "center", whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" })} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
+                          {b.serial && <th style={rsCss(hRs, Math.min(...String(b.serial_label || " ").split(/\s+/).filter(Boolean).concat(" ").map((w) => fitSizeC(w, { ...hRs, wrap: false }, srlAvail))), { width: pct(srlW), border: "0.8px solid #111", padding: `3px ${SERIAL_PAD}px`, textAlign: "center", whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" })} data-testid={`pv-th-${index}-${no}-s`}>{b.serial_label}</th>}
                           {cols.map((c, i) => <th key={i} style={hCss(c.label, c.width, hRs.align)} data-testid={`pv-th-${index}-${no}-${i}`}>{c.label}</th>)}
                         </tr>
                       </thead>
@@ -1126,6 +1128,8 @@ export default function LetterEditor() {
   const tbl = tables.find((t) => t.id === selTable) || tables[0] || null;
   const T = tbl || { columns: [], rows: [], merges: [], cell_bg: {}, cell_nowrap: {}, serial: true, serial_label: "क्रम संख्या", head_bg: DEFAULT_GREY, head_color: "#ffffff" };
   const setTable = (patch) => { if (tbl) setBlockAt(pageIdx, tbl.id, patch); };
+  // The Srl. No. column width is one choice for the whole letter: every table of every page takes it (v0.1.752).
+  const setSerialWidthAll = (w) => { setDoc((d) => ({ ...d, pages: d.pages.map((p) => ({ ...p, flow: p.flow.map((b) => (b.type === "table" ? { ...b, serial_w: w } : b)) })) })); setDirty(true); };
   // SRL numbers: one number's own size (d = step in pt; 0 = just select it). null size = back to the table's SRL size.
   const srlBase = (t) => t.serial_style?.size ?? blockStyle(doc, "table").size;
   const setSrlSize = (i, t, r, size) => {
@@ -1155,7 +1159,7 @@ export default function LetterEditor() {
       if (hasContent && !window.confirm(`Delete this ${b.type === "table" ? "table" : "text block"} and its content?`)) return;
       flow.splice(at, 1);
     } else if (action === "addText" || action === "addTable") {
-      const nb = action === "addText" ? newTextBlock() : newTable({ rowsCount: 5, head_bg: T.head_bg, head_color: T.head_color });
+      const nb = action === "addText" ? newTextBlock() : newTable({ rowsCount: 5, head_bg: T.head_bg, head_color: T.head_color, serial_w: T.serial_w });
       flow.splice(at + 1, 0, nb);
       if (nb.type === "table") { setSelTable(nb.id); setOpen((o) => ({ ...o, table: true })); }
       else setActive({ page: pageI, key: "flow", t: nb.id });
@@ -1574,15 +1578,19 @@ export default function LetterEditor() {
                 {T.serial && <input className={`${inpBase} h-8 flex-1 min-w-0`} value={T.serial_label} onChange={(e) => setTable({ serial_label: e.target.value })} aria-label="Serial column heading" />}
               </div>
               {T.serial && (
-                <div className="flex items-center gap-2 text-xs text-gray-600" data-testid="srl-width">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600" data-testid="srl-width">
                   <span className="font-medium">Srl. No. column width</span>
                   <span className="inline-flex rounded-md border border-gray-200 overflow-hidden">
-                    {SERIAL_WIDTHS.map((w) => (
-                      <button key={w} type="button" onClick={() => setTable({ serial_w: w })} data-testid={`srl-width-${w}`} aria-pressed={(T.serial_w || 1) === w}
-                        className={`h-7 px-3 font-semibold ${(T.serial_w || 1) === w ? "bg-[#164FA3] text-white" : "bg-white text-gray-600 hover:bg-gray-50"}`}>{w}x</button>
-                    ))}
+                    {SERIAL_WIDTHS.map((w) => {
+                      const on = normSerialW(T.serial_w) === w;
+                      return (
+                        <button key={w} type="button" onClick={() => setSerialWidthAll(w)} data-testid={`srl-width-${w}`} aria-pressed={on}
+                          title={w === "fit" ? "Only as wide as the numbers / heading need" : w === 1 ? "Standard width" : "Double the standard width"}
+                          className={`h-7 px-3 font-semibold ${on ? "bg-[#164FA3] text-white" : "bg-white text-gray-600 hover:bg-gray-50"}`}>{w === "fit" ? "Fit" : `${w}x`}</button>
+                      );
+                    })}
                   </span>
-                  <span className="text-gray-400">{(T.serial_w || 1) === 2 ? "Double width" : "Standard (narrow)"}</span>
+                  <span className="text-gray-400">{{ fit: "Minimum — just fits the numbers / heading", 1: "Standard", 2: "Double width" }[normSerialW(T.serial_w)]} · all tables</span>
                 </div>
               )}
               <div className="space-y-1.5" data-testid="letter-columns">

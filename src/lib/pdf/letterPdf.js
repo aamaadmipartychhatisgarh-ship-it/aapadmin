@@ -9,7 +9,7 @@ import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
 import { contactPhotoMap } from "@/lib/contactPhotos";
 import { photoToDataUri } from "@/lib/photoDataUri";
 import {
-  nameColumnIndex, rowPhotoFor, rowShade, textOn, serialFlex, SERIAL_PAD, longestWord, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
+  nameColumnIndex, rowPhotoFor, rowShade, textOn, serialFlex, serialNeed, SERIAL_PAD, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, coveredSigGeometry,
 } from "@/lib/letterTemplates";
 
@@ -323,7 +323,10 @@ function TitleBadge({ text, rs, bg = BLUE }) {
 const PHOTO_W = 22, PHOTO_H = 26, PHOTO_GAP = 4;
 function Table({ doc, table: page }) {
   const cols = page.columns;
-  const serialW = serialFlex(page);   // 1x / 2x, the same as the editor
+  // Srl. No. width: fit / 1x / 2x, the same maths as the editor (fit = the widest number or heading word, measured here).
+  const hsW = resolveTextStyle({ ...blockStyle(doc, "table_head"), color: page.head_color || "#fff", wrap: true }, page.head_style);
+  const ssW = resolveTextStyle({ ...blockStyle(doc, "table"), bold: true, align: "center", wrap: false }, page.serial_style);
+  const serialW = serialFlex(page, (t) => serialNeed(t, (txt, rs) => textWidth(txt, rsFamily(rs), rs.bold, rs.size), hsW, ssW));
   const cs = blockStyle(doc, "table");
   // This table's own heading style and SRL-number style (each SRL number can also have its own size).
   const hs = resolveTextStyle({ ...blockStyle(doc, "table_head"), color: page.head_color || "#fff", wrap: true }, page.head_style);
@@ -353,7 +356,7 @@ function Table({ doc, table: page }) {
   const hb = page.head_bg || BLUE, hc = page.head_color || "#fff";
   const hText = (text, flex, align) => sts(hs, fitSize(text, hs, cellAvail(flex)), { textAlign: align });
   const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: hb, borderWidth: 0.8, borderColor: "#111" } },
-    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, sts(hs, fitSize(longestWord(page.serial_label), { ...hs, wrap: false }, srlAvail), { textAlign: "center" })) : null,
+    page.serial ? box(serialW, cols.length === 0, hc, "s", page.serial_label, sts(hs, Math.min(...String(page.serial_label || " ").split(/\s+/).filter(Boolean).concat(" ").map((w) => fitSize(w, { ...hs, wrap: false }, srlAvail))), { textAlign: "center" })) : null,
     ...cols.map((c, i) => box(c.width, i === cols.length - 1, hc, i, c.label, hText(c.label, c.width, hs.align))));
   const srl = (ri) => { const r = { ...ss, size: page.serial_sizes?.[ri] ?? ss.size }; return sts(r, fitSize(String(ri + 1), r, srlAvail), { textAlign: r.align }); };
   // Merged cells span several columns (their width = the columns' widths added up); text wraps inside every cell.
