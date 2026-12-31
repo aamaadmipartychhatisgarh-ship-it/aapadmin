@@ -71,6 +71,8 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
   // Every field is shown, so after a District the Assembly (and then the Block) can always be picked. Fields deeper than
   // the designation needs are OPTIONAL (labelled) — never hidden, never required.
   const shown = () => true;
+  // A red * on the fields this designation makes mandatory (Zone → District → Assembly; a Block post also its Block).
+  const req = (lvl) => (maxLevel && lvl !== "state" && wanted(lvl) ? <span className="text-red-500" data-testid={`${testIdPrefix}-${lvl}-required`}> *</span> : null);
   const hint = (lvl) => (!wanted(lvl) ? <p className="text-[11px] text-gray-500 mt-0.5" data-testid={`${testIdPrefix}-${lvl}-optional`}>Optional for this designation</p> : null);
 
   const keep = (list, id, name) => (id && !list.some((x) => String(x.id) === String(id)) ? [{ id, name: `${name || `#${id}`} (current)` }, ...list] : list);
@@ -96,7 +98,7 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
       </div>
       {shown("zone") && (
         <div>
-          <label className={lbl}>{labels.zone || "Zone"}</label>
+          <label className={lbl}>{labels.zone || "Zone"}{req("zone")}</label>
           <select className={sel} value={zoneId} disabled={disabled || !!lockedZone || (states.length > 0 && !stateId)} data-testid={`${testIdPrefix}-zone`}
             onChange={(e) => onChange(withState({ ...reset, zone_id: e.target.value, district_id: "", assembly_id: "", ward_id: "", ward_name: "" }))}>
             <option value="">{states.length > 0 && !stateId ? "Select a State first" : "Select Zone"}</option>
@@ -107,7 +109,7 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
       )}
       {shown("district") && (
         <div>
-          <label className={lbl}>{labels.district || "District"}</label>
+          <label className={lbl}>{labels.district || "District"}{req("district")}</label>
           <select className={sel} value={v.district_id || ""} disabled={disabled || !zoneId} data-testid={`${testIdPrefix}-district`}
             onChange={(e) => onChange({ ...reset, district_id: e.target.value, assembly_id: "", ward_id: "", ward_name: "" })}>
             <option value="">{zoneId ? "Select District" : "Select a Zone first"}</option>
@@ -118,7 +120,7 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
       )}
       {showAssembly && shown("assembly") && (
         <div>
-          <label className={lbl}>{labels.assembly || "Assembly"}</label>
+          <label className={lbl}>{labels.assembly || "Assembly"}{req("assembly")}</label>
           <select className={sel} value={v.assembly_id || ""} disabled={disabled || !v.district_id} data-testid={`${testIdPrefix}-assembly`}
             onChange={(e) => onChange({ assembly_id: e.target.value, ward_id: "", ward_name: "" })}>
             <option value="">{v.district_id ? "Select Assembly" : "Select a District first"}</option>
@@ -129,7 +131,7 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
       )}
       {showBlock && shown("block") && (
         <div>
-          <label className={lbl}>{labels.block || "Block"}</label>
+          <label className={lbl}>{labels.block || "Block"}{req("block")}</label>
           <BlockSelect className={sel} assemblyId={v.assembly_id} disabled={disabled || !v.assembly_id} testId={`${testIdPrefix}-block`}
             valueKind={blockValueKind} value={blockValueKind === "name" ? (v.ward_name || "") : (v.ward_id || "")} currentName={names.block || ""}
             onChange={(x) => onChange(blockValueKind === "name" ? { ward_name: x } : { ward_id: x })} />

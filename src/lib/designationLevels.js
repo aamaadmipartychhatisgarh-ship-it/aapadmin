@@ -42,20 +42,23 @@ export function designationLevelLabel(key) {
 // The contact location fields (Zone → District → Assembly → Block). State is the single State (no field); a Member's
 // location is its Block. A contact with several designations uses the DEEPEST level; none → null (every field, as before).
 export const LOCATION_FIELD_ORDER = ["zone", "district", "assembly", "block"];
-const LEVEL_DEPTH = { state: 0, zone: 1, district: 2, assembly: 3, block: 4, member: 5 };
-const LEVEL_TO_FIELD = { state: "state", zone: "zone", district: "district", assembly: "assembly", block: "block", member: "block" };
+// The DEEPEST location field a holder of each level must have (v0.1.738):
+//   • every designation except Member → an Assembly (Vidhan Sabha) is mandatory (State / Zone / District / Assembly posts);
+//     a Block post still needs its Block;
+//   • Member → exempt from the Assembly rule and the Block is optional: Zone → District only.
+const LEVEL_TO_FIELD = { state: "assembly", zone: "assembly", district: "assembly", assembly: "assembly", block: "block", member: "district" };
 const FIELD_LABEL = { zone: "Zone", district: "District", assembly: "Assembly", block: "Block" };
 
-// levels: designation level keys (unknown / retired / empty ignored). Returns "state" | "zone" | "district" |
-// "assembly" | "block" | null — the `maxLevel` prop of PoliticalLocationFields.
+// levels: designation level keys (unknown / retired / empty ignored). Returns the deepest required field — "district" |
+// "assembly" | "block" — or null (no level decides it): the `maxLevel` prop of PoliticalLocationFields.
 export function deepestLocationLevel(levels = []) {
-  let best = null;
+  let best = null;   // the deepest REQUIRED field among the designations
   for (const raw of levels || []) {
-    const k = String(raw || "").trim().toLowerCase();
-    if (!(k in LEVEL_DEPTH)) continue;
-    if (best == null || LEVEL_DEPTH[k] > LEVEL_DEPTH[best]) best = k;
+    const f = LEVEL_TO_FIELD[String(raw || "").trim().toLowerCase()];
+    if (!f) continue;
+    if (best == null || LOCATION_FIELD_ORDER.indexOf(f) > LOCATION_FIELD_ORDER.indexOf(best)) best = f;
   }
-  return best == null ? null : LEVEL_TO_FIELD[best];
+  return best;
 }
 
 // The location fields a maxLevel asks for, in order: "district" → ["zone", "district"]; "state" → []; null → all four.

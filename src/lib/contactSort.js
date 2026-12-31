@@ -100,8 +100,28 @@ export const CONTACT_DESIGNATION_PRIORITY_SQL = `COALESCE(
   NULLIF(${levelCase("dsg.name")}, 7),
   7)`;
 
-// The full default ORDER BY (used by the list AND the exports when no explicit
-// column sort is chosen, so they always agree): photo first, then the Designation
-// Master sort_order, then the level fallback, then a stable tiebreak.
+// LOCATION HIERARCHY order (v0.1.738): State → Zone → District → Vidhan Sabha → Block → Member, each level in its
+// Master Data sequence (locations.sort_order, then name). Within a parent, the contacts placed AT that level (no child
+// location saved) come first, then each child group — so every contact sits under its own State / Zone / District /
+// Vidhan Sabha / Block. Contacts with no location at all come last. The contact's Zone = its own Zone, else its
+// District's Zone. Uses only aliases present in the list, export and Active Workers queries (c, ld, la, lw).
+const CONTACT_ZONE_ID_SQL = "COALESCE(c.zone_id, ld.parent_id)";   // ld = the contact's District (its parent is the Zone)
+const seq = (alias) => `COALESCE(${alias}.sort_order, 999999) ASC, ${alias}.name ASC, ${alias}.id ASC`;
+export const CONTACT_HIERARCHY_ORDER_SQL = [
+  `(${CONTACT_ZONE_ID_SQL} IS NULL AND c.district_id IS NULL AND c.assembly_id IS NULL AND c.ward_id IS NULL) ASC`,
+  // State (the Zone's parent), then Zone
+  // (one lookup gives the Zone's own sequence and its State's: state_seq * 1e6 + zone_seq)
+  `(${CONTACT_ZONE_ID_SQL} IS NULL) ASC`,
+  `COALESCE((SELECT COALESCE(hst.sort_order, 999) * 1000000 + COALESCE(hz.sort_order, 999999) FROM locations hz LEFT JOIN locations hst ON hst.id = hz.parent_id WHERE hz.id = ${CONTACT_ZONE_ID_SQL}), 999999999999) ASC`,
+  `${CONTACT_ZONE_ID_SQL} ASC`,
+  // District → Vidhan Sabha → Block (a contact at the parent level first)
+  `(c.district_id IS NOT NULL) ASC`, seq("ld"),
+  `(c.assembly_id IS NOT NULL) ASC`, seq("la"),
+  `(c.ward_id IS NOT NULL) ASC`, seq("lw"),
+].join(", ");
+
+// The full default ORDER BY (used by the list, search results AND the exports when no explicit column sort is chosen, so
+// they always agree): the location hierarchy above; then, inside each Block / location, the designation (Designation
+// Master sort_order, then the level State → … → Member, so Members come last); then photo first; then a stable tiebreak.
 export const CONTACT_DEFAULT_ORDER_BY =
-  `${CONTACT_PHOTO_AVAILABLE_SQL} DESC, ${CONTACT_MASTER_ORDER_SQL} ASC, ${CONTACT_DESIGNATION_PRIORITY_SQL} ASC, c.is_completed ASC, c.id DESC`;
+  `${CONTACT_HIERARCHY_ORDER_SQL}, ${CONTACT_MASTER_ORDER_SQL} ASC, ${CONTACT_DESIGNATION_PRIORITY_SQL} ASC, ${CONTACT_PHOTO_AVAILABLE_SQL} DESC, c.is_completed ASC, c.id DESC`;
