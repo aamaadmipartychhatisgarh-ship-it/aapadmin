@@ -13,6 +13,11 @@ import { wingShortLabel } from "@/lib/wingLabel";
 
 const BRAND = "#164FA3";
 const MAIN_WING = "__main__";
+// ZONE COLOURS (v0.1.742): one fixed colour per Zone NUMBER (Zone 1 … Zone 15, from the Master Data sequence), so a Zone is
+// always the same colour — on every open / refresh / Wing — on its header, its whole branch and its chip in the Zone bar.
+// Plain red is left out (red means a vacant post on this page); neighbouring Zones get strongly different colours.
+const ZONE_COLORS = ["#EA580C", "#2563EB", "#16A34A", "#DB2777", "#CA8A04", "#7C3AED", "#0D9488", "#92400E", "#0284C7", "#65A30D", "#A21CAF", "#475569", "#BE123C", "#4F46E5", "#0891B2"];
+export const zoneColor = (no) => (no ? ZONE_COLORS[(Number(no) - 1) % ZONE_COLORS.length] : null);
 const LEVEL_TONE = {
   state: "bg-[#164FA3] text-white",
   zone: "bg-purple-50 text-purple-700 border border-purple-200",
@@ -187,15 +192,30 @@ function PostFlow({ posts }) {
 const TreeNode = memo(function TreeNode({ node, expanded, toggle, depth }) {
   const open = expanded.has(node.id);
   const hasBody = node.posts.length > 0 || node.children.length > 0;
+  const zc = zoneColor(node.zone_no);
+  const isZone = node.level === "zone" && !!zc;
   return (
-    <div className={depth ? "relative pl-3 sm:pl-5 border-l-2 border-gray-200 ml-2 sm:ml-3" : ""} data-testid="tree-node" data-level={node.level} data-node={node.id}>
+    <div className={`${depth ? "relative pl-3 sm:pl-5 border-l-2 border-gray-200 ml-2 sm:ml-3" : ""} ${isZone ? "my-1.5" : ""}`}
+      style={zc ? { borderLeftColor: isZone ? zc : `${zc}66`, ...(isZone ? { borderLeftWidth: 4 } : {}) } : undefined}
+      data-testid="tree-node" data-level={node.level} data-node={node.id} data-zone-no={node.zone_no ?? undefined} id={isZone ? `zone-${node.zone_no}` : undefined}>
       <button type="button" onClick={() => hasBody && toggle(node.id)} aria-expanded={open} disabled={!hasBody}
         data-testid="node-toggle"
-        className="w-full flex flex-wrap items-center gap-2 text-left py-2 px-2 rounded-lg hover:bg-gray-50 disabled:cursor-default">
+        className={`w-full flex flex-wrap items-center gap-2 text-left py-2 px-2 rounded-lg disabled:cursor-default ${isZone ? "hover:brightness-95" : "hover:bg-gray-50"}`}
+        style={isZone ? { background: `${zc}14`, boxShadow: `inset 0 0 0 1px ${zc}40` } : undefined}>
         <span className="shrink-0 text-gray-500">{hasBody ? (open ? <ChevronDown size={18} /> : <ChevronRight size={18} />) : <span className="inline-block w-[18px]" />}</span>
-        <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md ${LEVEL_TONE[node.level] || LEVEL_TONE.block}`}>{node.level_label}</span>
-        <span className="font-semibold text-gray-900 mr-1" data-testid="node-name">{node.name}</span>
+        {isZone ? (
+          <>
+            <span className="shrink-0 inline-flex items-center justify-center min-w-7 h-7 px-1.5 rounded-full text-white text-[13px] font-bold" style={{ background: zc }} data-testid="zone-no">{node.zone_no}</span>
+            <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md text-white" style={{ background: zc }} data-testid="zone-tag">Zone {node.zone_no}</span>
+          </>
+        ) : (
+          <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md ${LEVEL_TONE[node.level] || LEVEL_TONE.block}`}
+            style={zc ? { color: zc, borderColor: `${zc}55`, background: `${zc}0D` } : undefined}>{node.level_label}</span>
+        )}
+        <span className="font-semibold mr-1" style={{ color: isZone ? zc : "#111827" }} data-testid="node-name">{node.name}</span>
+        {node.old_unit && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 border border-gray-200" data-testid="old-unit">Old zone — not in Master Data</span>}
         <Counts c={node.counts} />
+        {isZone && !hasBody && <span className="text-[11px] text-gray-400" data-testid="zone-empty">No designation posts in this Zone yet</span>}
       </button>
       {open && (
         <div className="pb-2">
@@ -280,6 +300,28 @@ export default function VacancyTreeMap() {
         <span className="inline-flex items-center gap-1"><span className="inline-flex items-center gap-1 px-1.5 rounded bg-amber-100 border border-amber-300 text-amber-900"><Users size={11} /> Assigned By</span> role responsible for filling the post</span>
         <span className="inline-flex items-center gap-1"><span className="inline-flex w-4 h-4 rounded-full bg-red-600 text-white text-[9px] font-bold items-center justify-center">1</span> Designation order</span>
       </div>
+      {data?.tree && (() => {
+        const zones = data.tree.children.filter((n) => n.level === "zone" && n.zone_no);
+        if (!zones.length) return null;
+        return (
+          <div className="px-2 sm:px-3 py-2 flex flex-wrap items-center gap-1.5 border-b border-gray-100" data-testid="zone-bar">
+            <span className="text-[11px] font-semibold text-gray-500 mr-1">Zones:</span>
+            {zones.map((z) => {
+              const col = zoneColor(z.zone_no);
+              return (
+                <button key={z.id} type="button" data-testid="zone-chip" data-zone-no={z.zone_no} title={`${z.name} — ${z.counts.vacant} vacant of ${z.counts.total}`}
+                  onClick={() => { setExpanded((prev) => new Set([...prev, data.tree.id, z.id])); setTimeout(() => document.getElementById(`zone-${z.zone_no}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }}
+                  className="inline-flex items-center gap-1 h-7 pl-1 pr-2 rounded-full text-[11px] font-semibold border hover:brightness-95"
+                  style={{ color: col, borderColor: `${col}66`, background: `${col}12` }}>
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-full text-white text-[10px]" style={{ background: col }}>{z.zone_no}</span>
+                  {String(z.name).replace(/\s*zone\s*\d+\s*$/i, "")}
+                  {z.counts.vacant > 0 && <span className="ml-0.5 px-1 rounded bg-red-600 text-white text-[10px]">{z.counts.vacant}</span>}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
       <div className="p-1 sm:p-2 overflow-x-hidden">
         {err ? <div className="p-6 text-sm text-red-600">{err}</div>
           : !data ? <div className="p-10 flex justify-center text-gray-400"><Loader2 className="animate-spin" /></div>
