@@ -478,9 +478,12 @@ function LetterDocument({ doc }) {
       // ONE fixed A4 sheet ("Fit to one page" / "Fixed size"): the content zoomed by k, never broken onto another sheet. A "fit"
       // page that the editor has not measured yet (an old saved letter opened only here) falls back to the old flowing layout.
       if (L.mode === "manual" || (L.mode === "fit" && L.measured_h)) {
-        return h(Page, { key: i, size: "A4", wrap: false, style: { fontFamily: base, color: "#111", paddingTop: fit.top, paddingLeft: fit.left, paddingRight: 0, paddingBottom: 0 } },
+        // The sheet is ALWAYS a full A4 page (v0.1.746): a Page with wrap:false is sized to its content by the PDF engine, which
+        // cut the letterhead's bottom (footer) off. Instead the page keeps its A4 size and the content sits in one box that
+        // can never break onto another sheet, exactly the height left under the top space (anything taller is clipped).
+        return h(Page, { key: i, size: "A4", style: { fontFamily: base, color: "#111", paddingTop: fit.top, paddingLeft: fit.left, paddingRight: 0, paddingBottom: 0 } },
           h(Letterhead, { lh: doc.letterhead, base: fam("LF-noto") }),
-          h(View, { style: { width: CONTENT_W * fit.k } }, ...zoomTree(content, fit.k)),
+          h(View, { wrap: false, style: { width: CONTENT_W * fit.k, height: PAGE_H - fit.top, overflow: "hidden" } }, ...zoomTree(content, fit.k)),
           items);
       }
       return h(Page, { key: i, size: "A4", style: { fontFamily: base, paddingTop: m.top, paddingBottom: m.bottom, paddingHorizontal: 38, color: "#111" } },
