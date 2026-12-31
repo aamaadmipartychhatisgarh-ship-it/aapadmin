@@ -42,11 +42,10 @@ export function designationLevelLabel(key) {
 // The contact location fields (Zone → District → Assembly → Block). State is the single State (no field); a Member's
 // location is its Block. A contact with several designations uses the DEEPEST level; none → null (every field, as before).
 export const LOCATION_FIELD_ORDER = ["zone", "district", "assembly", "block"];
-// The DEEPEST location field a holder of each level must have (v0.1.738):
-//   • every designation except Member → an Assembly (Vidhan Sabha) is mandatory (State / Zone / District / Assembly posts);
-//     a Block post still needs its Block;
-//   • Member → exempt from the Assembly rule and the Block is optional: Zone → District only.
-const LEVEL_TO_FIELD = { state: "assembly", zone: "assembly", district: "assembly", assembly: "assembly", block: "block", member: "district" };
+// The DEEPEST location field a holder of each level must have (v0.1.741):
+//   • every designation except Member → State, Zone, District, Assembly (Vidhan Sabha) AND Block are all mandatory;
+//   • Member → exempt: Assembly and Block optional, Zone → District only.
+const LEVEL_TO_FIELD = { state: "block", zone: "block", district: "block", assembly: "block", block: "block", member: "district" };
 const FIELD_LABEL = { zone: "Zone", district: "District", assembly: "Assembly", block: "Block" };
 
 // levels: designation level keys (unknown / retired / empty ignored). Returns the deepest required field — "district" |
@@ -79,6 +78,16 @@ export function locationNeededHint(maxLevel) {
   if (maxLevel == null) return null;
   const f = locationFieldsFor(maxLevel);
   return f.length ? `Location needed: ${f.map((x) => FIELD_LABEL[x]).join(" → ")}` : "Location needed: none (State level)";
+}
+
+// Client-side save check for the contact forms: the location fields the selected designations make mandatory that are
+// still empty → a message (null when complete). `loc` = { zone_id, district_id, assembly_id, ward_id | ward_name }.
+export function missingLocationMessage(maxLevel, loc = {}) {
+  const has = (v) => v != null && String(v).trim() !== "" && String(v) !== "0";
+  const missing = locationFieldsFor(maxLevel ?? "state").filter((f) => !(f === "block" ? has(loc.ward_id) || has(loc.ward_name) : has(loc[`${f}_id`])));
+  if (!maxLevel || !missing.length) return null;
+  const names = missing.map((f) => (f === "assembly" ? "Assembly (Vidhan Sabha)" : FIELD_LABEL[f]));
+  return `Please select ${names.join(", ")} — mandatory for the selected designation.`;
 }
 
 // maxLevel from selected designation ids + the /api/designations list ({ id, level }).

@@ -10,7 +10,7 @@ import ProfilePhoto from "@/components/ProfilePhoto";
 import DesignationMultiSelect, { parseDesignationIdList } from "@/components/contacts/DesignationMultiSelect";
 import DesignationWingRows from "@/components/contacts/DesignationWingRows";
 import { deriveRows, normalizeRows, parseDesignationPairs } from "@/lib/designationRows";
-import { maxLevelForDesignationIds, locationNeededHint } from "@/lib/designationLevels";
+import { maxLevelForDesignationIds, locationNeededHint, missingLocationMessage } from "@/lib/designationLevels";
 import { wingShortLabel } from "@/lib/wingLabel";
 import QualificationField from "@/components/contacts/QualificationField";
 import { qualificationLabel } from "@/lib/qualificationOptions";
@@ -283,6 +283,7 @@ function ContactEditForm({ contact, canEditGeo, canEditStatus, canAssign = true,
       return;
     }
     if (workerAgeError(form)) { setError(workerAgeError(form)); return; }
+    if (canEditGeo) { const m = missingLocationMessage(maxLevelForDesignationIds((dwRows || []).map((r) => r.designation_id), designations), form); if (m) { setError(m); return; } }
     setSaving(true); setError(""); setPhoneDup(false);
     const body = {
       person_name: form.person_name.trim(),

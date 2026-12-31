@@ -72,7 +72,7 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
   // the designation needs are OPTIONAL (labelled) — never hidden, never required.
   const shown = () => true;
   // A red * on the fields this designation makes mandatory (Zone → District → Assembly; a Block post also its Block).
-  const req = (lvl) => (maxLevel && lvl !== "state" && wanted(lvl) ? <span className="text-red-500" data-testid={`${testIdPrefix}-${lvl}-required`}> *</span> : null);
+  const req = (lvl) => (maxLevel && wanted(lvl) ? <span className="text-red-500" data-testid={`${testIdPrefix}-${lvl}-required`}> *</span> : null);
   const hint = (lvl) => (!wanted(lvl) ? <p className="text-[11px] text-gray-500 mt-0.5" data-testid={`${testIdPrefix}-${lvl}-optional`}>Optional for this designation</p> : null);
 
   const keep = (list, id, name) => (id && !list.some((x) => String(x.id) === String(id)) ? [{ id, name: `${name || `#${id}`} (current)` }, ...list] : list);
@@ -84,7 +84,7 @@ export default function PoliticalLocationFields({ value, onChange, lockedZone = 
   return (
     <div className={`grid gap-3 ${grid} ${className}`} data-testid={`${testIdPrefix}-fields`}>
       <div>
-        <label className={lbl}>{labels.state || "State"}</label>
+        <label className={lbl}>{labels.state || "State"}{req("state")}</label>
         <select className={sel} value={stateId} disabled={disabled || !!lockedZone} data-testid={`${testIdPrefix}-state`}
           onChange={(e) => {
             const next = e.target.value;

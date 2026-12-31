@@ -2,7 +2,7 @@ import { query } from "@/lib/db";
 import { LOCATION_FIELD_LABEL, locationFieldsForLevel } from "@/lib/designationLevels";
 
 // A holder of a designation must be linked to the Political Location its level requires (lib/designationLevels): every
-// post except Member → an Assembly (Vidhan Sabha); a Block post → its Block; Member → Zone → District (Block optional). Checked only for what a save
+// post except Member → Zone → District → Assembly → Block; Member → Zone → District (Assembly / Block optional). Checked only for what a save
 // actually does — a designation being newly given, or the needed location being removed — so an older record that is
 // already incomplete can still be edited for other things (it is listed on the data-check instead).
 //

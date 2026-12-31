@@ -22,7 +22,7 @@ import { contactSourceLabel } from "@/lib/sourceLabel";
 import WingMultiSelect from "@/components/WingMultiSelect";
 import DesignationWingRows from "@/components/contacts/DesignationWingRows";
 import { deriveRows, normalizeRows, parseDesignationPairs } from "@/lib/designationRows";
-import { maxLevelForDesignationIds, locationNeededHint } from "@/lib/designationLevels";
+import { maxLevelForDesignationIds, locationNeededHint, missingLocationMessage } from "@/lib/designationLevels";
 import { wingShortLabel } from "@/lib/wingLabel";
 import ColumnPicker, { exportColumnsParam, hasNoColumns, NO_COLUMNS_MESSAGE } from "@/components/ColumnPicker";
 import { CONTACT_EXPORT_COLUMNS } from "@/lib/contactExportColumns";
@@ -1964,6 +1964,8 @@ function EditContactModal({ contact, contactUrl, canEditGeo, position, total, ha
 
   async function save() {
     if (workerAgeError(form)) { setError(workerAgeError(form)); return; }
+    // State / Zone / District / Assembly / Block mandatory for the selected designations (Member: Zone → District).
+    if (canEditGeo) { const m = missingLocationMessage(maxLevelForDesignationIds((dwRows || []).map((r) => r.designation_id), designations), form); if (m) { setError(m); return; } }
     setSaving(true); setError("");
     const body = {
       person_name: form.person_name,
@@ -2184,6 +2186,7 @@ export function AddContactModal({ addUrl, territory = null, territoryLabel = "",
 
   async function save() {
     if (workerAgeError(form)) { setError(workerAgeError(form)); return; }
+    { const m = missingLocationMessage(maxLevelForDesignationIds((form.designation_rows || []).map((r) => r.designation_id), designations), form); if (m) { setError(m); return; } }
     setSaving(true); setError(""); setPhoneDup(false);
     const r = await fetch(addUrl, {
       method: "POST",
