@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
-import { fetchIncompleteDesignation, normalizeLevel, resolvePageWingFilter } from "@/lib/incompleteDesignations";
+import { fetchIncompleteDesignation, incompleteZoneRestriction, normalizeLevel, resolvePageWingFilter } from "@/lib/incompleteDesignations";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +28,10 @@ export async function GET(req) {
     const wf = await resolvePageWingFilter(searchParams);
     if (wf.error) return NextResponse.json({ message: wf.error }, { status: 400 });
 
+    // A Permanent Caller sees only their own Zone(s) — enforced here, server-side, for the list, persons view and exports.
+    const zoneIds = await incompleteZoneRestriction(session);
     const data = await fetchIncompleteDesignation(session, {
+      zoneIds,
       level,
       designationId: parseInt(searchParams.get("designation_id"), 10),
       locationId: parseInt(searchParams.get("location_id"), 10),
@@ -40,7 +43,7 @@ export async function GET(req) {
       pageSize: parseInt(searchParams.get("page_size"), 10),
     });
     // The filters actually applied (the page shows them; with no Wing given this is the default Main Wing).
-    return NextResponse.json({ ...data, applied: { level, wing_ids: wf.wing_ids, wings: wf.wings, wing_default: !!wf.defaulted } }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ...data, applied: { level, wing_ids: wf.wing_ids, wings: wf.wings, wing_default: !!wf.defaulted, zone_ids: zoneIds } }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     console.error("contacts incomplete (level assignment) error:", err);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });

@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { pageAllowed } from "@/lib/pageAccess";
-import { fetchIncompleteDesignation, normalizeLevel, resolvePageWingFilter, LEVEL_LABEL } from "@/lib/incompleteDesignations";
+import { fetchIncompleteDesignation, incompleteZoneRestriction, normalizeLevel, resolvePageWingFilter, LEVEL_LABEL } from "@/lib/incompleteDesignations";
 import * as XLSX from "xlsx";
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
 import { renderToBuffer } from "@/lib/pdf/render";
@@ -32,7 +32,10 @@ export async function GET(req, { params }) {
     const wf = await resolvePageWingFilter(searchParams);
     if (wf.error) return NextResponse.json({ message: wf.error }, { status: 400 });
 
+    // A Permanent Caller sees only their own Zone(s) — enforced here, server-side, for the list, persons view and exports.
+    const zoneIds = await incompleteZoneRestriction(session);
     const data = await fetchIncompleteDesignation(session, {
+      zoneIds,
       level,
       designationId: parseInt(searchParams.get("designation_id"), 10),
       locationId: parseInt(searchParams.get("location_id"), 10),

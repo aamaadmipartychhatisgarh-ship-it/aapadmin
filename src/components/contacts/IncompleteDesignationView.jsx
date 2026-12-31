@@ -189,6 +189,11 @@ export default function IncompleteDesignationView() {
         <div className="mr-auto">
           <h2 className="text-lg font-bold text-gray-900">Incomplete Designation</h2>
           <p className="text-sm text-gray-500">Level &amp; designation-wise assignment — mapped live from Designation Master.</p>
+          {Array.isArray(data?.applied?.zone_ids) && (
+            <p className="text-xs font-semibold text-amber-700 mt-0.5" data-testid="inc-zone-only">
+              {data.applied.zone_ids.length ? "Showing only your assigned Zone's records." : "No Zone is assigned to you, so no records are shown."}
+            </p>
+          )}
         </div>
         {/* Export the CURRENT filtered view (level + designation + location + filled/blank). */}
         <a href={`/api/contacts/incomplete/export/xlsx?${qs()}`}

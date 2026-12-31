@@ -1,7 +1,9 @@
 import { query } from "@/lib/db";
 import { effectiveZoneSql } from "@/lib/assignmentRules";
 import { ensureHierarchySchema, liveSql } from "@/lib/politicalHierarchy";
-import { scopeFilterSync } from "@/lib/permissions";
+import { scopeFilterSync, normalizeRole, ROLES } from "@/lib/permissions";
+import { zoneContactClause } from "@/lib/callerZoneScope";
+import { userZoneIds } from "@/lib/userTerritory";
 import { notWrongNumberClause, notPendingClause } from "@/lib/contactExtras";
 import { ensureContactDesignationsSchema, effectiveWingSql } from "@/lib/contactDesignations";
 import { listWings } from "@/lib/wingDesignations";
@@ -101,6 +103,13 @@ export async function resolvePageWingFilter(searchParams) {
   return { wings: chosen.map((w) => w.name), wing_ids: chosen.map((w) => Number(w.id)), defaulted: false };
 }
 
+// The Zones a logged-in CALLER is limited to on this page (read fresh from the users table: a Zone change applies on the
+// next request); null for every other role (their existing scope is unchanged). A caller with no Zone gets [] → nothing.
+export async function incompleteZoneRestriction(session) {
+  if (!session?.user || normalizeRole(session.user.role) !== ROLES.CALLER) return null;
+  return (await userZoneIds(session.user.id).catch(() => [])) || [];
+}
+
 export function normalizeLevel(v) {
   const level = String(v || "state").toLowerCase();
   return LEVELS.includes(level) ? level : null;
@@ -129,7 +138,11 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
   await ensureDesignationLevelColumn(query);
   await ensureDesignationLevelMap(query); // one-time name → level mapping (never throws)
 
-  const scope = scopeFilterSync(session.user, "c");
+  // ZONE RESTRICTION (Permanent Callers): `opts.zoneIds` = the logged-in caller's assigned Zones, set by the API routes
+  // from the users table. Holders are then only contacts of those Zones (the same Zone rule as Zone Contacts) and only the
+  // locations inside those Zones are listed — the list, the persons view, the dropdowns and the exports alike.
+  const zoneIds = Array.isArray(opts.zoneIds) ? [...new Set(opts.zoneIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : null;
+  const scope = zoneIds ? zoneContactClause(zoneIds, "c") : scopeFilterSync(session.user, "c");
   const notWrong = (await notWrongNumberClause("c")) + (await notPendingClause("c"));
 
   // The designations mapped to EXACTLY this level in Designation Master (the full
@@ -237,6 +250,18 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
       for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
       return 0;
     });
+  }
+  // Zone restriction: only this caller's Zones (Zone level) / the Districts of those Zones and everything under them.
+  if (zoneIds) {
+    if (level === "zone") allLocations = allLocations.filter((l) => zoneIds.includes(Number(l.id)));
+    else if (level !== "state") {
+      const ph = zoneIds.map(() => "?").join(",");
+      const dRows = zoneIds.length ? await query(
+        `SELECT id FROM locations WHERE type = 'district' AND (parent_id IN (${ph}) OR parent_id IN (SELECT id FROM locations WHERE type = 'lok_sabha' AND parent_id IN (${ph})))`,
+        [...zoneIds, ...zoneIds]) : [];
+      const okD = new Set(dRows.map((r) => Number(r.id)));
+      allLocations = allLocations.filter((l) => okD.has(Number(level === "district" ? l.id : l.district_id)));
+    }
   }
   // Block level: each Block's Assembly and that Assembly's Vidhan Sabha Prabhari, fetched automatically (no manual entry).
   const prabhariByAsm = BLOCK_LIKE.has(level) ? await prabhariByAssembly().catch(() => new Map()) : new Map();
@@ -514,7 +539,7 @@ export async function fetchIncompleteDesignation(session, opts = {}) {
       const otherLevel = level === "assembly" ? "block" : "assembly";
       let asmId = null;   // the Assembly in focus when a location is chosen
       if (locationId != null) asmId = level === "assembly" ? locationId : (ancOf.get(locationId)?.assembly_id ?? null);
-      const other = await fetchIncompleteDesignation(session, { level: otherLevel, view: "persons", _allPersons: true, _noMerge: true, wings: opts.wings });
+      const other = await fetchIncompleteDesignation(session, { level: otherLevel, view: "persons", _allPersons: true, _noMerge: true, wings: opts.wings, zoneIds: opts.zoneIds });
       let extra = other.persons;
       const mine = [...assignedPersons];
       // A chosen Assembly → its Blocks' members too; a chosen Block → its Assembly's members too.
