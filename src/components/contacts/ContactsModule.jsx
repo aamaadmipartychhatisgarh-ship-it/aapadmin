@@ -193,6 +193,10 @@ export default function ContactsModule({ session, mode }) {
     return "all";
   }); // all | pending | done | assigned | pool | duplicates | wrong
   const [districtId, setDistrictId] = useState("");
+  // Zone / District filters are MULTI-select: zoneId / districtId hold the picked ids comma-joined ("" = all), which is
+  // exactly what every request sends (zone_id=1,2 / district_id=5,9 — the server matches any of them).
+  const zoneIds = useMemo(() => (zoneId ? String(zoneId).split(",").filter(Boolean) : []), [zoneId]);
+  const districtIds = useMemo(() => (districtId ? String(districtId).split(",").filter(Boolean) : []), [districtId]);
   const [assemblies, setAssemblies] = useState([]);
   const [assemblyIds, setAssemblyIds] = useState([]);
   const [assignedTo, setAssignedTo] = useState([]); // selected caller ids (strings) - any of them
@@ -418,7 +422,7 @@ export default function ContactsModule({ session, mode }) {
     const skipNote = !hasSelection && filter === "pending" ? " (Already-called contacts are excluded — you're viewing Pending only.)" : "";
     const targetDesc = hasSelection
       ? `${selectedIds.size} selected contact${selectedIds.size === 1 ? "" : "s"}`
-      : `${filter !== "all" ? filter + " " : ""}contacts${cfg.territoryScoped ? " in your territory" : (districtId ? " in this district" : "")}${desigLabel}`;
+      : `${filter !== "all" ? filter + " " : ""}contacts${cfg.territoryScoped ? " in your territory" : (districtIds.length > 1 ? ` in ${districtIds.length} districts` : districtId ? " in this district" : "")}${desigLabel}`;
     if (!confirm(`Distribute ${targetDesc} — ${desc}?${skipNote}`)) return;
     setBulkBusy(true);
     try {
@@ -538,10 +542,14 @@ export default function ContactsModule({ session, mode }) {
       if (territory.level === "district") return; // district is the fixed anchor, no cascade needed
     }
     // Zone → District: a picked Zone offers only its Districts.
-    const url = zoneId ? `/api/locations?type=district&zone_id=${zoneId}` : "/api/locations?type=district";
+    // Several Zones picked → the Districts of each, merged (Master Data order kept per Zone).
+    const urls = zoneIds.length ? zoneIds.map((z) => `/api/locations?type=district&zone_id=${z}`) : ["/api/locations?type=district"];
     // Several assigned districts (multi): only those districts are offered.
     const own = territory?.level === "multi" ? new Set((territory.districts || []).map((x) => String(x.id))) : null;
-    fetch(url).then((r) => r.json()).then((d) => setDistricts((d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))))));
+    Promise.all(urls.map((u) => fetch(u).then((r) => r.json()).catch(() => ({ locations: [] })))).then((all) => {
+      const seen = new Set();
+      setDistricts(all.flatMap((d) => d.locations || []).filter((l) => l.type === "district" && (!own || own.has(String(l.id))) && !seen.has(l.id) && seen.add(l.id)));
+    });
     if (!cfg.territoryScoped) setDistrictId("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoneId, territory]);
@@ -551,12 +559,16 @@ export default function ContactsModule({ session, mode }) {
   useEffect(() => {
     // Locked only for a CONFIGURED assembly-level supervisor; unconfigured cascades.
     if (cfg.territoryScoped && territory && territory.level === "assembly") return; // already at the finest grain
-    let url = null;
-    if (districtId) url = `/api/locations?type=assembly&parent_id=${districtId}`;
-    else if (zoneId) url = `/api/locations?assemblies_of_zone=${zoneId}`;
-    else url = "/api/locations?type=assembly";
+    // Several Districts / Zones picked → the Assemblies of each, merged.
+    const urls = districtIds.length ? districtIds.map((d) => `/api/locations?type=assembly&parent_id=${d}`)
+      : zoneIds.length ? zoneIds.map((z) => `/api/locations?assemblies_of_zone=${z}`)
+      : ["/api/locations?type=assembly"];
     let alive = true;
-    fetch(url).then((r) => r.json()).then((d) => { if (alive) setAssemblies((d.locations || []).filter((l) => l.type === "assembly")); }).catch(() => {});
+    Promise.all(urls.map((u) => fetch(u).then((r) => r.json()).catch(() => ({ locations: [] })))).then((all) => {
+      if (!alive) return;
+      const seen = new Set();
+      setAssemblies(all.flatMap((d) => d.locations || []).filter((l) => l.type === "assembly" && !seen.has(l.id) && seen.add(l.id)));
+    }).catch(() => {});
     setAssemblyIds([]);
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -826,7 +838,7 @@ export default function ContactsModule({ session, mode }) {
   async function bulkDeleteWrong() {
     setMessage(""); setError("");
     if (total === 0) return;
-    if (!confirm(`Delete all ${total} wrong-number contact(s)${districtId ? " in this district" : ""}? Their call history is kept, but the contacts are removed from the calling list. This cannot be undone.`)) return;
+    if (!confirm(`Delete all ${total} wrong-number contact(s)${districtIds.length > 1 ? ` in ${districtIds.length} districts` : districtId ? " in this district" : ""}? Their call history is kept, but the contacts are removed from the calling list. This cannot be undone.`)) return;
     try {
       const r = await fetch(cfg.bulkDeleteWrongUrl, {
         method: "POST",
@@ -885,7 +897,7 @@ export default function ContactsModule({ session, mode }) {
           ) : (
             <>
               <span className="font-bold text-[#164FA3]">{total.toLocaleString()}</span>{" "}
-              {filter === "duplicates" ? "possible duplicate" : filter === "wrong" ? "wrong-number" : filter !== "all" ? filter : ""} contact{total === 1 ? "" : "s"}{districtId ? " in this district" : ""}.
+              {filter === "duplicates" ? "possible duplicate" : filter === "wrong" ? "wrong-number" : filter !== "all" ? filter : ""} contact{total === 1 ? "" : "s"}{districtIds.length > 1 ? ` in ${districtIds.length} districts` : districtId ? " in this district" : ""}.
               {filter === "duplicates" ? " Same phone number saved in different formats — review and delete the extras."
                 : filter === "wrong" ? " Latest call outcome was “Wrong Number” — review and delete them from the calling list."
                 : " Calling list for the team."}
@@ -1037,29 +1049,26 @@ export default function ContactsModule({ session, mode }) {
         {/* State → Zone → District → Assembly. A State offers only its Zones; changing it clears the Zone (and below). */}
         <select value={cfg.territoryScoped && territory?.zone ? String(zones.find((z) => String(z.id) === String(territory.zone.id))?.parent_id || "") : stateId}
           disabled={cfg.territoryScoped && !!territory?.zone} data-testid="contacts-f-state" aria-label="State"
-          onChange={(e) => { setStateId(e.target.value); if (zoneId && !zones.some((z) => String(z.id) === String(zoneId) && String(z.parent_id) === e.target.value)) setZoneId(""); }}
+          onChange={(e) => { const st = e.target.value; setStateId(st); if (zoneIds.length && st) setZoneId(zoneIds.filter((id) => zones.some((z) => String(z.id) === id && String(z.parent_id) === st)).join(",")); }}
           className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
           <option value="">All states</option>
           {states.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
         </select>
-        <select value={zoneId} disabled={cfg.territoryScoped && !!territory?.zone} onChange={(e) => setZoneId(e.target.value)} data-testid="contacts-f-zone" className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
-          {cfg.territoryScoped && territory?.zone ? (
-            <option value={territory.zone.id}>{territory.zone.name}</option>
-          ) : (
-            <>
-              <option value="">All zones</option>
-              {stateZones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-            </>
-          )}
-        </select>
-        <select value={districtId} disabled={cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi"} onChange={(e) => setDistrictId(e.target.value)} className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-500">
-          {!cfg.territoryScoped || !territory || (territory.level === "zone" || territory.level === "multi") ? (
-            <>
-              <option value="">All districts</option>
-              {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </>
-          ) : territory?.district ? <option value={territory.district.id}>{territory.district.name}</option> : <option value="">—</option>}
-        </select>
+        {/* Zone — multi-select (any of the picked Zones). Locked to the territory's Zone for a zone-anchored supervisor. */}
+        <div data-testid="contacts-f-zone">
+          <FilterMultiSelect label="zones" searchable
+            items={stateZones.map((z) => ({ id: String(z.id), name: z.name }))} selected={zoneIds}
+            onChange={(arr) => setZoneId(arr.join(","))}
+            disabled={cfg.territoryScoped && !!territory?.zone} disabledLabel={territory?.zone?.name} />
+        </div>
+        {/* District — multi-select (any of the picked Districts), offered for the picked Zone(s). */}
+        <div data-testid="contacts-f-district">
+          <FilterMultiSelect label="districts" searchable
+            items={districts.map((d) => ({ id: String(d.id), name: d.name }))} selected={districtIds}
+            onChange={(arr) => setDistrictId(arr.join(","))}
+            disabled={!!(cfg.territoryScoped && territory && territory.level !== "zone" && territory.level !== "multi")}
+            disabledLabel={territory?.district?.name || "—"} />
+        </div>
         {cfg.territoryScoped && territory?.level === "assembly" ? (
           <select disabled className="h-9 px-3 rounded-lg border border-gray-200 text-sm bg-gray-50 text-gray-500">
             <option>{territory.assembly.name}</option>
@@ -1178,7 +1187,7 @@ export default function ContactsModule({ session, mode }) {
           <UserPlus size={18} className="text-[#164FA3]" />
           <span className="text-sm text-gray-800 font-semibold">
             Distribute the {total.toLocaleString()} {filter !== "all" ? filter + " " : ""}contacts
-            {cfg.territoryScoped ? " in your territory" : (districtId ? ` in ${districts.find((d) => String(d.id) === String(districtId))?.name || "this district"}` : "")}
+            {cfg.territoryScoped ? " in your territory" : (districtIds.length > 1 ? ` in ${districtIds.length} districts` : districtId ? ` in ${districts.find((d) => String(d.id) === String(districtId))?.name || "this district"}` : "")}
             {designationIds.length ? ` — ${designationIds.length} designation${designationIds.length === 1 ? "" : "s"}` : ""} across callers
           </span>
         </div>
@@ -1262,7 +1271,7 @@ export default function ContactsModule({ session, mode }) {
           <Trash2 size={18} className="text-red-600" />
           <span className="text-sm text-gray-800 font-semibold">
             {total.toLocaleString()} wrong-number contact{total === 1 ? "" : "s"}
-            {districtId ? ` in ${districts.find((d) => String(d.id) === String(districtId))?.name || "this district"}` : ""}.
+            {districtIds.length > 1 ? ` in ${districtIds.length} districts` : districtId ? ` in ${districts.find((d) => String(d.id) === String(districtId))?.name || "this district"}` : ""}.
           </span>
           <button onClick={bulkDeleteWrong} disabled={total === 0}
             className="inline-flex items-center gap-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm">

@@ -22,7 +22,7 @@ const ids = (v) => {
 // Geography predicate on the CONTACT's own location — what the Contact List shows in its Zone / District / Assembly
 // columns and what Edit changes, and the SAME rules Zone Contacts uses, so Admin and Zone Contacts always return the
 // same contacts for the same filters (hierarchy Zone → District → Assembly → Block):
-//   Zone      → the contact's Zone (lib/assignmentRules effectiveZoneSql: own Zone, else its District's / Assembly's Zone);
+//   Zone      → the contact's Zone (lib/assignmentRules effectiveZoneSql: own Zone, else its District's / Assembly's Zone), one id or a list;
 //   District  → own District;   Assembly → own Assembly.   District and Assembly accept one id or a list (any of them).
 // Lok Sabha is no longer a political location: a `lok_sabha_id` argument is accepted (older callers / saved filters)
 // but ignored.
@@ -35,9 +35,10 @@ function geoParts(alias, { state_id, zone_id, district_id, assembly_ids }) {
     parts.push(`${effectiveZoneSql(alias || "c")} IN (SELECT sz.id FROM locations sz WHERE sz.type = 'zone' AND sz.parent_id = ?)`);
     params.push(state_id);
   }
-  if (zone_id) {
-    parts.push(`${effectiveZoneSql(alias || "c")} = ?`);
-    params.push(zone_id);
+  const zs = ids(zone_id);   // one Zone id or a list (any of them)
+  if (zs.length) {
+    parts.push(`${effectiveZoneSql(alias || "c")} IN (${zs.map(() => "?").join(",")})`);
+    params.push(...zs);
   }
   const ds = ids(district_id);
   if (ds.length) { parts.push(`${a}district_id IN (${ds.map(() => "?").join(",")})`); params.push(...ds); }
