@@ -46,6 +46,9 @@ export const LOCATION_FIELD_ORDER = ["zone", "district", "assembly", "block"];
 //   • every designation except Member → State, Zone, District, Assembly (Vidhan Sabha) AND Block are all mandatory;
 //   • Member → exempt: Assembly and Block optional, Zone → District only.
 const LEVEL_TO_FIELD = { state: "block", zone: "block", district: "block", assembly: "block", block: "block", member: "district" };
+// v0.1.747 (by request): Zone, District, Assembly and Block are OPTIONAL for every designation — no red *, no save check, no
+// server refusal. LEVEL_TO_FIELD above is kept for when the rule is wanted again: set this to true to re-enable it.
+export const LOCATION_MANDATORY = false;
 const FIELD_LABEL = { zone: "Zone", district: "District", assembly: "Assembly", block: "Block" };
 
 // levels: designation level keys (unknown / retired / empty ignored). Returns the deepest required field — "district" |
@@ -71,7 +74,7 @@ export function locationFieldsFor(maxLevel) {
 // The same mapping as contacts columns, for the server check and the data check: the deepest column is the last one.
 export const LOCATION_FIELDS = ["zone_id", "district_id", "assembly_id", "ward_id"];
 export const LOCATION_FIELD_LABEL = { zone_id: "Zone", district_id: "District", assembly_id: "Assembly", ward_id: "Block" };
-export const locationFieldsForLevel = (level) => (LEVEL_TO_FIELD[level] ? LOCATION_FIELDS.slice(0, locationFieldsFor(LEVEL_TO_FIELD[level]).length) : []);
+export const locationFieldsForLevel = (level) => (LOCATION_MANDATORY && LEVEL_TO_FIELD[level] ? LOCATION_FIELDS.slice(0, locationFieldsFor(LEVEL_TO_FIELD[level]).length) : []);
 
 // "Location needed: Zone → District" / "Location needed: none (State level)" / null when no designation decides it.
 export function locationNeededHint(maxLevel) {
@@ -92,6 +95,7 @@ export function missingLocationMessage(maxLevel, loc = {}) {
 
 // maxLevel from selected designation ids + the /api/designations list ({ id, level }).
 export function maxLevelForDesignationIds(ids = [], designations = []) {
+  if (!LOCATION_MANDATORY) return null;   // nothing mandatory: every location field shown, none required
   const byId = new Map((designations || []).map((d) => [String(d.id), d.level]));
   return deepestLocationLevel((ids || []).filter((x) => x != null && x !== "").map((x) => byId.get(String(x))));
 }
