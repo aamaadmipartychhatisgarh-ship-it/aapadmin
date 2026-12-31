@@ -6,8 +6,10 @@ import zlib from "zlib";
 import path from "path";
 import { existsSync } from "fs";
 import { isRichDoc, textToDoc, docToText } from "@/lib/richText";
+import { contactPhotoMap } from "@/lib/contactPhotos";
+import { photoToDataUri } from "@/lib/photoDataUri";
 import {
-  normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
+  nameColumnIndex, rowPhotoFor, normalizeDocument, broomLines, blockStyle, resolveTextStyle, letterheadBase, pageFit, normalizePageLayout, refSlots, refBase, TITLE_LINE_W, CONTENT_W, titleAvail, boldRuns, FONTS, fontFamilyName, headerMetrics, rowCells, ITALIC_FAMILY, ITALIC_FONT,
   PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, coveredSigGeometry,
 } from "@/lib/letterTemplates";
 
@@ -317,6 +319,8 @@ function TitleBadge({ text, rs, bg = BLUE }) {
 
 // One table of the page (a page can have several). Its heading uses the table's own colours; the heading repeats at the
 // top of every sheet this table continues onto (it is "fixed" inside the table's own box).
+// Contact photo beside a name in a table (points) — the same size as the editor preview (LetterEditor PHOTO_*).
+const PHOTO_W = 22, PHOTO_H = 26, PHOTO_GAP = 4;
 function Table({ doc, table: page }) {
   const cols = page.columns;
   const serialW = 0.9;
@@ -330,10 +334,21 @@ function Table({ doc, table: page }) {
   const tableW = PAGE_W - 2 * 38 - 16;
   const totalFlex = (page.serial ? serialW : 0) + cols.reduce((a, x) => a + x.width, 0) || 1;
   const cellAvail = (flex) => Math.max(10, (tableW * flex) / totalFlex - 9);
-  const box = (flex, last, color, key, text, textStyle, bg, nowrap) => h(View, { key, style: { flex, borderRightWidth: last ? 0 : 0.8, borderColor: color, paddingVertical: 3, paddingHorizontal: 4, justifyContent: "center", ...(bg ? { backgroundColor: bg } : {}) } },
-    isRichDoc(text) || (nowrap && text)
-      ? h(View, null, ...richBlocks(isRichDoc(text) ? text : textToDoc(text), cs, { lineHeight: 1.3, avail: cellAvail(flex), nowrapAll: !!nowrap }))
-      : h(Text, { style: textStyle }, text === "" || text == null ? "\u00A0" : text));
+  // photo = the row person's contact photo (data URI) for the Name cell: drawn at a fixed size on the left of the name, which
+  // takes the rest of the cell (its text width is reduced by the photo, so nothing overlaps).
+  const box = (flex, last, color, key, text, textStyle, bg, nowrap, photo = null) => {
+    const avail = cellAvail(flex) - (photo ? PHOTO_W + PHOTO_GAP : 0);
+    const inner = isRichDoc(text) || (nowrap && text)
+      ? h(View, photo ? { style: { flex: 1 } } : null, ...richBlocks(isRichDoc(text) ? text : textToDoc(text), cs, { lineHeight: 1.3, avail, nowrapAll: !!nowrap }))
+      : h(Text, { style: photo ? { ...textStyle, flex: 1 } : textStyle }, text === "" || text == null ? "\u00A0" : text);
+    return h(View, { key, style: { flex, borderRightWidth: last ? 0 : 0.8, borderColor: color, paddingVertical: 3, paddingHorizontal: 4, justifyContent: "center", ...(bg ? { backgroundColor: bg } : {}) } },
+      photo
+        ? h(View, { style: { flexDirection: "row", alignItems: "center" } },
+          h(Image, { src: photo, style: { width: PHOTO_W, height: PHOTO_H, objectFit: "cover", borderRadius: 2, marginRight: PHOTO_GAP } }), inner)
+        : inner);
+  };
+  const nameCol = nameColumnIndex(page);
+  const photoOf = (ri) => { const e = rowPhotoFor(page, ri); return e ? (doc._photos?.get(Number(e.contact_id)) || null) : null; };
   const hb = page.head_bg || BLUE, hc = page.head_color || "#fff";
   const hText = (text, flex, align) => sts(hs, fitSize(text, hs, cellAvail(flex)), { textAlign: align });
   const head = h(View, { fixed: true, style: { flexDirection: "row", backgroundColor: hb, borderWidth: 0.8, borderColor: "#111" } },
@@ -345,7 +360,7 @@ function Table({ doc, table: page }) {
     page.serial ? box(serialW, cols.length === 0, "#111", "s", String(ri + 1), srl(ri)) : null,
     ...rowCells(page.merges, ri, cols.length).map(({ c, n }) => {
       const w = cols.slice(c, c + n).reduce((a, x) => a + x.width, 0);
-      return box(w, c + n - 1 === cols.length - 1, "#111", c, r[c] || "", ts(cs, { textAlign: cs.align }), page.cell_bg[`${ri}:${c}`], page.cell_nowrap[`${ri}:${c}`]);
+      return box(w, c + n - 1 === cols.length - 1, "#111", c, r[c] || "", ts(cs, { textAlign: cs.align }), page.cell_bg[`${ri}:${c}`], page.cell_nowrap[`${ri}:${c}`], c === nameCol ? photoOf(ri) : null);
     })));
   return h(View, { style: { marginTop: 14, marginHorizontal: 8 } }, head, ...rows);
 }
@@ -501,5 +516,15 @@ export async function buildLetterPdf(input) {
   ensureLetterFonts();
   await loadFontkit();
   const doc = normalizeDocument(input);
+  // The photos of the people linked in the tables, read LIVE from their contacts (Contact Page = source of truth) and embedded
+  // as images. Kept off the document's own data (non-enumerable), so they are never saved into the PDF's embedded document.
+  const ids = new Set();
+  for (const pg of doc.pages) for (const b of pg.flow || []) if (b.type === "table") for (const e of Object.values(b.row_photos || {})) ids.add(Number(e.contact_id));
+  const photos = new Map();
+  if (ids.size) {
+    const urls = await contactPhotoMap([...ids]);
+    await Promise.all([...urls].map(async ([id, url]) => { if (url) { const uri = await photoToDataUri(url).catch(() => null); if (uri) photos.set(id, uri); } }));
+  }
+  Object.defineProperty(doc, "_photos", { value: photos, enumerable: false });
   return renderToBuffer(h(LetterDocument, { doc }));
 }

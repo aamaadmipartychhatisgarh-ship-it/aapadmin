@@ -302,6 +302,44 @@ const cellMap = (obj, nRows, nCols, ok) => {
   }
   return out;
 };
+// ---- CONTACT PHOTOS in letter tables (v0.1.748). A row's person can be linked, by phone number, to a contact of the Contact
+// page; only the link is saved on the table (row_photos: { [row]: { contact_id, name, phone } }) — never a copy of the photo.
+// The photo itself is always read live from that contact (editor and PDF), so Contact Page stays the single source of truth.
+// `name` = the Name cell's text when the photo was fetched: a link is shown only on the row whose Name still matches it (so a
+// row moved / pasted / removed never shows someone else's photo; a moved row finds its photo again by its unique name).
+export const NAME_COLUMN_RE = /\bname\b|\bnaam\b|नाम/i;
+export function nameColumnIndex(t) {
+  const cols = t?.columns || [];
+  const i = cols.findIndex((c) => NAME_COLUMN_RE.test(String(c?.label || "")));
+  return i >= 0 ? i : (cols.length ? 0 : -1);
+}
+const cellPlain = (v) => (isRichDoc(v) ? docToText(v) : String(v ?? ""));
+export const personKey = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+export function rowNameText(t, ri) {
+  const nc = nameColumnIndex(t);
+  return nc < 0 ? "" : cellPlain(t?.rows?.[ri]?.[nc]).replace(/\s+/g, " ").trim();
+}
+// The photo link of row ri ({ contact_id, name, phone }) or null.
+export function rowPhotoFor(t, ri) {
+  const map = t?.row_photos || {};
+  const name = personKey(rowNameText(t, ri));
+  if (!name) return null;
+  const own = map[ri];
+  if (own && personKey(own.name) === name) return own;
+  const same = Object.values(map).filter((x) => personKey(x.name) === name);
+  return same.length && same.every((x) => x.contact_id === same[0].contact_id) ? same[0] : null;
+}
+function normalizeRowPhotos(v) {
+  const out = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [k, x] of Object.entries(v).slice(0, 300)) {
+    const id = Number(x?.contact_id);
+    if (!/^\d+$/.test(k) || Number(k) >= 300 || !Number.isInteger(id) || id <= 0) continue;
+    out[k] = { contact_id: id, name: String(x?.name ?? "").slice(0, 255), phone: String(x?.phone ?? "").replace(/\D/g, "").slice(0, 15) };
+  }
+  return out;
+}
+
 export function normalizeTable(t) {
   const columns = Array.isArray(t?.columns) ? t.columns.slice(0, 20).map((c) => ({ label: String(c?.label ?? ""), width: Math.max(1, Math.min(10, Number(c?.width) || 1)) })) : [];
   const rows = (Array.isArray(t?.rows) ? t.rows.slice(0, 300) : []).map((r) => columns.map((_, i) => {
@@ -322,6 +360,7 @@ export function normalizeTable(t) {
     serial_sizes: Object.fromEntries(Object.entries(t?.serial_sizes && typeof t.serial_sizes === "object" ? t.serial_sizes : {})
       .filter(([k, v]) => /^\d+$/.test(k) && Number(k) < rows.length && Number.isFinite(Number(v)))
       .map(([k, v]) => [k, Math.max(5, Math.min(48, Number(v)))])),   // one SRL number's own size: { row: size }
+    row_photos: normalizeRowPhotos(t?.row_photos),
     // People pasted from Announcement Pending (their RfA review ids). Marking the letter Final removes them from Pending.
     pending_refs: (Array.isArray(t?.pending_refs) ? t.pending_refs.slice(0, 300) : [])
       .map((x) => ({ id: Number(x?.id) || 0, name: String(x?.name ?? "").slice(0, 255), ...(x?.name_hi ? { name_hi: String(x.name_hi).slice(0, 255) } : {}) })).filter((x) => x.id > 0),

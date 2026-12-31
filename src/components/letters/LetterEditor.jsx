@@ -1,10 +1,10 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Megaphone, FileDown, Save, Plus, Trash2, Loader2, FolderOpen, CopyPlus, X, Search, Users, ChevronDown, ChevronRight,
   ImagePlus, Settings2, ArrowUp, ArrowDown, RotateCcw, FileUp, Bold, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop, BadgeCheck, FilePen, ClipboardPaste, Eye, EyeOff,
+  Type, Files, Copy, Printer, Italic, Underline, WrapText, PenLine, ArrowLeft, ArrowRight, TableCellsMerge, TableCellsSplit, Square, Circle, Minus, Image as ImageIcon, Shapes, PanelTop, BadgeCheck, FilePen, ClipboardPaste, Eye, EyeOff, Camera,
 } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import { RichField, FormatToolbar, RICH_CSS } from "@/components/letters/RichText";
@@ -12,7 +12,7 @@ import {
   TEMPLATES, FONTS, STYLE_BLOCKS, DEFAULT_STYLES, newDocument, normalizeDocument, blankPage, blockStyle, boldRuns, fontFamilyName,
   docHeadline, PAGE_W, PAGE_H, SWOOSH_ORANGE, SWOOSH_GREEN, GREY_ARC, DEFAULT_LETTERHEAD,
   HEADER_LAYOUTS, headerMetrics, rowCells, normalizeMerges, MAX_SIGNATURES, newSignature, SIG_AREAS, SIG_IMG_POS, coveredSigGeometry, newTable, newTextBlock, TABLE_HEAD_BG, DEFAULT_GREY,
-  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
+  resolveTextStyle, letterheadBase, LETTERHEAD_LINES, nameColumnIndex, rowNameText, rowPhotoFor, pageFit, normalizePageLayout, LAYOUT_MODES, refSlots, refBase, titleAvail, CONTENT_W, ITALIC_FAMILY,
 } from "@/lib/letterTemplates";
 import { docToText } from "@/lib/richText";
 import { resolvePaste, readStoredClip } from "@/lib/announcementClip";
@@ -409,7 +409,61 @@ function ItemsLayer({ items, scale, selId, onSelect, onChange }) {
 }
 
 // One A4 page preview (PDF points = CSS px, scaled to the available width).
+// ---- CONTACT PHOTO beside a name in a table (v0.1.748) ----------------------------------------------------------------
+// urls: contact id → its current registered photo URL (read live from the Contact page; never copied into the letter).
+const PhotoCtx = createContext({ urls: {}, add: () => {}, openKey: null, setOpenKey: () => {} });
+const PHOTO_W = 22, PHOTO_H = 26;   // same size as the PDF (letterPdf PHOTO_*)
+// The small camera button of a Name cell: enter the phone number → the contact's registered photo is linked to this row.
+function PhotoFetch({ table, ri, entry, onLink, onUnlink }) {
+  const { add, openKey, setOpenKey } = useContext(PhotoCtx);
+  const key = `${table.id}:${ri}`;
+  const open = openKey === key;   // one popup at a time, across every table
+  const setOpen = (v) => setOpenKey((k) => { const on = typeof v === "function" ? v(k === key) : v; return on ? key : (k === key ? null : k); });
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);   // { ok, text }
+  const name = rowNameText(table, ri);
+  const fetchPhoto = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await fetch(`/api/letters/contact-photo?phone=${encodeURIComponent(phone)}&name=${encodeURIComponent(name)}`, { cache: "no-store" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setMsg({ ok: false, text: d.message || "Could not look up this number." }); return; }
+      if (!d.photo_url) { setMsg({ ok: false, text: d.message || "No photo is registered for this contact." }); return; }
+      add(d.contact_id, d.photo_url);
+      onLink({ contact_id: d.contact_id, name, phone: d.phone });
+      setMsg({ ok: true, text: `Photo of ${d.name} added.` });
+      setTimeout(() => setOpen(false), 900);
+    } catch { setMsg({ ok: false, text: "Network error — try again." }); }
+    finally { setBusy(false); }
+  };
+  const stop = (e) => e.stopPropagation();
+  return (
+    <span className={`absolute top-0.5 right-0.5 ${open ? "z-50" : "z-20"} print:hidden`} data-noprint="1" onMouseDown={stop} style={{ fontFamily: "sans-serif" }}>
+      <button type="button" title={name ? `Fetch the contact photo of ${name} by phone number` : "Type the name first, then fetch the photo by phone number"}
+        onClick={() => { setOpen((o) => !o); setMsg(null); setPhone(entry?.phone || ""); }} disabled={!name}
+        className={`w-5 h-5 inline-flex items-center justify-center rounded border bg-white/90 text-[#164FA3] border-gray-300 hover:bg-[#164FA3] hover:text-white disabled:opacity-30 ${open || entry ? "opacity-100" : "opacity-40 group-hover/ph:opacity-100"}`}
+        data-testid="letter-photo-btn"><Camera size={11} /></button>
+      {open && (
+        <span className="absolute right-0 top-6 w-60 bg-white border border-gray-200 rounded-lg shadow-lg p-2.5 text-left block" data-testid="letter-photo-pop" style={{ fontSize: 12, fontWeight: 400, color: "#111", textDecoration: "none", lineHeight: 1.3 }}>
+          <span className="block font-semibold text-gray-700 mb-1 truncate">Photo of {name}</span>
+          <span className="flex gap-1.5">
+            <input autoFocus value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") fetchPhoto(); if (e.key === "Escape") setOpen(false); }}
+              placeholder="Phone number" inputMode="tel" className="flex-1 min-w-0 h-7 border border-gray-300 rounded px-2 text-xs" data-testid="letter-photo-phone" />
+            <button type="button" onClick={fetchPhoto} disabled={busy || phone.replace(/\D/g, "").length < 10}
+              className="h-7 px-2 rounded bg-[#164FA3] text-white text-xs font-semibold disabled:opacity-40" data-testid="letter-photo-fetch">{busy ? "…" : "Fetch"}</button>
+          </span>
+          {msg && <span className={`block mt-1.5 text-[11px] ${msg.ok ? "text-emerald-700" : "text-red-600"}`} data-testid="letter-photo-msg">{msg.text}</span>}
+          {entry && <button type="button" onClick={() => { onUnlink(); setOpen(false); }} className="mt-1.5 text-[11px] text-gray-500 hover:text-red-600 underline" data-testid="letter-photo-remove">Remove photo from this row</button>}
+          <span className="block mt-1 text-[10px] text-gray-400">The photo comes from the Contact page (registered number).</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, onSelect, setPage, setCell, setBlock, setDoc, cellSel, onCell, selItem, onSelectItem, onItemChange, active, setActive, onEditor, onBlock, selTableId, onSelectTable, selSrl, onSrl, onMeasure }) {
+  const { urls: photoUrls } = useContext(PhotoCtx);
   useFontsReady();
   const isActive = (key, r, c) => !!active && active.page === index && active.key === key && (key !== "cell" || (active.r === r && active.c === c));
   const field = (key) => ({ active: isActive(key), onActivate: () => { onSelect(); setActive({ page: index, key }); }, onEditor });
@@ -544,6 +598,7 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                 const sRsT = resolveTextStyle({ ...td, bold: true, align: "center", wrap: false }, b.serial_style);
                 const hCss = (text, flex, align) => rsCss(hRs, fitSizeC(text, hRs, cellAvail(flex)), { width: pct(flex), border: "0.8px solid #111", padding: "3px 4px", textAlign: align, whiteSpace: hRs.wrap ? "normal" : "nowrap", overflow: "hidden" });
                 const sfx = no === 0 ? "" : `t${no}-`;
+                const nameCol = nameColumnIndex(b);
                 return (
                   <div key={b.id} className="relative group" style={{ marginTop: gp(14) }} data-testid={`pv-block-${index}-${k}`} data-type="table"
                     onMouseDown={() => onSelectTable(b.id)}>
@@ -582,14 +637,31 @@ function PagePreview({ onSigUpload, doc, page, index, total, scale, selected, on
                             {rowCells(b.merges, ri, cols.length).map(({ c, n }) => {
                               const inSel = cellSel && cellSel.page === index && cellSel.t === b.id && cellSel.r === ri && c >= cellSel.c1 && c + n - 1 <= cellSel.c2;
                               const act = !!active && active.page === index && active.key === "cell" && active.t === b.id && active.r === ri && active.c === c;
+                              const isName = c === nameCol;
+                              const ph = isName ? rowPhotoFor(b, ri) : null;
+                              const phUrl = ph ? photoUrls[ph.contact_id] : null;
+                              const field = (
+                                <RichField active={act} onActivate={() => { onSelect(); setActive({ page: index, key: "cell", t: b.id, r: ri, c }); }} onEditor={onEditor}
+                                  doc={r[c] || ""} onChange={(d) => setCell(b.id, ri, c, d)} style={css(td, { padding: "2px 4px", minHeight: td.size + 8 })} align={td.align} lineHeight={1.3}
+                                  nowrapAll={!!b.cell_nowrap[`${ri}:${c}`]}
+                                  testId={`pv-cell-${index}-${sfx}${ri}-${c}`} />
+                              );
                               return (
-                                <td key={c} colSpan={n} data-testid={`pv-td-${index}-${sfx}${ri}-${c}`} data-span={n}
+                                <td key={c} colSpan={n} data-testid={`pv-td-${index}-${sfx}${ri}-${c}`} data-span={n} className={isName ? "relative group/ph" : undefined}
                                   onMouseDown={(e) => onCell(b.id, ri, c, n, e.shiftKey)}
                                   style={{ border: "0.8px solid #111", padding: 0, verticalAlign: "top", background: b.cell_bg[`${ri}:${c}`] || undefined, boxShadow: inSel ? "inset 0 0 0 2px rgba(22,79,163,0.55)" : undefined }}>
-                                  <RichField active={act} onActivate={() => { onSelect(); setActive({ page: index, key: "cell", t: b.id, r: ri, c }); }} onEditor={onEditor}
-                                    doc={r[c] || ""} onChange={(d) => setCell(b.id, ri, c, d)} style={css(td, { padding: "2px 4px", minHeight: td.size + 8 })} align={td.align} lineHeight={1.3}
-                                    nowrapAll={!!b.cell_nowrap[`${ri}:${c}`]}
-                                    testId={`pv-cell-${index}-${sfx}${ri}-${c}`} />
+                                  {phUrl ? (
+                                    <div style={{ display: "flex", alignItems: "center", paddingLeft: 4, paddingTop: 3, paddingBottom: 3 }}>
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img src={phUrl} alt="" style={{ width: PHOTO_W, height: PHOTO_H, objectFit: "cover", borderRadius: 2, flexShrink: 0 }} data-testid={`pv-photo-${index}-${sfx}${ri}`} />
+                                      <div style={{ flex: 1, minWidth: 0 }}>{field}</div>
+                                    </div>
+                                  ) : field}
+                                  {isName && (
+                                    <PhotoFetch table={b} ri={ri} entry={ph}
+                                      onLink={(e) => setBlock(b.id, { row_photos: { ...(b.row_photos || {}), [ri]: e } })}
+                                      onUnlink={() => { const m = { ...(b.row_photos || {}) }; for (const [k, x] of Object.entries(m)) if (Number(k) === ri || (ph && x.contact_id === ph.contact_id && x.name === ph.name)) delete m[k]; setBlock(b.id, { row_photos: m }); }} />
+                                  )}
                                 </td>
                               );
                             })}
@@ -803,6 +875,17 @@ function StyleRow({ doc, block, setStyle }) {
 
 export default function LetterEditor() {
   const [doc, setDoc] = useState(() => newDocument("announcement"));
+  // Contact photos linked in the tables: contact id → current photo URL, loaded from the Contact page for every linked person.
+  const [photoUrls, setPhotoUrls] = useState({});
+  const photoIdsKey = useMemo(() => [...new Set(doc.pages.flatMap((p) => p.flow.filter((b) => b.type === "table").flatMap((b) => Object.values(b.row_photos || {}).map((e) => e.contact_id))))].sort((a, b) => a - b).join(","), [doc.pages]);
+  useEffect(() => {
+    const missing = photoIdsKey ? photoIdsKey.split(",").map(Number).filter((id) => !(id in photoUrls)) : [];
+    if (!missing.length) return;
+    fetch("/api/letters/contact-photo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: missing }) })
+      .then((r) => (r.ok ? r.json() : null)).then((d) => { if (d?.photos) setPhotoUrls((u) => ({ ...u, ...d.photos })); }).catch(() => {});
+  }, [photoIdsKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [photoOpen, setPhotoOpen] = useState(null);
+  const photoCtx = useMemo(() => ({ urls: photoUrls, add: (id, url) => setPhotoUrls((u) => ({ ...u, [id]: url })), openKey: photoOpen, setOpenKey: setPhotoOpen }), [photoUrls, photoOpen]);
   const [pi, setPi] = useState(0);                 // selected page
   const [docId, setDocId] = useState(null);
   const [saved, setSaved] = useState([]);
@@ -1810,6 +1893,7 @@ export default function LetterEditor() {
               cellNowrap={cellTargetValid ? !!targetTable.cell_nowrap[`${cellTarget.r}:${cellTarget.c1}`] : false} onCellNowrap={setCellNowrap}
               onMessage={(m) => flash(m)} />
           </div>
+          <PhotoCtx.Provider value={photoCtx}>
           <div className="space-y-6" ref={wrapRef} onPasteCapture={onPreviewPaste}>
           {doc.pages.map((p, i) => (
             <PagePreview key={i} doc={doc} page={p} index={i} total={doc.pages.length} scale={scale} selected={i === pageIdx}
@@ -1826,6 +1910,7 @@ export default function LetterEditor() {
           <button type="button" onClick={() => addPage("text")} className="w-full h-12 rounded-xl border-2 border-dashed border-gray-300 text-gray-500 text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:border-[#164FA3] hover:text-[#164FA3]">
             <Plus size={16} /> Add page</button>
           </div>
+          </PhotoCtx.Provider>
         </div>
       </div>
 
