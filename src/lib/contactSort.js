@@ -120,8 +120,22 @@ export const CONTACT_HIERARCHY_ORDER_SQL = [
   `(c.ward_id IS NOT NULL) ASC`, seq("lw"),
 ].join(", ");
 
+// DESIGNATION LEVEL + RANK (v0.1.740) — the primary default order of the Contact List:
+//   1 State → 2 Zone → 3 District → 4 Assembly → 5 Block level designations, 6 Member, then 7 a designation with no / a
+//   retired level, and 8 NO designation at the very bottom. Within a level: the configured Designation Rank
+//   (designations.rank, mirrored into sort_order by /api/designations/rank). Levels never mix.
+// A contact with several designations is placed by its HIGHEST one (lowest level number, then best rank); a contact whose
+// designations are not in contact_designations falls back to its legacy single designation_id.
+const levelNum = (col) => `(CASE ${col} WHEN 'state' THEN 1 WHEN 'zone' THEN 2 WHEN 'district' THEN 3 WHEN 'assembly' THEN 4 WHEN 'block' THEN 5 WHEN 'member' THEN 6 ELSE 7 END)`;
+// sort_order = the Designation Rank (the rank editor mirrors `rank` into it; sort_order exists on every database).
+const levelRank = (a) => `(${levelNum(`${a}.level`)} * 100000000 + COALESCE(${a}.sort_order, 99999999))`;
+export const CONTACT_LEVEL_RANK_SQL = `COALESCE(
+  (SELECT MIN(${levelRank("dlr")}) FROM contact_designations cdl JOIN designations dlr ON dlr.id = cdl.designation_id WHERE cdl.contact_id = c.id),
+  (SELECT ${levelRank("dlg")} FROM designations dlg WHERE dlg.id = c.designation_id),
+  900000000)`;
+
 // The full default ORDER BY (used by the list, search results AND the exports when no explicit column sort is chosen, so
-// they always agree): the location hierarchy above; then, inside each Block / location, the designation (Designation
-// Master sort_order, then the level State → … → Member, so Members come last); then photo first; then a stable tiebreak.
+// they always agree): designation level → Designation Rank (blank designation last); then, among contacts holding the same
+// designation, the location hierarchy State → Zone → District → Vidhan Sabha → Block; then photo first; then a stable tiebreak.
 export const CONTACT_DEFAULT_ORDER_BY =
-  `${CONTACT_HIERARCHY_ORDER_SQL}, ${CONTACT_MASTER_ORDER_SQL} ASC, ${CONTACT_DESIGNATION_PRIORITY_SQL} ASC, ${CONTACT_PHOTO_AVAILABLE_SQL} DESC, c.is_completed ASC, c.id DESC`;
+  `${CONTACT_LEVEL_RANK_SQL} ASC, ${CONTACT_HIERARCHY_ORDER_SQL}, ${CONTACT_PHOTO_AVAILABLE_SQL} DESC, c.is_completed ASC, c.id DESC`;
