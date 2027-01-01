@@ -1586,11 +1586,11 @@ export default function LetterEditor() {
                       return (
                         <button key={w} type="button" onClick={() => setSerialWidthAll(w)} data-testid={`srl-width-${w}`} aria-pressed={on}
                           title={w === "fit" ? "Only as wide as the numbers / heading need" : w === 1 ? "Standard width" : "Double the standard width"}
-                          className={`h-7 px-3 font-semibold ${on ? "bg-[#164FA3] text-white" : "bg-white text-gray-600 hover:bg-gray-50"}`}>{w === "fit" ? "Fit" : `${w}x`}</button>
+                          className={`h-7 px-3 font-semibold ${on ? "bg-[#164FA3] text-white" : "bg-white text-gray-600 hover:bg-gray-50"}`}>{w === "fit" ? "Fit to text" : `${w}x`}</button>
                       );
                     })}
                   </span>
-                  <span className="text-gray-400">{{ fit: "Minimum — just fits the numbers / heading", 1: "Standard", 2: "Double width" }[normSerialW(T.serial_w)]} · all tables</span>
+                  <span className="text-gray-400">{{ fit: "Just fits the full heading and numbers (wrap on or off)", 1: "Standard", 2: "Double width" }[normSerialW(T.serial_w)]} · all tables</span>
                 </div>
               )}
               <div className="space-y-1.5" data-testid="letter-columns">
