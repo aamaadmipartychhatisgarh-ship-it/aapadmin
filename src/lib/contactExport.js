@@ -5,7 +5,7 @@ import { occupationLabel } from "@/lib/occupationOptions";
 import { ensureProfileExtraColumns } from "@/lib/contactProfileExtras";
 import { ensureContactAnnouncementColumns } from "@/lib/announcementPending";
 import ExcelJS from "exceljs";
-import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import { Document, Page, View, Text, Image, StyleSheet, Svg, Path } from "@react-pdf/renderer";
 import { renderToBuffer } from "@/lib/pdf/render";
 import React from "react";
 import { query } from "@/lib/db";
@@ -15,7 +15,6 @@ import { ensureContactWingsSchema } from "@/lib/contactWings";
 import { wingShortLabel } from "@/lib/wingLabel";
 import { qualificationLabel as qualOnly } from "@/lib/qualificationOptions";
 import { CONTACT_DEFAULT_ORDER_BY } from "@/lib/contactSort";
-import { PdfHeader, loadPdfHeaderPhoto, PDF_HEADER_HEIGHT } from "@/lib/pdf/commonHeader";
 import { ensureFonts, FONT_FAMILY, cleanPdfText } from "@/lib/pdf/generatePdf";
 import { zoneNameSql, effectiveZoneSql } from "@/lib/assignmentRules";
 import { zoneStateNameSql, liveStates } from "@/lib/politicalHierarchy";
@@ -239,33 +238,42 @@ export function buildContactsCsv(rows, cols) {
   return "\uFEFF" + lines.join("\r\n");
 }
 
-// A focused, readable column set for the PDF (the .xlsx keeps every field; a PDF
-// page can't fit 24 columns legibly). Covers the spec's requested fields.
+// CONTACTS DIRECTORY PDF (v0.1.755) — the layout of "AAP Chhattisgarh Contacts Directory": a blue title block, a "Contacts
+// List (1–N)" heading, and a bordered table  # | Name | Mobile | Designation | Zone | District | Assembly  with a dark-blue
+// heading row (repeated on every sheet), alternate row shading, "—" for blank fields, a footer with the page number, and
+// "Data Notes" listing contacts whose District / Assembly is blank. A4 portrait; a wide custom column choice turns landscape.
+const BLANK = "\u2014";
 const PDF_COLUMNS = [
-  { header: "Name", flex: 2, get: (c) => c.person_name || "" },
-  { header: "Mobile", flex: 1.5, get: (c) => c.phone_number || "" },
-  { header: "Designation with Wing", flex: 2.6, get: (c) => designationWingCell(c) },
-  { header: "Zone", flex: 1.2, get: (c) => c.zone_name || "" },
-  { header: "District", flex: 1.4, get: (c) => c.district_name || "" },
-  { header: "Assembly", flex: 1.4, get: (c) => c.assembly_name || "" },
-  { header: "Address", flex: 2.2, get: (c) => c.address || "" },
-  { header: "Status", flex: 0.9, get: (c) => statusLabel(c) },
+  { key: "name", header: "Name", flex: 1.45, bold: true, get: (c) => c.person_name || "" },
+  { key: "phone", header: "Mobile", flex: 1.2, get: (c) => [c.phone_number, c.alt_phone_number || c.alternate_mobile].filter((x) => x && String(x).trim()).join(",\n") },
+  { key: "designation", header: "Designation", flex: 1.85, get: (c) => designationWingCell(c).replace(/ – /g, " - ") },
+  { key: "zone", header: "Zone", flex: 1.3, get: (c) => c.zone_name || "" },
+  { key: "district", header: "District", flex: 1.35, get: (c) => c.district_name || "" },
+  { key: "assembly", header: "Assembly", flex: 1.45, get: (c) => c.assembly_name || "" },
 ];
-
+const SRL_FLEX = 0.45;
 const PHOTO_FLEX = 0.7;
+const DIR_BLUE = "#1F4E79", DIR_LINE = "#D5DDE6", DIR_SHADE = "#F5F8FB", DIR_MUTED = "#6B7A8C";
 const pdfStyles = StyleSheet.create({
-  page: { paddingTop: PDF_HEADER_HEIGHT + 10, paddingBottom: 22, paddingHorizontal: 22, fontSize: 8, fontFamily: "Helvetica" },
-  title: { fontSize: 15, fontFamily: "Helvetica-Bold", marginBottom: 2 },
-  subtitle: { fontSize: 9, color: "#555", marginBottom: 10 },
-  row: { flexDirection: "row", borderBottom: 1, borderColor: "#eee", paddingVertical: 3, alignItems: "flex-start" },
-  headerRow: { backgroundColor: "#164FA3", paddingVertical: 5, alignItems: "center" },
-  cell: { paddingHorizontal: 3 },
-  cellHeader: { paddingHorizontal: 3, color: "#fff", fontFamily: "Helvetica-Bold" },
-  photoWrap: { flex: PHOTO_FLEX, alignItems: "center", justifyContent: "center" },
+  page: { paddingTop: 34, paddingBottom: 46, paddingHorizontal: 38, fontSize: 9, fontFamily: "Helvetica", color: "#1f2937" },
+  title: { fontSize: 19, fontFamily: "Helvetica-Bold", color: DIR_BLUE },
+  subtitle: { fontSize: 10.5, color: "#374151", marginTop: 4 },
+  rule: { borderBottomWidth: 2, borderColor: DIR_BLUE, marginTop: 10, marginBottom: 16 },
+  section: { fontSize: 13, fontFamily: "Helvetica-Bold", color: DIR_BLUE, paddingBottom: 5, borderBottomWidth: 1, borderColor: DIR_LINE, marginBottom: 10 },
+  table: {},
+  // Each row carries its own left border, so no border line runs on past the last row of a sheet.
+  row: { flexDirection: "row", borderBottomWidth: 0.8, borderLeftWidth: 0.8, borderColor: DIR_LINE },
+  headerRow: { flexDirection: "row", backgroundColor: DIR_BLUE },
+  cell: { paddingHorizontal: 5, paddingVertical: 5, borderRightWidth: 0.8, borderColor: DIR_LINE },
+  cellHeader: { paddingHorizontal: 5, paddingVertical: 6, color: "#fff", fontFamily: "Helvetica-Bold", borderRightWidth: 0.8, borderColor: DIR_BLUE },
+  photoWrap: { flex: PHOTO_FLEX, alignItems: "center", justifyContent: "center", paddingVertical: 3, borderRightWidth: 0.8, borderColor: DIR_LINE },
   photoImg: { width: 28, height: 28, borderRadius: 3, objectFit: "contain" },
   photoPlaceholder: { width: 26, height: 26, borderRadius: 3, backgroundColor: "#E7EDF6", alignItems: "center", justifyContent: "center" },
   photoInitials: { fontSize: 8, color: "#164FA3", fontFamily: "Helvetica-Bold" },
   empty: { marginTop: 16, color: "#888", fontSize: 10 },
+  notes: { marginTop: 18 },
+  noteText: { fontSize: 9.5, color: "#374151", lineHeight: 1.5, marginTop: 2 },
+  footer: { position: "absolute", bottom: 20, left: 38, right: 38, flexDirection: "row", justifyContent: "space-between", fontSize: 8, color: DIR_MUTED },
 });
 
 // Photo cell — the record's OWN embedded image, or an initials placeholder when
@@ -285,56 +293,107 @@ export function PdfPhotoCell({ dataUri, name }) {
       React.createElement(Text, { style: pdfStyles.photoInitials }, photoInitials(name))));
 }
 
-// Rough number of text lines a cell needs in its column (8pt text, ~4.4pt per character), counting every paragraph. Used only to decide
-// whether a row can be kept on one page; the real wrapping is done by the PDF library.
-const PAGE_CONTENT_WIDTH = 842 - 44;
+// Rough number of text lines a cell needs in its column (~4.6pt per character at 9pt), counting every paragraph. Used only to
+// decide whether a row can be kept on one page; the real wrapping is done by the PDF library.
 const MAX_KEEP_TOGETHER_LINES = 30;
 // Unbroken runs (ids, URLs, "aaaa…") cannot wrap on their own and would be clipped by the
-// cell. Put them on separate lines every few characters; no character is added or dropped
-// (a hyphen from automatic hyphenation would alter the saved value).
+// cell. Put them on separate lines every few characters; no character is added or dropped.
 function breakLongTokens(text, widthPt) {
-  const chunk = Math.max(6, Math.min(20, Math.floor(widthPt / 6.5)));
+  const cpl = Math.max(5, Math.floor(widthPt / 5.4));   // characters that fit on one line of the column (9pt text)
   const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  return text.replace(new RegExp(`\\S{${chunk + 4},}`, "g"), (t) => {
+  const chop = (t) => {
     const g = Array.from(seg.segment(t), (x) => x.segment);
+    if (g.length <= cpl) return t;
     const out = [];
-    for (let i = 0; i < g.length; i += chunk) out.push(g.slice(i, i + chunk).join(""));
+    for (let i = 0; i < g.length; i += cpl) out.push(g.slice(i, i + cpl).join(""));
     return out.join("\n");
+  };
+  // A too-long word breaks after its hyphens first ("JANJGIR-" / "CHAMPA"), and only a part still too long is chopped.
+  return text.replace(/\S+/g, (t) => {
+    if (Array.from(seg.segment(t)).length <= cpl) return t;
+    return t.split(/(?<=-)/).map(chop).join("\n");
   });
 }
 function estimateLines(text, widthPt) {
-  const cpl = Math.max(4, Math.floor(widthPt / 4.4));
+  const cpl = Math.max(4, Math.floor(widthPt / 4.6));
   return String(text ?? "").split("\n").reduce((n, para) => n + Math.max(1, Math.ceil(para.length / cpl)), 0);
 }
 
-function ContactsPdfDoc({ rows, photos, subtitle, columns, includePhoto, headerPhoto }) {
-  // The Address (like every free-text column) used Helvetica, which has NO Devanagari glyphs, so Hindi addresses came out blank or
-  // garbled. Use the bundled Noto Sans Devanagari (it carries the Latin glyphs too) whenever it is available.
+// "Blank fields (—)" note: who has an empty District and/or Assembly (only for the columns that are shown).
+function dataNotes(rows, columns) {
+  const keys = new Set(columns.map((c) => c.key));
+  const hasD = keys.has("district"), hasA = keys.has("assembly");
+  if (!hasD && !hasA) return [];
+  const blank = (v) => !String(v ?? "").trim();
+  const both = [], onlyD = [], onlyA = [];
+  rows.forEach((r, i) => {
+    const d = hasD && blank(r.district_name), a = hasA && blank(r.assembly_name);
+    const who = `${r.person_name || "(no name)"} (#${i + 1})`;
+    if (d && a) both.push(who); else if (d) onlyD.push(who); else if (a) onlyA.push(who);
+  });
+  const list = (xs) => {
+    const shown = xs.slice(0, 25);
+    const txt = shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` : shown[0];
+    return xs.length > shown.length ? `${shown.join(", ")} and ${xs.length - shown.length} more` : txt;
+  };
+  const verb = (xs) => (xs.length === 1 ? "has" : "have");
+  const out = [];
+  if (both.length) out.push(`${list(both)} ${verb(both)} blank District and Assembly fields.`);
+  if (onlyD.length) out.push(`${list(onlyD)} ${verb(onlyD)} a blank District field.`);
+  if (onlyA.length) out.push(`${list(onlyA)} ${verb(onlyA)} a blank Assembly field.`);
+  return out;
+}
+
+function ContactsPdfDoc({ rows, photos, columns, includePhoto, scope, landscape }) {
+  // Hindi names / places: the bundled Noto Sans Devanagari (it carries the Latin glyphs too) whenever it is available.
   const uni = ensureFonts();
   const font = uni ? { fontFamily: FONT_FAMILY } : {};
   const fontBold = uni ? { fontFamily: FONT_FAMILY, fontWeight: 700 } : { fontFamily: "Helvetica-Bold" };
-  const totalFlex = columns.reduce((a, c) => a + c.flex, includePhoto ? PHOTO_FLEX : 0);
-  return React.createElement(Document, null,
-    React.createElement(Page, { size: "A4", orientation: "landscape", style: [pdfStyles.page, font] },
-      React.createElement(PdfHeader, { photo: headerPhoto, subtitle: "Contacts Export" }),
-      React.createElement(Text, { style: pdfStyles.title }, "Contacts Export"),
-      React.createElement(Text, { style: pdfStyles.subtitle }, subtitle),
-      React.createElement(View, { style: [pdfStyles.row, pdfStyles.headerRow] },
-        [includePhoto && React.createElement(Text, { key: "ph", style: [pdfStyles.cellHeader, fontBold, { flex: PHOTO_FLEX, textAlign: "center" }] }, "Photo"),
-         ...columns.map((c, i) => React.createElement(Text, { key: i, style: [pdfStyles.cellHeader, fontBold, { flex: c.flex }] }, c.header))]),
+  const contentW = (landscape ? 842 : 595) - 76;
+  const totalFlex = columns.reduce((a, c) => a + c.flex, SRL_FLEX + (includePhoto ? PHOTO_FLEX : 0));
+  const wOf = (flex) => (contentW * flex) / totalFlex - 11;
+  const footerName = `Aam Aadmi Party Chhattisgarh \u2014 ${scope ? `${scope} ` : ""}Contacts Directory`;
+  const head = React.createElement(View, { style: pdfStyles.headerRow, fixed: true },
+    [React.createElement(Text, { key: "n", style: [pdfStyles.cellHeader, fontBold, { flex: SRL_FLEX, textAlign: "center" }] }, "#"),
+     includePhoto && React.createElement(Text, { key: "ph", style: [pdfStyles.cellHeader, fontBold, { flex: PHOTO_FLEX, textAlign: "center" }] }, "Photo"),
+     ...columns.map((c, i) => React.createElement(Text, { key: i, style: [pdfStyles.cellHeader, fontBold, { flex: c.flex }] }, c.header))]);
+  const notes = dataNotes(rows, columns);
+  return React.createElement(Document, { title: footerName, author: "Aam Aadmi Party Chhattisgarh" },
+    React.createElement(Page, { size: "A4", orientation: landscape ? "landscape" : "portrait", style: [pdfStyles.page, font] },
+      React.createElement(Text, { style: [pdfStyles.title, fontBold] }, "Aam Aadmi Party Chhattisgarh"),
+      // "→" is drawn (no bundled font has the arrow glyph).
+      React.createElement(View, { style: [pdfStyles.subtitle, { flexDirection: "row", alignItems: "center" }] },
+        ...[`${scope ? `${scope} \u2014 ` : ""}Contacts Directory (Zone`, "District", "Assembly)"].flatMap((part, i) => [
+          i ? React.createElement(Svg, { key: `a${i}`, width: 12, height: 8, viewBox: "0 0 12 8", style: { marginHorizontal: 3 } },
+            React.createElement(Path, { d: "M0 4 H10 M7 1 L10.5 4 L7 7", stroke: "#374151", strokeWidth: 1, fill: "none" })) : null,
+          React.createElement(Text, { key: `t${i}`, style: { fontSize: 10.5, color: "#374151" } }, part),
+        ]).filter(Boolean)),
+      React.createElement(View, { style: pdfStyles.rule }),
+      React.createElement(Text, { style: [pdfStyles.section, fontBold] }, rows.length ? `Contacts List (1\u2013${rows.length})` : "Contacts List"),
       rows.length === 0
         ? React.createElement(Text, { style: pdfStyles.empty }, "No contacts match the current selection.")
-        : rows.map((r, i) => {
-            // The complete saved value, only cleaned of control characters (never shortened); long text wraps inside its column and the
-            // row grows with it. A row is kept on one page unless it is so tall it could not fit one - then it flows onto the next page
-            // (nothing is ever cut off).
-            const texts = columns.map((col, j) => breakLongTokens(cleanPdfText(col.get(r)), PAGE_CONTENT_WIDTH * col.flex / totalFlex - 6));
-            const maxLines = Math.max(...texts.map((tx, j) => estimateLines(tx, PAGE_CONTENT_WIDTH * columns[j].flex / totalFlex - 6)));
-            return React.createElement(View, { key: i, style: pdfStyles.row, wrap: maxLines > MAX_KEEP_TOGETHER_LINES },
-              [includePhoto && React.createElement(PdfPhotoCell, { key: "ph", dataUri: photos[i], name: r.person_name }),
-               ...columns.map((col, j) => React.createElement(Text, { key: j, style: [pdfStyles.cell, { flex: col.flex }] }, texts[j]))]);
-          })
-    )
+        : React.createElement(View, { style: pdfStyles.table },
+          head,
+          ...rows.map((r, i) => {
+            // The complete saved value, only cleaned of control characters (never shortened); long text wraps inside its column
+            // and the row grows with it. A row is kept on one page unless it is too tall for one (nothing is ever cut off).
+            const texts = columns.map((col) => {
+              const t = cleanPdfText(col.get(r));
+              return String(t ?? "").trim() ? breakLongTokens(String(t), wOf(col.flex)) : BLANK;
+            });
+            const maxLines = Math.max(...texts.map((tx, j) => estimateLines(tx, wOf(columns[j].flex))));
+            return React.createElement(View, { key: i, style: [pdfStyles.row, i % 2 === 1 ? { backgroundColor: DIR_SHADE } : null], wrap: maxLines > MAX_KEEP_TOGETHER_LINES },
+              [React.createElement(Text, { key: "n", style: [pdfStyles.cell, { flex: SRL_FLEX, textAlign: "center", color: "#374151" }] }, String(i + 1)),
+               includePhoto && React.createElement(PdfPhotoCell, { key: "ph", dataUri: photos[i], name: r.person_name }),
+               ...columns.map((col, j) => React.createElement(Text, { key: j, style: [pdfStyles.cell, col.bold ? fontBold : null, { flex: col.flex }] }, texts[j]))]);
+          })),
+      notes.length ? React.createElement(View, { style: pdfStyles.notes, wrap: false },
+        React.createElement(Text, { style: [pdfStyles.section, fontBold] }, "Data Notes"),
+        ...notes.map((n, i) => React.createElement(Text, { key: i, style: pdfStyles.noteText }, `\u2022 Blank fields (\u2014): ${n}`))) : null,
+      React.createElement(View, { style: pdfStyles.footer, fixed: true },
+        React.createElement(Text, null, footerName),
+        React.createElement(Text, { render: ({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}` })),
+    ),
   );
 }
 
@@ -344,21 +403,29 @@ function ContactsPdfDoc({ rows, photos, subtitle, columns, includePhoto, headerP
 // included. Each row shows that contact's OWN photo (embedded from durable
 // storage; initials placeholder when none) when the photo column is on.
 export async function buildContactsPdfBuffer(rows, subtitle = "", cols) {
-  const sub = subtitle || `${rows.length} contact${rows.length === 1 ? "" : "s"} · ${new Date().toLocaleString("en-GB")}`;
-  const includePhoto = cols == null || cols.includes(CONTACT_PDF_PHOTO_KEY);
-  // Default keeps the hand-tuned focused layout; a custom selection derives a
-  // sensible flex from each column's Excel width.
+  // Default: the directory columns (no photo). A custom selection: exactly those columns (photo only when picked).
+  const includePhoto = cols != null && cols.includes(CONTACT_PDF_PHOTO_KEY);
   const columns = cols == null
     ? PDF_COLUMNS
-    : COLUMNS.filter((c) => cols.includes(c.key)).map((c) => ({ header: c.header, flex: Math.max(0.8, c.width / 12), get: c.get }));
-  // Only resolve photos when the photo column is actually shown.
-  const photos = includePhoto
-    ? await photosToDataUris(rows.map((r) => r.photo_url || r.worker_photo_url || null))
-    : [];
-  const embedded = photos.filter(Boolean).length;
-  console.log(`[Contacts PDF] ${rows.length} rows, ${columns.length} cols, photo=${includePhoto}, ${embedded} photos embedded`);
-  const headerPhoto = await loadPdfHeaderPhoto();
-  return renderToBuffer(React.createElement(ContactsPdfDoc, { rows, photos, subtitle: sub, columns, includePhoto, headerPhoto }));
+    : COLUMNS.filter((c) => cols.includes(c.key)).map((c) => PDF_COLUMNS.find((p) => p.key === c.key) || { key: c.key, header: c.header, flex: Math.max(0.8, c.width / 12), get: c.get });
+  const photos = includePhoto ? await photosToDataUris(rows.map((r) => r.photo_url || r.worker_photo_url || null)) : [];
+  // The directory's region (e.g. "North") when every exported contact's Zone is in the same region; otherwise none.
+  let scope = "";
+  try {
+    const zoneIds = [...new Set(rows.map((r) => Number(r.zone_id)).filter((n) => n > 0))];
+    if (zoneIds.length && zoneIds.length === new Set(rows.map((r) => Number(r.zone_id) || 0)).size) {
+      const has = await query("SHOW COLUMNS FROM locations LIKE 'region'");
+      if (has.length) {
+        const rs = await query(`SELECT DISTINCT NULLIF(TRIM(region), '') AS region FROM locations WHERE id IN (${zoneIds.map(() => "?").join(",")})`, zoneIds);
+        if (rs.length === 1 && rs[0].region) scope = String(rs[0].region).replace(/^\w/, (ch) => ch.toUpperCase());
+      }
+    }
+  } catch { /* no region → a plain "Contacts Directory" title */ }
+  const flex = columns.reduce((a, c) => a + c.flex, SRL_FLEX + (includePhoto ? PHOTO_FLEX : 0));
+  const landscape = columns.length > 7 || flex > 11;
+  console.log(`[Contacts PDF] ${rows.length} rows, ${columns.length} cols, photo=${includePhoto}, scope=${scope || "-"}, ${landscape ? "landscape" : "portrait"}`);
+  void subtitle;
+  return renderToBuffer(React.createElement(ContactsPdfDoc, { rows, photos, columns, includePhoto, scope, landscape }));
 }
 
 // Descriptive, timestamped filename (application timezone). `ext` picks the
